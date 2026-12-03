@@ -1,5 +1,33 @@
 # CHANGELOG
 
+## v1.18 — 2026-12-03
+
+主题：Phase 1.5 第 2 项 —— 同步远程命令执行器。
+
+### 变更
+
+- `infrastructure/ssh/command.py` 新增 `SshCommandRunner`，在 `SshTransport` 之上提供同步执行：
+  - `run()` 返回完整 `RemoteCommandResult`，非零退出码不抛异常，由上层决定策略；
+  - `run_checked()` 非零退出码抛 `RemoteCommandError`，消息只含退出码与截断（400 字符）、脱敏后的 stderr，不含命令原文或凭证；
+  - 超时非正值、空白命令在执行前拒绝；不做隐式重试，不拼接脚本，不插入密码。
+- `CommandRunner` Protocol 保留，`__init__` 导出 `SshCommandRunner`。
+- 注释按新规范使用中文。
+
+### 更新文件
+
+- `src/xarm_upgrader/infrastructure/ssh/command.py`
+- `src/xarm_upgrader/infrastructure/ssh/__init__.py`
+- `tests/unit/test_ssh_command.py`（新增，8 例）
+- `docs/TASKS.md`、`CHANGELOG.md`
+
+### 测试
+
+`python scripts/check.py` → `140 passed`，ruff/format/mypy 全部通过。
+
+### 未验证
+
+未连接真实控制器；sudo 免密配置、stderr 编码和大输出截断在目标环境的表现待实机确认。
+
 ## v1.17 — 2026-12-03
 
 主题：规定代码注释使用中文，并将本次 SSH 移植文件改为中文注释。

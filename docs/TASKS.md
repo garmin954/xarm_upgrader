@@ -51,7 +51,8 @@
 
 - [x] `ssh/transport.py`：移植 `SSHTransport`，去掉 `report_que`、`known_hosts` 删除、硬编码密码；`upload` 改为同步返回 + 进度回调。
   - 2026-12-03 完成：新增 `infrastructure/ssh/paramiko_transport.py`（`ParamikoSshTransport`）。paramiko 延迟导入；host key 默认 `RejectPolicy`、可用专用 known_hosts；连接/命令/上传全部显式超时；命令输出按墙钟 deadline 轮询、上限 64 MB；sudo 密码经 stdin 写入 `sudo -S -p '' sh -c <quoted>`，不进入命令字符串/结果/日志；上传校验远端 `st_size` 与本地一致，拒绝相对路径和 `..`；`close()` 清空密码且不掩盖先前异常。新增 `tests/unit/test_ssh_transport.py`（12 例，fake paramiko）。
-- [ ] `ssh/command.py`：同步 `run()`，显式超时，sudo 不泄露密码到日志。
+- [x] `ssh/command.py`：同步 `run()`，显式超时，sudo 不泄露密码到日志。
+  - 2026-12-03 完成：新增 `SshCommandRunner`，包装 `SshTransport.execute()`。`run()` 不因非零退出码抛异常，保留退出码供上层判断；`run_checked()` 在非零时抛 `RemoteCommandError`，异常消息仅含退出码与截断（400 字符）、脱敏后的 stderr，不含命令原文。超时非正值或空白命令在执行前拒绝。不拼接脚本、不插入密码、不做隐式重试。新增 `tests/unit/test_ssh_command.py`（8 例）。
 - [ ] `sdk/adapter.py`：按 §3 表格封装 6 个读取接口；`ret != 0` 抛 `DeviceReadError`。
 - [ ] `dg1000/identity.py`：SN 规则、轴数映射、`islite6controller` 判定。
 - [ ] `dg1000/version_reader.py`：移植 `get_board_version` 的读取部分，转 `Version`。
