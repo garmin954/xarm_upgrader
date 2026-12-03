@@ -1,0 +1,21 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+venv/
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+.coverage
+htmlcov/
+log/
+*.log
+
+# Real controller/Studio packages and production flash-tool archives are
+# large vendor artifacts distributed out-of-band; two packages exceed
+# GitHub's 100 MB file limit.
+packages/
+tools/

@@ -1,0 +1,72 @@
+"""Public Python API.
+
+Library callers receive a structured result and must handle typed
+``UpgradeError`` exceptions. The API does not configure global logging; the CLI
+does that. In Phase 1 the batch manager deliberately stops before any device
+connection and raises ``UpgradeNotImplementedError``.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from pathlib import Path
+
+from xarm_upgrader.application.batch_manager import BatchManager
+from xarm_upgrader.application.device_upgrade_runner import DeviceUpgradeRunner
+from xarm_upgrader.application.models import BatchRequest
+from xarm_upgrader.application.preflight_service import PreflightService
+from xarm_upgrader.application.reboot_service import RebootService
+from xarm_upgrader.application.result_service import ResultService
+from xarm_upgrader.application.upgrade_orchestrator import UpgradeOrchestrator
+from xarm_upgrader.application.verification_service import VerificationService
+from xarm_upgrader.config.ips import select_target_ips
+from xarm_upgrader.config.loader import DEFAULT_CONFIG_PATH, load_config
+from xarm_upgrader.config.models import AppConfig
+from xarm_upgrader.devices.device_factory import PendingDeviceFactory
+from xarm_upgrader.domain.exceptions import ConfigurationError
+from xarm_upgrader.domain.models.results import BatchResult
+from xarm_upgrader.upgrades.registry import create_upgraders
+from xarm_upgrader.utils.paths import resolve_input_path
+
+
+def run_upgrade(
+    ips: Sequence[str] | str | None = None,
+    *,
+    ip_file: str | Path | None = None,
+    config_path: str | Path = DEFAULT_CONFIG_PATH,
+    project_root: str | Path | None = None,
+    config: AppConfig | None = None,
+) -> BatchResult:
+    """Run the configured serial upgrade batch.
+
+    ``ips`` takes precedence over ``ip_file``. When neither is supplied, the
+    IP file from configuration is used. All configuration and target validation
+    happens before the batch manager is invoked.
+    """
+    app_config = config or load_config(config_path, project_root=project_root)
+    explicit_ips: Sequence[str] | None = (ips,) if isinstance(ips, str) else ips
+    target_file = (
+        resolve_input_path(app_config.root, ip_file)
+        if ip_file is not None
+        else app_config.common.ip_file
+    )
+    targets = select_target_ips(explicit_ips, target_file)
+    if not targets:
+        raise ConfigurationError(
+            f"no target IP addresses were found in {target_file}",
+            stage="targets",
+        )
+    request = BatchRequest(ips=targets, config=app_config)
+    return _build_batch_manager().run(request)
+
+
+def _build_batch_manager() -> BatchManager:
+    results = ResultService()
+    orchestrator = UpgradeOrchestrator(
+        preflight=PreflightService(),
+        runner=DeviceUpgradeRunner(create_upgraders()),
+        reboot=RebootService(),
+        verification=VerificationService(),
+        results=results,
+    )
+    return BatchManager(PendingDeviceFactory(), orchestrator)

@@ -1,0 +1,139 @@
+"""Command-line interface."""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from collections.abc import Sequence
+
+from xarm_upgrader._version import __version__
+from xarm_upgrader.api import run_upgrade
+from xarm_upgrader.application.preflight_service import PreflightService
+from xarm_upgrader.config.ips import normalize_ip, parse_ip_file
+from xarm_upgrader.config.loader import DEFAULT_CONFIG_PATH, load_config
+from xarm_upgrader.config.models import AppConfig
+from xarm_upgrader.domain.exceptions import UpgradeError
+from xarm_upgrader.domain.models.results import BatchResult
+from xarm_upgrader.exit_codes import (
+    ExitCode,
+    exit_code_for_batch,
+    exit_code_for_error,
+)
+from xarm_upgrader.infrastructure.logging import configure_logging
+from xarm_upgrader.utils.paths import resolve_input_path
+
+
+def build_parser() -> argparse.ArgumentParser:
+    """Create the CLI parser without performing any I/O."""
+    parser = argparse.ArgumentParser(
+        prog="xarm-upgrader",
+        description=("Serial, auditable batch upgrader for xArm controllers and driver boards."),
+    )
+    parser.add_argument(
+        "--version",
+        action="version",
+        version=f"%(prog)s {__version__}",
+    )
+    parser.add_argument(
+        "--config",
+        default=DEFAULT_CONFIG_PATH,
+        metavar="PATH",
+        help=f"configuration file (default: {DEFAULT_CONFIG_PATH})",
+    )
+    parser.add_argument(
+        "--check",
+        action="store_true",
+        help="validate configuration and local resources without connecting to a device",
+    )
+    parser.add_argument(
+        "--ip",
+        metavar="IP",
+        help="upgrade one controller; overrides --ip-file",
+    )
+    parser.add_argument(
+        "--ip-file",
+        metavar="PATH",
+        help="file containing one IPv4 address per line",
+    )
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Run the CLI and return a documented exit code."""
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    try:
+        config = load_config(args.config)
+        if args.check:
+            return _run_check(config, args.ip, args.ip_file)
+        configure_logging(config.common.log_dir)
+        result = run_upgrade(
+            ips=[args.ip] if args.ip else None,
+            ip_file=args.ip_file,
+            config=config,
+        )
+        _print_result(result)
+        return int(exit_code_for_batch(result))
+    except UpgradeError as exc:
+        print(f"error: [{exc.code.value}] {exc}", file=sys.stderr)
+        return int(exit_code_for_error(exc))
+
+
+def _run_check(config: AppConfig, ip: str | None, ip_file: str | None) -> int:
+    preflight = PreflightService()
+    report = preflight.validate_local_resources(config)
+    warnings = list(report.warnings)
+    ip_status = _check_targets(config, ip, ip_file, warnings)
+    print(f"Configuration: {config.config_path}")
+    print("Enabled modules: " + ", ".join(item.value for item in config.common.enabled_items))
+    for item in config.common.enabled_items:
+        print(f"  {item.value} -> {config.versions.target_for(item).normalized}")
+    print(f"Targets: {ip_status}")
+    print(f"Local resources: OK ({len(report.checked)} paths checked)")
+    _print_warnings(warnings)
+    print("No device connection was attempted.")
+    return int(ExitCode.SUCCESS)
+
+
+def _check_targets(
+    config: AppConfig,
+    ip: str | None,
+    ip_file: str | None,
+    warnings: list[str],
+) -> str:
+    if ip is not None:
+        normalized = normalize_ip(ip)
+        if ip_file is not None:
+            warnings.append("--ip was provided; --ip-file is ignored")
+        return f"{normalized} (from --ip)"
+    if ip_file is not None:
+        path = resolve_input_path(config.root, ip_file)
+        ips = parse_ip_file(path)
+        if not ips:
+            warnings.append(f"IP file contains no active addresses: {path}")
+        return f"{len(ips)} address(es) from {path}"
+    path = config.common.ip_file
+    if not path.exists():
+        warnings.append(f"default IP file does not exist: {path}")
+        return f"not checked (missing {path})"
+    ips = parse_ip_file(path)
+    if not ips:
+        warnings.append(f"default IP file contains no active addresses: {path}")
+    return f"{len(ips)} address(es) from {path}"
+
+
+def _print_warnings(warnings: list[str]) -> None:
+    if not warnings:
+        return
+    print("Warnings:")
+    for warning in warnings:
+        print(f"  - {warning}")
+
+
+def _print_result(result: BatchResult) -> None:
+    total = len(result.devices)
+    failed = len(result.failed_devices)
+    print(f"Batch result: {total - failed}/{total} device(s) successful")
+    for device in result.devices:
+        suffix = f" - {device.message}" if device.message else ""
+        print(f"  {device.ip}: {device.state.value}{suffix}")

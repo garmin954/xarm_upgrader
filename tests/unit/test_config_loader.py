@@ -1,0 +1,128 @@
+"""Configuration loader validation tests."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from tests.support import BASE_CONFIG
+from xarm_upgrader.config.loader import load_config
+from xarm_upgrader.domain.enums.modules import UpgradeItemType
+from xarm_upgrader.domain.exceptions import ConfigurationError
+
+
+def _write(tmp_path: Path, text: str) -> Path:
+    path = tmp_path / "upgrade_config.ini"
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def test_valid_config_loads_expected_values(config_file: Path, tmp_path: Path) -> None:
+    config = load_config(config_file)
+    assert config.root == tmp_path.resolve()
+    assert config.common.ip_file == (tmp_path / "ips.txt").resolve()
+    assert config.common.enabled_items[0] is UpgradeItemType.FIRMWARE
+    assert config.common.flash_retry == 0
+    assert config.paths.package_root == (tmp_path / "packages").resolve()
+    assert config.versions.target_for(UpgradeItemType.SERVO).raw == "5.0.19"
+    assert config.ssh.port == 22
+    assert config.ssh.username == "uf"
+    assert config.ssh.password_env == "XARM_SSH_PASSWORD"
+
+
+def test_unknown_common_key_rejected(tmp_path: Path) -> None:
+    text = BASE_CONFIG.replace("retry = 1", "retry = 1\nsurprise = yes")
+    path = _write(tmp_path, text)
+    with pytest.raises(ConfigurationError):
+        load_config(path)
+
+
+def test_unknown_section_rejected(tmp_path: Path) -> None:
+    path = _write(tmp_path, BASE_CONFIG + "\n[extra]\nkey = value\n")
+    with pytest.raises(ConfigurationError):
+        load_config(path)
+
+
+def test_missing_enabled_target_rejected(tmp_path: Path) -> None:
+    text = BASE_CONFIG.replace("servo_1305 = 5.0.19\n", "")
+    path = _write(tmp_path, text)
+    with pytest.raises(ConfigurationError):
+        load_config(path)
+
+
+def test_invalid_version_rejected(tmp_path: Path) -> None:
+    text = BASE_CONFIG.replace("servo_1305 = 5.0.19", "servo_1305 = latest")
+    path = _write(tmp_path, text)
+    with pytest.raises(ConfigurationError):
+        load_config(path)
+
+
+def test_flash_retry_must_be_zero(tmp_path: Path) -> None:
+    text = BASE_CONFIG.replace("flash_retry = 0", "flash_retry = 1")
+    path = _write(tmp_path, text)
+    with pytest.raises(ConfigurationError):
+        load_config(path)
+
+
+def test_path_escape_rejected(tmp_path: Path) -> None:
+    text = BASE_CONFIG.replace("log_dir = log", "log_dir = ../outside")
+    path = _write(tmp_path, text)
+    with pytest.raises(ConfigurationError):
+        load_config(path)
+
+
+def test_duplicate_item_rejected(tmp_path: Path) -> None:
+    text = BASE_CONFIG.replace(
+        "items = firmware,studio,servo,end_io,safe,pwr",
+        "items = firmware,studio,servo,end_io,safe,pwr,servo",
+    )
+    path = _write(tmp_path, text)
+    with pytest.raises(ConfigurationError):
+        load_config(path)
+
+
+def test_unknown_item_rejected(tmp_path: Path) -> None:
+    text = BASE_CONFIG.replace(
+        "items = firmware,studio,servo,end_io,safe,pwr",
+        "items = firmware,unknown",
+    )
+    path = _write(tmp_path, text)
+    with pytest.raises(ConfigurationError):
+        load_config(path)
+
+
+def test_ssh_password_must_not_be_in_ini(tmp_path: Path) -> None:
+    text = BASE_CONFIG + "\n[ssh]\npassword = should-not-be-here\n"
+    path = _write(tmp_path, text)
+    with pytest.raises(ConfigurationError) as caught:
+        load_config(path)
+    assert "should-not-be-here" not in str(caught.value)
+
+
+def test_ssh_optional_values_override_defaults(tmp_path: Path) -> None:
+    text = BASE_CONFIG + "\n[ssh]\nport = 2222\nusername = operator\npassword_env = OTHER\n"
+    path = _write(tmp_path, text)
+    config = load_config(path)
+    assert config.ssh.port == 2222
+    assert config.ssh.username == "operator"
+    assert config.ssh.password_env == "OTHER"
+
+
+def test_unknown_version_key_rejected(tmp_path: Path) -> None:
+    text = BASE_CONFIG + "bogus_version = 1.2.3\n"
+    path = _write(tmp_path, text)
+    with pytest.raises(ConfigurationError):
+        load_config(path)
+
+
+def test_missing_config_file_rejected(tmp_path: Path) -> None:
+    with pytest.raises(ConfigurationError):
+        load_config(tmp_path / "missing.ini")
+
+
+def test_default_section_rejected(tmp_path: Path) -> None:
+    text = "[DEFAULT]\nfoo = bar\n" + BASE_CONFIG
+    path = _write(tmp_path, text)
+    with pytest.raises(ConfigurationError):
+        load_config(path)

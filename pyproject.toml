@@ -1,0 +1,57 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "xarm-batch-upgrader"
+version = "0.1.0"
+description = "Serial, auditable batch upgrader for xArm controllers and driver boards"
+readme = "README.md"
+requires-python = ">=3.10"
+authors = [{ name = "xarm-batch-upgrader maintainers" }]
+license = { text = "Proprietary" }
+dependencies = []
+
+[project.optional-dependencies]
+device = [
+    "paramiko>=3.4,<5",
+    "pyserial>=3.5,<4",
+    "xarm-python-sdk==1.18.11",
+]
+dev = [
+    "mypy>=1.10",
+    "pytest>=8.0",
+    "ruff>=0.5",
+]
+
+[project.scripts]
+xarm-upgrader = "xarm_upgrader.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+xarm_upgrader = ["py.typed"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+addopts = "-ra"
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
+ignore = ["RUF001", "RUF002", "RUF003"]
+
+[tool.mypy]
+python_version = "3.10"
+mypy_path = "src"
+check_untyped_defs = true
+disallow_untyped_defs = true
+no_implicit_optional = true
+warn_redundant_casts = true
+warn_unused_ignores = true
+warn_unused_configs = true

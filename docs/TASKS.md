@@ -1,0 +1,115 @@
+# TASKS.md — AI Agent 分阶段开发任务
+
+## Phase 0：资料确认（不得跳过）
+
+已由 `xarm_new_product_tool` 代码和 `tools/arm_tool.tar.gz` 静态阅读核实的事实见 `REUSE_MAP.md`、`MODULES.md §6` 与 `docs/protocol-confirmation.md`。剩余：
+
+- [x] **获取 `arm_tool.tar.gz`并通读 `flash.py`**：串口节点、`amba-pl011` 驱动切换命令、Boot ID 规则、YMODEM 参数、`ALL_SUCCEED_FLAG` 输出条件。记录见 `docs/protocol-confirmation.md`。
+- [x] **从 `xarm_new_product_tool` 复核新增阻塞项**：`.ko` 部署、失败恢复、串口/命令超时、`io_version`、板号 8、tar 哈希、跳过/重试。结论见 `docs/protocol-confirmation.md §8.1`。
+- [x] **确认 DG1000 镜像预置 `.ko`**：实机只读确认 `/lib/modules/5.10.110-rt65-v8-v1.0.2+/kernel/drivers/tty/serial/amba-pl011_official.ko` 存在，44,000 bytes，SHA256 `dad86ba2b8010f505abcbeddf3eef393605ddf45cc6a855db6dc29e3db46b5f4`，`vermagic` 与 `uname -r` 完全一致。**归档内 `.ko` 为 `5.10.92-rt60-v8-v1.0.1+` 构建，SHA256 `841566a2...`，不可部署到该 DG1000。** 详见 `docs/protocol-confirmation.md §8.2`。
+- [ ] 在维护窗口验证 `amba-pl011_official.ko` 可加载；当前只确认文件存在且 `vermagic` 匹配，**未执行** `rmmod`/`insmod`。加载会停止控制器服务，必须先在平台确认失败恢复流程。
+  - 2026-12-02 静态复核 `xarm_new_product_tool`：生产客户端全文无 `rmmod`/`insmod`/`modprobe`/`pl011` 命令，只上传、解压并调用控制器端 `flash.py`；归档 `flash.py:104-127` 在烧写流程内联执行 kill → `rmmod amba-pl011` → `insmod` → `chmod`，`run_cmd()` 丢弃返回码，`finally` 只打印 `ALL_SUCCEED_FLAG`。**生产项目没有独立的“加载验证”步骤，也没有失败恢复实现。** 因此维护窗口验证必须由平台先给出恢复步骤，不能照搬生产流程。
+  - **2026-12-02 决定：初版按生产工具逻辑执行，不把该验证设为初版门禁。** 不增加独立 `.ko` 加载验证或自动恢复；风险保留，待平台给出恢复流程后再补做。见 `DRIVER_FLASH.md §9.1`。
+- [ ] 确认烧写失败后的驱动/服务恢复流程；当前 `flash.py` 不恢复 `amba-pl011`，也不重启被 kill 的 `xArmX3-controler` / `UserProgramServer`。**新阻塞项** — 生产项目复核结论：`rmmod`/`insmod` 返回码未检查；失败路径返回 `-10`，不调用 `reboot()`；仅在 `all_succeed` 时整机重启。没有可复用的恢复实现，只能向平台确认人工恢复步骤。
+  - **2026-12-02 决定：初版按生产工具逻辑处理失败 — 停止当前设备、不恢复驱动/服务、不自动重启、不重试；现场恢复由人工按平台确认的步骤执行或整机重启。** 平台恢复文档仍是待办，但不阻塞初版实现。见 `DRIVER_FLASH.md §9.1`。
+- [x] **板号 8 范围确认**：现行生产工具已删除 `ft_bin_file` 参数和上传分支，`range(1, 8)` 只处理 1-7；板号 8 不在当前生产范围。若需求包含 FT，必须补 `ft_app.bin` 包规则、上传和验收；否则在新项目中明确标记不支持。
+- [x] **`io_version` 风险复核**：SDK `get_tgpio_version()` 正常返回 `(code, "x.y.z")`，失败时通常为 `'*.*.*'` 而非空串；生产自动选包路径检查 `io_ret`/非空，但烧写调用忽略 `io_ret`。新项目必须对末端板校验 `ret == 0` 且版本可解析，不能用 `'*.*.*'` 猜 Boot ID。
+- [x] **核对生产现场 `arm_tool.tar.gz` 与本仓库样本 SHA256**：已安装生产工具 `C:\Program Files\UFACTORY 生产工具\resources\tools\driver_update\arm_tool.tar.gz`、生产资源目录 `\\192.168.1.19\releases\QA_Data\resources\tools\driver_update\arm_tool.tar.gz`、生产 `resources.zip` 内同路径条目均为 28,230 bytes、SHA256 `4ff286cfb0a134a9018bed9cf2917accd4988a3110e29f1e5a9c7d9e74e709dc`，与本仓库 `tools/arm_tool.tar.gz` 一致。详见 `docs/protocol-confirmation.md §8.3`。控制器内已解压副本未直接读取。
+- [x] **归档 `.ko` 兼容性确认**：归档内 `drivers/amba-pl011_official.ko` 的 `vermagic=5.10.92-rt60-v8-v1.0.1+`，与 DG1000 的 `5.10.110-rt65-v8-v1.0.2+` 不一致；不得复制到 DG1000。生产工具使用的是镜像预置模块。
+- [x] 实机采样 DG1000 + XS1305：`xarm.version_number`、`get_servo_version(8)`、`get_tgpio_version()`、`arm.get_power_board_version()`、`xarm.sn`、`xarm.control_box_sn`、`xarm.axis`、`xarm.device_type`、`uname -m`、18330 探测结果，写入 `docs/protocol-confirmation.md`。
+  - [x] 2026-12-02 部分采样（SDK 只读）：实机完整 SN `XS130308B22L06`（前缀 **XS1303，不是 XS1305**）；`version_number=(2,7,110)`、`axis=7`、`device_type=7`；急停 IO 触发（err=2），`get_servo_version(8)`/`get_tgpio_version()` 返回 code 10 `*.*.*`（无效）；电源/安全 `5.6.11`/`5.6.15`；18330 发送 `UFACTORY` 返回 128 bytes。详见 `protocol-confirmation.md §8.4`。
+- [x] **确认 `XF/XI/XS1305` 轴数映射**：SDK `1.18.11` `xarm/x3/xarm.py:1840` 定义 `axis_map = {5:'F', 6:'I', 7:'S'}`，`:1844` 要求标准 xArm SN 满足 `sn[0]=='X' and sn[1]==axis_map[self.axis]`。结论：`XF1305`=5 轴、`XI1305`=6 轴、`XS1305`=7 轴；`1305` 是系列/代际代号，不是轴数。2026-12-02 XS1303 实机 `XS` 前缀 + `xarm.axis=7` 一致。运行时轴数仍以 SDK `xarm.axis` 为准，SN 映射只作交叉校验，不一致即阻断；旧代码的 `sn[1]=='X' → 6` 分支不移植。**XS1305 实机仍未采样，不得标记为已验证机型。** 详见 `protocol-confirmation.md §8.5`。
+- [x] **确认末端板 V1.x / 新版 Boot ID 判定依据（代码）**：`joint_update2.py:167` 的规则为 `io_version[0] == '1'` → `AA 01`，否则 `AA 09`。生产配置 `config.py:77-80` 证明 1.x = 旧 tgpio、2.x/3.x = 新版（1300/Lite6/850），判定依据与代码分支一致。旧代码按首字符判断，`'*.*.*'` 会误选 Boot ID 9、`10.x` 会误判为 1；新项目必须按解析后的 major 判断（1→1，2/3→9，其余阻断）。详见 `protocol-confirmation.md §5.2`。
+- [ ] **实机验证末端板 Boot 进入行为**：需一块已知 V1.x 末端板和一块已知新版末端板，在维护窗口、急停释放、授权使能、恢复流程确认后，分别验证 `AA 01` / `AA 09` 确实进入 Boot。当前 `192.168.1.76` 为 XS1303、急停 IO 触发（err=2），`get_tgpio_version()` 返回 `(10, '*.*.*')`，无法判定；未执行 Boot/串口/烧写/驱动切换。
+- [x] **向需求方回写两处修正**：固件版本改用 `xarm.version_number`；安全/电源版本改用 `arm.get_power_board_version()` 前 3 位/后 3 位，`get_tgpio_version()` 仅用于 End IO。回写文档见 `docs/REQUIREMENTS_CORRECTIONS.md`（含生产代码行号、SDK 返回结构、实机样本和验收用例）。**待需求方确认后合并回需求/验收文档。**
+- [x] **确认客户对跳过退出码和烧写重试策略的最终约定**（2026-12-02 已确认）：正常同版本跳过和 `NO_UPGRADE_REQUIRED` 返回 `0`，不重启，不设独立跳过退出码；失败/阻断/停止返回 `1`。生产 wrapper 的 5 次调用和软/硬复位重试不移植；`flash_retry` 固定为 `0`，配置加载器和 `UpgradeContext` 拒绝非 `0`。见 `UPGRADE_FLOW.md §7`、`DRIVER_FLASH.md §7`、`MODULES.md §6` 第 17/18 项。
+- [x] **确认多 IP 批次失败隔离约定**（2026-12-02 已确认）：单台设备失败只停止该设备，关闭会话后继续下一台；下一台重新创建会话、重新识别并读取版本，不复用失败状态；批次汇总仍返回非零退出码不影响继续执行。Ctrl+C 例外，不启动后续 IP。见 `UPGRADE_FLOW.md §5`、`MODULES.md §6` 第 19 项。
+
+交付：`docs/protocol-confirmation.md`、协议样本、`flash.py` 阅读记录和剩余待确认项清单。
+
+## Phase 1：工程骨架
+
+- [x] 建立 src layout、pyproject、依赖和质量工具。
+- [x] 建立 Domain 模型、Enum、异常体系。
+- [x] 建立配置加载和校验。
+- [x] 建立日志系统及脱敏测试。
+- [x] 建立 CLI/API 空实现。
+- [x] 建立 CI 或本地质量检查脚本。
+
+验收：无真实设备连接时，单元测试和 CLI `--help` 可运行。
+
+验收记录（2026-12-03）：
+
+- `python scripts/check.py` → ruff、ruff format、mypy、pytest 全部通过，`120 passed`。
+- `PYTHONPATH=src python -m xarm_upgrader --help` / `--version` → 退出码 `0`。
+- `PYTHONPATH=src python -m xarm_upgrader --check` → 校验 11 个本地资源路径，输出 `No device connection was attempted.`。
+- `BatchManager.run()` 在打开任何设备会话前抛出 `NOT_IMPLEMENTED`，符合 Phase 1 骨架边界。
+- Domain 层无第三方 I/O 依赖（无 `xarm` / `paramiko` / `serial` 导入）。
+- 本次未连接设备，未执行任何写操作。
+
+## Phase 1.5：从旧项目移植（v1.1 新增，按 REUSE_MAP §12 检查清单验收）
+
+- [ ] `ssh/transport.py`：移植 `SSHTransport`，去掉 `report_que`、`known_hosts` 删除、硬编码密码；`upload` 改为同步返回 + 进度回调。
+- [ ] `ssh/command.py`：同步 `run()`，显式超时，sudo 不泄露密码到日志。
+- [ ] `sdk/adapter.py`：按 §3 表格封装 6 个读取接口；`ret != 0` 抛 `DeviceReadError`。
+- [ ] `dg1000/identity.py`：SN 规则、轴数映射、`islite6controller` 判定。
+- [ ] `dg1000/version_reader.py`：移植 `get_board_version` 的读取部分，转 `Version`。
+- [ ] `firmware/installer.py`：移植 `install_script`，脚本经 SFTP 上传；`axis`/`device_type` 强制来自设备。
+- [ ] `studio/installer.py`：移植 `install_offline`，**修复回滚逗号、检查备份返回值、恢复大小比对、安装后写回 `release_config.json`、备份延迟到复检后清理**。
+- [ ] `drivers/flash_tool.py`：按生产逻辑（`DRIVER_FLASH.md §9.1`）移植上传/解压/调用契约；失败不恢复驱动/服务、不自动重启；`flash_retry=0`；以 `ALL_SUCCEED_FLAG:T` + 退出码双判据。
+- [ ] `drivers/package_rules.py`：移植文件名→版本、前缀常量、目录选择、major 规则；**去掉"取最高版本"**，改为唯一匹配。
+- [ ] `serial/crc16.py`：复用 `crc_modbus`。
+- [ ] `reboot_service.py`：`sudo reboot` + 等待重连。
+- [ ] 单元测试：旧项目已知缺陷（回滚拼成单命令、`json.loads(encoding=)`、无超时）各有回归用例。
+
+验收：对照 `REUSE_MAP.md §12` 检查清单逐项打勾；grep 结果中无 `GLOBAL`、`gen.coroutine`、`report_que`、硬编码密码。
+
+## Phase 2：设备接入与前置检查
+
+- [ ] 实现 SDK 适配器。
+- [ ] 实现 SSH/SFTP 适配器。
+- [ ] 实现设备身份、SN、架构读取。
+- [ ] 实现版本解析和 major 策略。
+- [ ] 实现 PackageResolver 与包校验。
+- [ ] 实现设备锁协议。
+
+验收：可对 Mock 设备生成完整 UpgradePlan，不执行写操作。
+
+## Phase 3：非驱动模块
+
+- [ ] Firmware 安装器。
+- [ ] Studio 安装器、备份与回滚。
+- [ ] 安装脚本结果检查。
+
+验收：模拟成功/失败/回滚；目标控制器实机验证通过后才进入发布分支。
+
+## Phase 4：驱动烧写
+
+- [ ] 控制器端工具上传和执行封装（Phase 1.5 已移植调用契约，此处补异常路径）。
+- [ ] 串口驱动切换适配（命令来自 `flash.py` 阅读结果）。
+- [ ] Boot 私有协议实现（仅当决定不沿用控制器端 `flash.py` 时才做；常量见 DRIVER_FLASH §0）。
+- [ ] Ymodem 传输与结果判定（同上）。
+- [ ] Servo 逐轴执行。
+- [ ] End IO / Safe / PWR 板卡适配。
+- [ ] 异常与取消恢复策略。
+
+验收：协议模拟测试、故障注入和目标硬件测试全部通过。
+
+## Phase 5：编排与复检
+
+- [ ] 完成固定顺序编排。
+- [ ] 完成失败隔离和批次串行（客户已确认：单台失败不阻断后续 IP；下一台重新建会话，见 `UPGRADE_FLOW.md §5`）。
+- [ ] 完成单次控制器整机重启。
+- [ ] 完成重启后六类版本复检。
+- [ ] 完成 Ctrl+C 安全取消。
+- [ ] 完成批次和单设备结果汇总。
+
+验收：全流程测试覆盖成功、失败、中断、跳过和重跑。
+
+## Phase 6：交付
+
+- [ ] README 安全提示和操作手册。
+- [ ] 配置模板、IP 模板、包目录示例。
+- [ ] 客户环境安装说明。
+- [ ] 测试报告、已验证设备矩阵和已知限制。
+- [ ] 版本发布与回滚说明。

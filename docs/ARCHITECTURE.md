@@ -1,0 +1,185 @@
+# ARCHITECTURE.md — 总体架构
+
+## 1. 设计目标
+
+- 以安全、可审计、可恢复为第一优先级。
+- 同步执行；批次内设备串行，设备内模块串行，关节轴逐轴串行。
+- 业务流程与 SSH、文件传输、串口协议、SDK 解耦。
+- 所有升级动作先形成完整 `UpgradePlan`，通过前置校验后才允许执行。
+- CLI 与 Python API 共用同一 Application 层。
+
+## 2. 分层结构
+
+```text
+CLI / Public API
+       |
+Application
+       |
+Domain  <---- Policies / State / Models
+       |
+Device Adapters / Upgrade Modules
+       |
+Infrastructure (SSH, SDK, Serial, FS, Process, Logging)
+```
+
+### CLI Layer
+解析参数、打印结果、映射退出码。不得包含升级业务逻辑。
+
+### Public API
+对外暴露 `run_upgrade()`，负责参数校验并调用批次应用服务。
+
+### Application Layer
+编排批次、单设备升级、前置检查、重启、复检、取消和结果汇总。
+
+### Domain Layer
+定义设备信息、版本、升级计划、状态、错误码和策略。不得依赖 Paramiko、pyserial 等基础设施库。
+
+### Device Layer
+封装 DG1000 控制器能力、SDK 调用、设备识别和设备端操作适配。
+
+### Upgrade Modules
+Firmware、Studio、Servo、End IO、Safe、PWR 六类独立升级器。
+
+### Infrastructure
+SSH/SFTP、命令执行、文件系统、进程、串口协议适配、日志和配置读取。
+
+## 3. 推荐目录
+
+```text
+xarm-batch-upgrader/
+├── README.md
+├── AGENTS.md
+├── pyproject.toml
+├── requirements.txt
+├── upgrade.py
+├── upgrade_config.ini
+├── ips.txt
+├── packages/
+├── tools/
+├── src/xarm_upgrader/
+│   ├── __init__.py
+│   ├── api.py
+│   ├── cli.py
+│   ├── exit_codes.py
+│   ├── application/
+│   │   ├── batch_manager.py
+│   │   ├── upgrade_orchestrator.py
+│   │   ├── device_upgrade_runner.py
+│   │   ├── preflight_service.py
+│   │   ├── reboot_service.py
+│   │   ├── verification_service.py
+│   │   ├── cancellation_service.py
+│   │   └── result_service.py
+│   ├── domain/
+│   │   ├── models/
+│   │   ├── enums/
+│   │   ├── policies/
+│   │   └── exceptions.py
+│   ├── devices/
+│   │   ├── device_factory.py
+│   │   ├── dg1000/
+│   │   └── sdk/
+│   ├── upgrades/
+│   │   ├── base.py
+│   │   ├── firmware/
+│   │   ├── studio/
+│   │   └── drivers/
+│   │       ├── servo/
+│   │       ├── end_io/
+│   │       ├── safe/
+│   │       └── pwr/
+│   ├── infrastructure/
+│   │   ├── ssh/
+│   │   ├── serial/
+│   │   ├── filesystem/
+│   │   ├── process/
+│   │   └── logging/
+│   ├── config/
+│   └── utils/
+└── tests/
+    ├── unit/
+    ├── integration/
+    ├── hardware/
+    ├── fixtures/
+    └── mocks/
+```
+
+## 4. 固定升级顺序
+
+```python
+UPGRADE_ORDER = (
+    "firmware",
+    "studio",
+    "servo",
+    "end_io",
+    "safe",
+    "pwr",
+)
+```
+
+配置中的 `items` 只能启用或禁用模块，不能改变顺序。所有启用模块完成后，控制器整机最多重启一次，再执行版本复检。
+
+## 5. 关键领域模型
+
+- `DeviceInfo`：IP、机械臂 SN、机械臂型号、控制器 SN、控制器型号、架构、SDK 连接信息。
+- `Version`：原始版本字符串、解析后的 major/minor/patch（仅在格式确认后填充）。
+- `UpgradeItem`：模块标识、当前版本、目标版本、包路径、状态、执行结果。
+- `UpgradePlan`：设备信息、按固定顺序排列的模块计划、是否需要整机重启。
+- `UpgradeResult`：设备级状态、模块结果、版本前后值、耗时和错误信息。
+- `UpgradeState`：设备级与模块级状态枚举。
+
+所有版本对象必须保留 `raw` 原始值；不能因解析失败而丢失设备返回的原始版本信息。
+
+## 6. 依赖方向与边界
+
+- Domain 不得导入 Application、Infrastructure 或第三方 I/O 库。
+- Upgrade 模块通过接口使用设备端能力，不得直接散落 SSH 命令。
+- Application 负责流程，不实现私有协议细节。
+- Infrastructure 实现接口，不决定业务升级顺序。
+- CLI/API 不得绕过 `UpgradeOrchestrator` 直接调用某个升级器。
+
+## 7. 设备端锁与互斥
+
+升级开始前尝试获取设备端锁（建议 `/run/xarm_upgrade.lock`），锁中记录 PID、启动时间、客户端标识和升级任务 ID。锁存在时必须检查持有进程及任务状态；不得仅因锁文件存在就直接删除。
+
+该锁只能约束遵守同一锁协议的工具，不能保证阻止第三方程序或人工直接访问串口。应同时在 README 和运行日志中明确“升级期间禁止其他工具操作”。
+
+## 8. 状态持久化
+
+建议保存每批次状态快照用于审计和故障诊断。重跑时必须重新连接设备、重新读取 SN/型号/架构/当前版本并重新生成计划；不得仅凭历史状态跳过前置校验或认定设备已升级成功。
+
+## 9. 重启策略
+
+- 仅当所有启用模块都执行成功或正常跳过，且至少一个模块实际安装成功时，才进行一次控制器整机重启。
+- 全部模块均为正常跳过时，不重启，结果为 `NO_UPGRADE_REQUIRED`。
+- 任一模块失败、设备被阻断或收到取消请求时，不执行控制器整机重启。
+- MCU 单板通过 `M` 指令重启不计入控制器整机重启次数。
+- 重启等待与重连：旧项目 `reboot()` 只下发 `sudo reboot`（`firmware.py:428-447`），无等待逻辑。本项目 `RebootService` 需在 `reboot_wait_s` 内轮询 TCP 22 → SSH `true` → 18333 → SDK `connect()`，全部可达后才进入 `VERIFYING`。
+- Studio 备份目录 `/home/uf/.UFACTORY/xarm/software-bak` 只在 `VERIFYING` 通过后清理。
+
+## 10. 与 xarm_new_product_tool 的关系（v1.1 新增）
+
+本项目**不复用旧项目的运行框架**，只移植经过生产验证的设备端操作逻辑。逐模块映射、行号与必修缺陷见 `docs/REUSE_MAP.md`。
+
+| 层 | 新项目 | 旧项目来源 | 方式 |
+|---|---|---|---|
+| Infrastructure | `ssh/transport.py` | `common/transport/ssh.py` `SSHTransport` | 直接改造（剥离 `GLOBAL`、硬编码密码、`known_hosts` 删除、无超时） |
+| Infrastructure | `ssh/command.py` | `ssh.py::exec_command`、`remote_cmd.py::_exec_cmds` | 重写为同步 `run(cmd, timeout_s, sudo)` |
+| Infrastructure | `serial/crc16.py` | `handlers/fittings/common_modules/crc16.py:63` | 直接复用 |
+| Devices | `sdk/adapter.py` | `robot_test_cmd.py:361,391,432`、`gl.py:51` | 重写（每台设备独立实例） |
+| Devices | `dg1000/identity.py` | `robot_test_cmd.py:275-278,440-448` | 直接改造 |
+| Devices | `dg1000/version_reader.py` | `robot_test_cmd.py::get_board_version` | 直接改造 |
+| Upgrades | `firmware/` | `firmware.py:66-153, 262-363` | 直接改造 |
+| Upgrades | `studio/` | `remote_cmd.py:38-113, 358-520` | 直接改造 + 修回滚 bug |
+| Upgrades | `drivers/` | `firmware.py:690-699, 943-1183`、`robot_test_cmd.py:511-745` | 重写（去掉自动重试与"取最高版本"） |
+| Domain | `version.py` | `studio.py:342-352` | 重写（不用 `distutils`） |
+| Application / CLI / API | 全部 | — | 新写 |
+
+硬约束：
+
+1. **不引入 tornado / `gen.coroutine` / `yield`**。旧项目 20 处 `yield transport.upload(...)` 在 Tornado 6 下本身就是 bug，新项目全同步。
+2. **不引入 `GLOBAL` 单例**。配置、日志、设备会话全部显式传参。
+3. **不复制任何凭据**。旧 `ssh.py:121` 的硬编码密码不得进入代码、文档、日志。
+4. **Python 3.10+**。旧项目的 `collections.Iterable`、`distutils.StrictVersion`、`json.loads(encoding=)` 兼容问题不移植。
+5. **脚本经 SFTP 上传**后执行，不用 `echo '<脚本>' > file`。
+6. **初版只实现 ARM（DG1000 / aarch64）路径**；x86（`x86_tool.tar.gz`、`/etc/local.d/*.start` 改写、`upload_log_file`）作为扩展点保留接口，不实现。
