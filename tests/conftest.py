@@ -7,7 +7,14 @@ from pathlib import Path
 
 import pytest
 
-from tests.support import BASE_CONFIG, PACKAGE_FILES
+from tests.support import (
+    BASE_CONFIG,
+    FIRMWARE_PACKAGE,
+    PLAIN_FILES,
+    STUDIO_PACKAGE,
+    write_firmware_package,
+    write_studio_package,
+)
 from xarm_upgrader.config.loader import load_config
 from xarm_upgrader.config.models import AppConfig
 from xarm_upgrader.infrastructure.logging import get_logger
@@ -22,7 +29,14 @@ def config_file(tmp_path: Path) -> Path:
 
 @pytest.fixture
 def resource_tree(tmp_path: Path) -> Path:
-    for relative in PACKAGE_FILES:
+    """构造本地资源树。
+
+    固件包与 Studio 包必须是真实格式：``--check`` 会校验它们的结构。
+    驱动 BIN 与烧写工具归档只需存在且非空。
+    """
+    write_firmware_package(tmp_path / FIRMWARE_PACKAGE)
+    write_studio_package(tmp_path / STUDIO_PACKAGE)
+    for relative in PLAIN_FILES:
         path = tmp_path / relative
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(b"x")
