@@ -1,5 +1,112 @@
 # CHANGELOG
 
+## v1.29 — 2026-12-03
+
+主题：Phase 1.5 第 11 项 —— 控制器整机重启与重连等待。
+
+### 变更
+
+- `application/reboot_service.py`：实现 `RebootService.reboot_once_and_wait()`，
+  返回 `RebootOutcome(attempted, ready, waited_s, connection_dropped, reason)`。
+- 新增 `infrastructure/network/reconnect.py`：`wait_until_ready()` 有序轮询骨架 +
+  `tcp_port_open()` TCP 探测。
+- 新增 `tests/unit/test_reboot_service.py`（19 例）与 `tests/unit/test_reconnect.py`（22 例）。
+
+### 关键实现决定
+
+- **不用命令退出码判断重启是否生效**：设备重启必然断开 SSH，`sudo reboot`
+  往往拿不到返回码。`EOFError`/`OSError`/`TimeoutError`/`ConnectionError`
+  一律视为预期内的连接中断并继续等待；唯一判据是"能否重新连上"。
+- **不重试重启**：每次调用只下发一次；等待失败即返回 `ready=False`。
+- **取消边界在命令之前**：命令已发出后不中途放弃，避免留下无法确认的状态。
+- **异常不吞**：只有连接类异常被当作"尚未就绪"，其它异常照常抛出。
+- **轮询顺序固定**：TCP 22 → SSH → 18333 → SDK，前一项不通过不检查后一项；
+  任一失败后下一轮从第一项重来，避免抖动时跳过探测。
+- **有界**：除总时限外还有 10,000 次轮询上限，防止时钟不前进时忙等。
+
+### 与旧项目的差异
+
+旧 `reboot()`（`firmware.py:428-447`）无论结果都置 `reboot_result=True`，且
+**没有等待、没有重连、没有复检**。本实现补上等待，并且不把"命令已发出"
+当成"重启成功"。
+
+### 已知限制
+
+若 `sudo reboot` 因权限/密码失败而会话仍然存活，`wait_until_ready()` 可能
+立即返回 True，本层无法区分"重启很快"与"从未重启"。真正的检测依赖 Phase 2
+会话实现（`reboot()` 让会话失效、`wait_until_ready()` 新建连接），已写入
+模块 docstring 与 `docs/ARCHITECTURE.md §9` 契约，不使用日志字符串匹配去猜。
+
+### 更新文件
+
+- `src/xarm_upgrader/application/reboot_service.py`
+- `src/xarm_upgrader/infrastructure/network/__init__.py`（新增）
+- `src/xarm_upgrader/infrastructure/network/reconnect.py`（新增）
+- `tests/unit/test_reboot_service.py`（新增）
+- `tests/unit/test_reconnect.py`（新增）
+- `docs/TASKS.md`、`docs/REUSE_MAP.md`、`CHANGELOG.md`
+
+### 测试
+
+`python scripts/check.py` → `433 passed`，ruff/format/mypy 全部通过。
+
+### 未验证
+
+**未在真机重启控制器。** 真实重启耗时、`wait_until_ready()` 的实际可达性
+判断、Studio 18333 恢复时间、SDK 重连稳定性均待维护窗口确认。
+
+## v1.28 — 2026-12-03
+
+主题：Phase 1.5 第 10 项 —— CRC16-Modbus 实现核对。
+
+### 变更
+
+- `infrastructure/serial/crc16.py`：补充来源、参数与验证方式说明；保留逐位实现。
+- `tests/unit/test_crc16.py`：从 3 例扩到 40 例。
+
+### 等价性验证（本次新增）
+
+直接加载旧项目 `handlers/fittings/common_modules/crc16.py` 的**真实函数**逐字节比对：
+
+- 全部 256 个单字节输入：零差异；
+- 全部 65,536 个双字节输入：零差异（摘要 `baf9f39ac92af1ee0ea19bef32dedb4ca9b147214d7011574eb4614f6bc14d9f` 已写入测试）；
+- 0/1/2/5/7/13/64/257/1024 字节随机样本：零差异；
+- 空输入两边都是 `ffff`。
+
+### 发现：旧实现表名与内容相反
+
+旧文件里 `CRC_TABLE_H` 注释写"CRC 高位字节值表"，实际存的是标准 Modbus 表的**低字节**；
+`CRC_TABLE_L` 存的是**高字节**。算法里两者交叉使用（`crch = crcl ^ CRC_TABLE_H[index]`），
+结果正确但按名字理解会得出相反结论。本实现不复制该表，直接逐位计算。
+
+### 测试覆盖
+
+- 标准 Modbus 校验值 `123456789` → `37 4B`；
+- 归档内 10 条旧软复位帧 + 10 条新软复位帧逐条复算（常量取自 `joint_update2.py`）；
+- 旧工具黄金向量（含 `b"UFACTORY"`）；
+- 穷举 65,536 个双字节输入的 SHA256 摘要，锁死多项式/初值；
+- 接口约定：返回 2 字节低字节在前、接受 `bytearray`/`memoryview`、拒绝 `str`。
+
+### 范围
+
+本模块**不含** Boot 帧构造、串口驱动切换，也不含 Ymodem 的 CRC-CCITT（不同多项式）；
+初版沿用控制器端 `flash.py`，客户端不实现 Ymodem。
+
+### 更新文件
+
+- `src/xarm_upgrader/infrastructure/serial/crc16.py`
+- `tests/unit/test_crc16.py`
+- `docs/TASKS.md`、`docs/REUSE_MAP.md`、`CHANGELOG.md`
+
+### 测试
+
+`python scripts/check.py` → `392 passed`，ruff/format/mypy 全部通过。
+
+### 未验证
+
+CRC 参数来自已验证代码与本仓库归档帧常量，**不是实机通信验证**。Boot 进入时序、
+驱动切换、Ymodem 传输均未在真机执行。
+
 ## v1.27 — 2026-12-03
 
 主题：Phase 1.5 第 9 项 —— 驱动板 BIN 包选择规则。

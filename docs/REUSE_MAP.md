@@ -200,7 +200,7 @@ BIN 重命名后上传到 /home/uf/joint_lite6_flash_tool/：
 | `joint_update2.py` | `JointUpdate._upload_firmware` (139-228) | 业务波特率 2M（`command/sys_config.py:6`），Boot 波特率 921600；软复位帧 `AA <id> 64 06 07 00 01 <CRC16>`，**CRC16-Modbus（poly 0xA001，init 0xFFFF），低字节先发，覆盖整帧 `AA id 64 06 07 00 01`**（已逐帧反算验证：id=1 → `11 9A`，id=3 → `10 78`，id=9 → `10 D2`）；切 921600 后**每 10 ms 发 `AA <bootID>` 共 100 次**；发 `U`，sleep 1，最多等 100×0.1 s 收 `C`；YMODEM 发送后 `read_all` → sleep 0.5 → 发 `M`。命令字：`U` 升级、`V` 查版本、`O` 离开 boot、`M` 重启。 |
 | 同上 | Boot ID 选择 (167) | ARM tar：1-8 用 `AA <id>`；9 在 `io_version[0] == '1'` 时用 `AA 01`，否则 `AA 09`；10 用 `AA 0A`；11/12 用 `AA 01`。旧 x86 参考实现为 id≥9 统一 1，已被 ARM 版细化；实机行为仍待确认。 |
 | 同上 | 串口节点 (155-168) | ARM tar：9 → `/dev/ttyAMA2`，10 → `/dev/ttyAMA3`，11 → `/dev/ttyAMA4`，其余（含 1-8、12）→ `/dev/ttyAMA1`；构造参数 `ttyAMA4` 未用于单板路径。x86 参考：9 → `/dev/ttyXR1`，10 → `/dev/ttyXR3`，其余 → `/dev/ttyXR0`，与需求附录 C 的 `/dev/ttyXR4~7` 不一致。 |
-| `handlers/fittings/common_modules/crc16.py:63` | `crc_modbus(data)` | 工作区内仍有 Modbus CRC16 查表实现，可直接复用为 `infrastructure/serial/crc16.py`（返回 2 字节，低字节在前）。 |
+| `handlers/fittings/common_modules/crc16.py:63` | `crc_modbus(data)` | 已复用为 `infrastructure/serial/crc16.py`（逐位实现，poly `0xA001`/init `0xFFFF`/反射/低字节在前）。**2026-12-03 与旧函数穷举比对通过**（256 个单字节 + 65,536 个双字节 + 多种长度样本，零差异）。注意旧表名与内容相反：`CRC_TABLE_H` 实为低字节表、`CRC_TABLE_L` 实为高字节表，本实现不复制该表。 |
 | `handlers/fittings/arm_instructions/xarm3_hexcmd.py:146-172` | `entry_boot(id)` | 每 30 ms 发 `AA id` 共 100 次（与 joint_update2 的 10 ms 不同，说明时序有容差，以 `flash.py` 为准）。 |
 
 ## 9. 版本比较
@@ -219,6 +219,12 @@ BIN 重命名后上传到 /home/uf/joint_lite6_flash_tool/：
 2. 轮询：TCP 22 可达 → SSH 可执行 `true` → 18333（Studio ws）可达 → SDK `connect()` 成功，总时限 `reboot_wait_s`。
 3. 复检六类版本（§3 的读取方式）。
 4. 任一启用模块不等于目标 → `FAILED`；期间 Studio 备份目录 `software-bak` 在此之后才清理。
+
+**移植结果（2026-12-03）**：
+
+- `application/reboot_service.py`：`reboot_once_and_wait()` 返回 `RebootOutcome`，不重试重启，命令退出码不参与判断，只在命令下发前检查取消。
+- `infrastructure/network/reconnect.py`：有序轮询骨架 + `tcp_port_open()`；SSH/18333/SDK 探测由 Phase 2 会话注入。
+- 第 2、3、4 步的实机执行仍未实现（属 Phase 2/5）；当前只有第 1 步与通用轮询框架。
 
 ## 11. 配置与日志
 

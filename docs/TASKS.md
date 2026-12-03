@@ -87,8 +87,21 @@
   - 顺带把 `upgrades/package_rules.py` 的 `_validate_readable_package` 公开为 `validate_readable_package`，供驱动规则复用；并把 `tests/support.py` 与 `test_package_rules.py` 中 `end_io/xarm1350` 笔误改为文档规定的 `xarm1305`。
   - 新增 `tests/unit/test_driver_package_rules.py`（32 例）。用仓库真实样本跑通四类选包（关节 5.0.19 / 末端 3.1.7 / 安全 5.6.15 / 电源 5.6.11）。
   - **注意**：本仓库 `packages/driver/power/mini_controller/xArmPwrApp_V5.6.11_debug_20250703.bin`（62,272 B，SHA256 `2ab45a8a...`）与生产工具目录同名文件（62,280 B，SHA256 `5c202c5d...`）**不一致**；其余三类与生产完全一致。差异原因未确认，交付前须换用生产原件。见 `docs/protocol-confirmation.md §8.6`。
-- [ ] `serial/crc16.py`：复用 `crc_modbus`。
-- [ ] `reboot_service.py`：`sudo reboot` + 等待重连。
+- [x] `serial/crc16.py`：复用 `crc_modbus`。
+  - 2026-12-03 完成：`infrastructure/serial/crc16.py` 保留逐位实现（poly `0xA001`、init `0xFFFF`、反射、低字节先发），补齐 docstring 说明来源与验证方式。
+  - **等价性验证**：直接加载旧项目 `handlers/fittings/common_modules/crc16.py` 的真实函数，与本实现比对——全部 256 个单字节输入、全部 65,536 个双字节输入、以及 0/1/2/5/7/13/64/257/1024 字节样本，**零差异**；空输入两边都是 `ffff`。
+  - **旧实现的一个易误读点**：旧文件里名为 `CRC_TABLE_H`（注释"CRC 高位字节值表"）的表，实际存的是标准 Modbus 表的**低字节**；`CRC_TABLE_L` 存的是**高字节**。两者在算法里是交叉使用的（`crch = crcl ^ CRC_TABLE_H[index]`），所以结果正确，但按名字去理解会得出相反结论。本实现不复制这张表，直接逐位计算，避免继承这个命名陷阱。
+  - 测试从 3 条扩到 40 例：标准 `123456789` → `37 4B`；归档内 10 条旧帧 + 10 条新帧逐条复算；旧工具黄金向量（含 `b"UFACTORY"`）；**全部 65,536 个双字节输入的 SHA256 摘要**（`baf9f39a...`）用于锁死多项式/初值；接口约定（返回 2 字节低字节在前、接受 `bytearray`/`memoryview`、拒绝 `str`）。
+  - 范围说明：本模块**不含** Boot 帧构造、串口驱动切换，也不含 Ymodem 的 CRC-CCITT（那是另一个多项式，且初版沿用控制器端 `flash.py`，客户端不实现 Ymodem）。
+- [x] `reboot_service.py`：`sudo reboot` + 等待重连。
+  - 2026-12-03 完成：`RebootService.reboot_once_and_wait()` 下发一次重启，再在 `timeout_s` 内调用 `DeviceSession.wait_until_ready()` 等待恢复，返回 `RebootOutcome(attempted, ready, waited_s, connection_dropped, reason)`。
+  - **不用命令退出码判断**：设备重启必然断开 SSH，`sudo reboot` 往往拿不到返回码。`EOFError`/`OSError`/`TimeoutError`/`ConnectionError` 一律视为"预期内的连接中断"，继续等待；真正的判据只有"能否重新连上"。旧项目 `firmware.py:428-447` 无论结果都置 `reboot_result=True` 且**完全没有等待**，这两点都不移植。
+  - **不重试重启**：每次调用只下发一次；等待失败即返回 `ready=False`，由编排层记录设备状态。
+  - **取消边界**：只在重启命令下发**之前**检查取消标志。命令一旦发出，中断客户端不会让设备更快恢复，反而可能留下无法确认的状态。等待结束后由编排层按 `UPGRADE_FLOW.md §4` 决定是否放弃后续模块。
+  - **异常不吞**：只有连接类异常被当作"尚未就绪"；`ValueError` 之类的真实缺陷照常抛出。
+  - **已知限制（写入 docstring）**：若 `sudo reboot` 因权限/密码失败且会话仍然存活，`wait_until_ready()` 可能立即返回 True，本层无法区分"重启很快"和"从未重启"。真正的检测依赖 Phase 2 会话实现：`reboot()` 必须让会话失效，`wait_until_ready()` 必须新建连接。不使用日志字符串匹配去猜。
+  - 新增 `infrastructure/network/reconnect.py`：`wait_until_ready(probes, ...)` 提供 `ARCHITECTURE.md §9` 所需的有序轮询骨架（前一项不通过不检查后一项；任一失败下一轮从第一项重来；有时限与次数上限；可取消），`tcp_port_open()` 提供 TCP 22 探测。SSH/18333/SDK 探测由 Phase 2 会话注入，Application 层不碰 socket/paramiko/SDK。
+  - 新增 `tests/unit/test_reboot_service.py`（19 例）与 `tests/unit/test_reconnect.py`（22 例），全部使用假会话、虚拟时钟与本地临时端口。**未在真机重启控制器**。
 - [ ] 单元测试：旧项目已知缺陷（回滚拼成单命令、`json.loads(encoding=)`、无超时）各有回归用例。
 
 验收：对照 `REUSE_MAP.md §12` 检查清单逐项打勾；grep 结果中无 `GLOBAL`、`gen.coroutine`、`report_que`、硬编码密码。
