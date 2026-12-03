@@ -136,12 +136,15 @@ def test_no_json_loads_with_encoding_keyword(sources: list[tuple[str, str, ast.M
     assert not offenders, f"json.loads/load called with encoding=: {offenders}"
 
 
-def test_json_loads_receives_decoded_text(sources: list[tuple[str, str, ast.Module]]) -> None:
-    """``json.loads`` 的实参必须是已解码文本，不能是原始 bytes。
+def test_json_load_never_reads_a_file_object_directly(
+    sources: list[tuple[str, str, ast.Module]],
+) -> None:
+    """``json.load`` 只允许出现在已知文本来源上，不得直接读二进制文件对象。
 
-    旧代码在 WebSocket 路径上直接对 bytes 调用并试图用 ``encoding=`` 补救。
-    新项目在传入前显式解码（``_recv_frame`` 返回 bytes → ``json.loads`` 接受
-    bytes 也支持，但 SSE/配置路径统一先解码）。
+    旧缺陷的根源是 ``json.load(f, encoding=...)``：把打开的文件直接交给
+    ``json`` 并试图用 3.9 已移除的 ``encoding`` 参数补救。``encoding``
+    关键字本身已由上一个测试拦截；这里额外禁止把 ``open(...)`` 的结果直接
+    传进 ``json.load``——要么读成文本再 ``json.loads``，要么显式处理编码。
     """
     offenders: list[str] = []
     for name, _text, tree in sources:
@@ -151,35 +154,19 @@ def test_json_loads_receives_decoded_text(sources: list[tuple[str, str, ast.Modu
             func = node.func
             if not (
                 isinstance(func, ast.Attribute)
-                and func.attr == "loads"
+                and func.attr == "load"
                 and isinstance(func.value, ast.Name)
                 and func.value.id == "json"
             ):
                 continue
-            if not node.args:
-                continue
-            first = node.args[0]
-            # ``.stdout`` / ``.stderr`` 是 str；``payload`` 等在读取处已解码。
-            if (
-                isinstance(first, ast.Call)
-                and isinstance(first.func, ast.Attribute)
-                and first.func.attr == "decode"
-            ):
-                continue
-            if isinstance(first, ast.Name) and first.id == "payload":
-                # 允许，但要求同一函数内存在 payload.decode() 或来自已解码来源；
-                # 该约束由 version_reader 的显式测试覆盖。
-                continue
-            if isinstance(first, ast.Attribute) and first.attr in {
-                "stdout",
-                "stderr",
-                "text",
-            }:
-                continue
-            if isinstance(first, ast.Constant) and isinstance(first.value, str):
-                continue
-            offenders.append(f"{name}:{node.lineno}")
-    assert not offenders, f"json.loads received a non-decoded value: {offenders}"
+            for argument in node.args:
+                if (
+                    isinstance(argument, ast.Call)
+                    and isinstance(argument.func, ast.Name)
+                    and argument.func.id == "open"
+                ):
+                    offenders.append(f"{name}:{node.lineno}")
+    assert not offenders, f"json.load called on a raw open() file: {offenders}"
 
 
 # ---------------------------------------------------------------------------

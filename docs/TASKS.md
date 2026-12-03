@@ -128,12 +128,20 @@
 
 ## Phase 2：设备接入与前置检查
 
-- [ ] 实现 SDK 适配器。
-- [ ] 实现 SSH/SFTP 适配器。
-- [ ] 实现设备身份、SN、架构读取。
-- [ ] 实现版本解析和 major 策略。
+- [x] 实现 SDK 适配器（Phase 1.5 已完成：`devices/sdk/adapter.py`，13 例）。
+- [x] 实现 SSH/SFTP 适配器（Phase 1.5 已完成：`infrastructure/ssh/paramiko_transport.py` + `command.py`，20 例）。
+- [x] 实现设备身份、SN、架构读取。
+  - 身份与 SN：Phase 1.5 已完成（`devices/dg1000/identity.py` + `domain/policies/identity.py`，9 例）。
+  - **架构（2026-12-03 新增）**：`devices/dg1000/architecture.py`。主依据 SSH `uname -m`；`aarch64`/`arm64`/`armv8l` → ARM，`x86_64`/`amd64` → x86，其余输出（含 `armv7l`）直接抛 `DeviceReadError`，不猜测。旧项目没有 `uname` 调用，它用 18330 端口是否响应**同时**判定架构和密码（`ssh.py:85-109`），本模块把两件事拆开。
+  - **18330 交叉校验是单向的**：有响应 = 新固件 = ARM 控制器，若此时 `uname -m` 报 x86_64 则阻断；但**无响应不能反推为 x86**（老固件的 ARM 控制器同样没有该服务）。测试覆盖了这两种方向。
+  - `ensure_supported_architecture()` 显式拒绝 x86：初版只实现 ARM 路径。新增 `tests/unit/test_dg1000_architecture.py`（23 例）。
+- [x] 实现版本解析和 major 策略（Phase 1.5 已完成：`domain/models/version.py`、`domain/policies/version_policy.py`、`upgrades/drivers/package_rules.py`）。
 - [ ] 实现 PackageResolver 与包校验。
-- [ ] 实现设备锁协议。
+- [x] 实现设备锁协议。
+  - 2026-12-03 完成：`devices/lock.py`。`LockRecord` 记录 `pid` / `started_at` / `client_id` / `task_id`；`evaluate_lock()` 是纯函数，按"锁不存在 → 可获取 / 内容不可解析 → 拒绝 / 持有进程存活 → 拒绝 / 持有进程已退出 → `STALE` 不自动清除"四态判定。
+  - **四处保守决定**：① 内容损坏时拒绝而不删（无法识别持有者时删除等于替别人做决定）；② `STALE` 也抛 `DeviceBusyError`，清锁需要人工确认设备状态；③ `release()` 比对 PID 与任务 ID，锁被他人接管时拒绝删除；④ 判定 `UNREADABLE` 时不调用 `is_pid_alive`，避免对未知内容做任何探测。
+  - **锁内容经 SFTP 上传**（注入的 `write_text` 回调），不用 `printf '%s' '<json>' > file`——初始版本我确实这么写了，`client_id` 含单引号就会破坏命令，属 AGENTS.md 第 17 条禁止的同类写法，已改。先写 `.tmp` 再 `mv`，中途断开不会留下半截 JSON 被误当"锁不存在"。
+  - 新增 `tests/unit/test_device_lock.py`（31 例），含"锁内容含 `'; rm -rf /` 时命令里不出现该内容"的回归用例。
 
 验收：可对 Mock 设备生成完整 UpgradePlan，不执行写操作。
 

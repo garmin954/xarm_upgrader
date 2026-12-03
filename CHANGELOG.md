@@ -1,5 +1,69 @@
 # CHANGELOG
 
+## v1.31 — 2026-12-03
+
+主题：Phase 2 起步 —— 架构读取与设备锁协议。
+
+### 变更
+
+- 新增 `devices/dg1000/architecture.py`：SSH `uname -m` 读取架构 + 18330 单向交叉校验。
+- 新增 `devices/lock.py`：设备端升级锁（`/run/xarm_upgrade.lock`）。
+- 新增 `tests/unit/test_dg1000_architecture.py`（23 例）、`tests/unit/test_device_lock.py`（31 例）。
+- `tests/unit/test_legacy_defect_regressions.py`：重写 `json` 守卫（见下）。
+
+### 架构读取
+
+- 主依据 SSH `uname -m`；`aarch64`/`arm64`/`armv8l` → ARM，`x86_64`/`amd64` → x86，
+  其余（含 `armv7l`）抛 `DeviceReadError`，不猜测。
+- **18330 交叉校验是单向的**：有响应 = 新固件 = ARM 控制器，与 x86_64 冲突时阻断；
+  但无响应**不能**反推为 x86（老固件 ARM 控制器同样没有该服务）。
+- `ensure_supported_architecture()` 显式拒绝 x86：初版只实现 ARM 路径。
+
+### 设备锁
+
+四态判定：锁不存在 → 可获取；内容不可解析 → 拒绝；持有进程存活 → 拒绝；
+持有进程已退出 → `STALE`，**不自动清除**。
+
+四处保守决定：
+
+1. 内容损坏时拒绝而不删——无法识别持有者时删除等于替别人做决定；
+2. `STALE` 也抛 `DeviceBusyError`，清锁需要人工确认设备状态；
+3. `release()` 比对 PID 与任务 ID，锁被他人接管时拒绝删除；
+4. 判定 `UNREADABLE` 时不调用 `is_pid_alive`，避免对未知内容做探测。
+
+### 自查发现的三个问题
+
+1. **锁内容最初用 `printf '%s' '<json>' > file` 写入**——`client_id` 含单引号就会
+   破坏命令，属 AGENTS.md 第 17 条禁止的 `echo '<脚本>' > file` 同类写法。改为
+   经注入的 SFTP 上传回调写入，先 `.tmp` 再 `mv`。已补回归用例：锁内容含
+   `'; rm -rf /` 时，任何远程命令里都不出现该内容。
+2. **旧的 `json` 守卫设计错误**：它要求 `json.loads` 实参必须是"已解码文本"，但
+   `json.loads` 本身就接受 `bytes`。为让它通过我一度加了 `payload` 变量名白名单——
+   正是我在别处批评过的名字匹配。已删除该规则，改为真正有意义的断言：
+   `json.load` 不得直接吃 `open(...)` 的文件对象（旧缺陷 `json.load(f, encoding=)`
+   的根源场景）。注入验证：`json.load(handle, encoding="utf-8")` 能被抓到。
+3. `UNAME_COMMAND` 常量最初误命名为 `UNARCHIVE_COMMAND`（解档，非架构），已修正。
+
+### 更新文件
+
+- `src/xarm_upgrader/devices/dg1000/architecture.py`（新增）
+- `src/xarm_upgrader/devices/dg1000/__init__.py`
+- `src/xarm_upgrader/devices/lock.py`（新增）
+- `tests/unit/test_dg1000_architecture.py`（新增）
+- `tests/unit/test_device_lock.py`（新增）
+- `tests/unit/test_legacy_defect_regressions.py`
+- `docs/TASKS.md`、`CHANGELOG.md`
+
+### 测试
+
+`python scripts/check.py` → `506 passed`，ruff/format/mypy 全部通过。
+
+### 未验证
+
+未连接任何设备。`uname -m` 的实际输出、`/run/xarm_upgrade.lock` 是否可写、
+`kill -0` 对 PID 复用的判定准确度均待真机确认。锁只能约束遵守同一协议的
+工具，无法阻止第三方程序或人工直接操作串口。
+
 ## v1.30 — 2026-12-03
 
 主题：Phase 1.5 第 12 项（收尾）—— 旧项目已知缺陷的集中回归守卫。
