@@ -55,7 +55,9 @@
   - 2026-12-03 完成：新增 `SshCommandRunner`，包装 `SshTransport.execute()`。`run()` 不因非零退出码抛异常，保留退出码供上层判断；`run_checked()` 在非零时抛 `RemoteCommandError`，异常消息仅含退出码与截断（400 字符）、脱敏后的 stderr，不含命令原文。超时非正值或空白命令在执行前拒绝。不拼接脚本、不插入密码、不做隐式重试。新增 `tests/unit/test_ssh_command.py`（8 例）。
 - [x] `sdk/adapter.py`：按 §3 表格封装 6 个读取接口；`ret != 0` 抛 `DeviceReadError`。
   - 2026-12-03 完成：新增 `XArmSdkAdapter` + `SdkLike` 协议。固件读 `version_number`；关节按 `axis` 逐轴调 `get_servo_version(i)`；末端 `get_tgpio_version()`；电源/安全 `get_power_board_version()` 前三位/后三位；SN、轴数、机型读属性。所有返回值校验 `code == 0` 且可解析，`*.*.*`、结构异常、非整数、空 SN 均抛 `DeviceReadError`；不调用 `clean_error()`，不跳过失败轴。新增 `tests/unit/test_sdk_adapter.py`（13 例，假 SDK）。
-- [ ] `dg1000/identity.py`：SN 规则、轴数映射、`islite6controller` 判定。
+- [x] `dg1000/identity.py`：SN 规则、轴数映射、`islite6controller` 判定。
+  - 实现位于 `devices/dg1000/identity.py`（`read_dg1000_identity` / `expected_axis_count`），规则本体在 `domain/policies/identity.py`；测试 `tests/unit/test_dg1000_identity.py`（9 例）与 `tests/unit/test_identity.py`。
+  - 2026-12-03 复核时发现该条目一直未勾选，但实现与测试均已就位（`9 passed`）。运行时轴数以 SDK `xarm.axis` 为准，SN 映射只作交叉校验；旧代码 `sn[1]=='X' → 6` 分支未移植。
 - [x] `dg1000/version_reader.py`：移植 `get_board_version` 的读取部分，转 `Version`。
   - 2026-12-03 完成：新增 `Dg1000VersionReader`，组合 SDK 适配器与 Studio 配置读取。SDK 部分：固件 `version_number`、逐轴 servo、末端 tgpio、电源/安全（一次读取拆分）。Studio：SSH 读 `xarm_config.json`，`parse_studio_config()` 只接受已解码文本，去掉旧代码 `json.loads(encoding=)` 的 3.9+ 报错。`read()` 在 Studio 失败时只记 warning，不阻断 Agent 其他模块；`read_strict()` 用于重启后复检，任何 warning 抛 `VerificationError`。电源/安全只读一次，servo 每轴一次。新增 `tests/unit/test_version_reader.py`（12 例）。
 - [x] `firmware/installer.py`：移植 `install_script`，脚本经 SFTP 上传；`axis`/`device_type` 强制来自设备。
@@ -102,9 +104,27 @@
   - **已知限制（写入 docstring）**：若 `sudo reboot` 因权限/密码失败且会话仍然存活，`wait_until_ready()` 可能立即返回 True，本层无法区分"重启很快"和"从未重启"。真正的检测依赖 Phase 2 会话实现：`reboot()` 必须让会话失效，`wait_until_ready()` 必须新建连接。不使用日志字符串匹配去猜。
   - 新增 `infrastructure/network/reconnect.py`：`wait_until_ready(probes, ...)` 提供 `ARCHITECTURE.md §9` 所需的有序轮询骨架（前一项不通过不检查后一项；任一失败下一轮从第一项重来；有时限与次数上限；可取消），`tcp_port_open()` 提供 TCP 22 探测。SSH/18333/SDK 探测由 Phase 2 会话注入，Application 层不碰 socket/paramiko/SDK。
   - 新增 `tests/unit/test_reboot_service.py`（19 例）与 `tests/unit/test_reconnect.py`（22 例），全部使用假会话、虚拟时钟与本地临时端口。**未在真机重启控制器**。
-- [ ] 单元测试：旧项目已知缺陷（回滚拼成单命令、`json.loads(encoding=)`、无超时）各有回归用例。
+- [x] 单元测试：旧项目已知缺陷（回滚拼成单命令、`json.loads(encoding=)`、无超时）各有回归用例。
+  - 2026-12-03 完成：新增 `tests/unit/test_legacy_defect_regressions.py`（19 例），用 **AST 静态扫描 + 行为断言**双管，把 `REUSE_MAP.md §12` 的清单变成可执行检查，而不是靠人工 grep。
+  - 覆盖的缺陷（每条都对应旧项目真实行号）：
+    - 回滚拼成单命令（`remote_cmd.py:493-497`）：AST 断言 `_rollback` 的 `commands` 是 3 个独立元组元素；行为断言三条命令按 `rm -rf` → `mv` → `chown` 顺序出现，且任何单条命令里不出现第二条的动词。
+    - `json.loads(encoding=)`（`remote_cmd.py:145,155`、`parse.py:299`）：AST 扫描所有 `json.loads/load` 调用不含 `encoding` 关键字；并检查实参是已解码文本。
+    - 无超时（`ssh.py:212`）：AST 扫描全部 `execute_command` / `upload_file` / `execute` / `upload` 调用必须带 `timeout_s`；`scripts/` 下的 `subprocess.run/Popen/call` 必须带 `timeout`（`check.py` 例外，由 CI 超时控制）。
+    - 框架耦合：`GLOBAL` / `gen.coroutine` / `report_que` / `distutils` 不得出现在代码标识符、导入、装饰器中（注释与 docstring 的说明性提及允许）。
+    - `known_hosts` 删除（`ssh.py:162-164`）：AST 检查 `remove/unlink/rmtree` 的实参不含 `known_hosts`；行为检查默认 `RejectPolicy`、仅显式开启才 `AutoAddPolicy`。
+    - 硬编码密码（`ssh.py:121`）：AST 检查 `password` 字样赋值或关键字实参不得是字符串字面量；行为检查密码只来自环境变量，缺失时抛 `ConfigurationError` 且消息只含变量名。
+    - `echo '<脚本>' > file`（`firmware.py:306`、`remote_cmd.py:458`）：AST 检查字符串常量（排除 docstring）不含 `echo '` + `>` 组合；行为检查脚本经 `upload_file` 上传。
+  - **守卫有效性已验证**：临时向源码注入 5 类违规（`GLOBAL` 单例、`distutils` 导入、无超时远程调用、`json.loads(encoding=)`、回滚缺逗号），守卫测试全部失败；还原后全部通过。
+  - 期间修正了自己写出的一处测试缺陷：早期版本用 `Path(".")` 做 Studio 安装，测试在仓库根目录落下 `xarmstudio-aarch64-2.8.2.tar.gz`；已改为 `tmp_path` 并清理了残留文件。
+  - 另修正测试内 `sys.path.insert` + 相对导入的 hack，改为 `from tests.unit.test_studio_installer import ...`。
 
-验收：对照 `REUSE_MAP.md §12` 检查清单逐项打勾；grep 结果中无 `GLOBAL`、`gen.coroutine`、`report_que`、硬编码密码。
+验收（2026-12-03）：
+
+- `REUSE_MAP.md §12` 检查清单已逐项打勾；唯一未勾项是"实机采样 DG1000"，属硬件待办，非代码缺口。
+- `tests/unit/test_legacy_defect_regressions.py` 用 AST 扫描替代人工 grep，把 `GLOBAL`、`gen.coroutine`、`report_que`、硬编码密码、`known_hosts` 删除、`json.loads(encoding=)`、无超时、`echo` 写脚本、回滚缺逗号全部固化为可执行断言（19 例）。
+- 守卫有效性用 5 类源码注入实验验证：全部失败（`CAUGHT`），还原后全部通过。
+- `python scripts/check.py` → `452 passed`，ruff/format/mypy 全部通过。
+- Phase 1.5 全部 9 个代码项完成；`dg1000/identity.py` 此前一直未勾选，本轮复核确认实现（`devices/dg1000/identity.py` + `domain/policies/identity.py`）与测试（9 例）均已存在。
 
 ## Phase 2：设备接入与前置检查
 

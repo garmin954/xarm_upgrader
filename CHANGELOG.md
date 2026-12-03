@@ -1,5 +1,58 @@
 # CHANGELOG
 
+## v1.30 — 2026-12-03
+
+主题：Phase 1.5 第 12 项（收尾）—— 旧项目已知缺陷的集中回归守卫。
+
+### 变更
+
+- 新增 `tests/unit/test_legacy_defect_regressions.py`（19 例）：用 **AST 静态扫描
+  + 行为断言**把 `REUSE_MAP.md §12` 的检查清单变成可执行检查。
+- `docs/TASKS.md`、`docs/REUSE_MAP.md`：Phase 1.5 剩余条目勾选。
+- 测试内 `sys.path.insert` + 相对导入的 hack 改为 `from tests.unit.test_studio_installer import ...`。
+
+### 覆盖的缺陷
+
+| 旧缺陷 | 旧位置 | 守卫方式 |
+|---|---|---|
+| 回滚三条命令缺逗号被拼成一条 | `remote_cmd.py:493-497` | AST 断言 `_rollback` 的 `commands` 是 3 个独立元组元素 + 行为断言三条命令顺序 |
+| `json.loads(data, encoding=...)` | `remote_cmd.py:145,155`、`parse.py:299` | AST 扫描全部 `json.loads/load` 不含 `encoding` 关键字 |
+| 远程命令无超时 | `ssh.py:212` | AST 扫描全部 `execute_command`/`upload_file`/`execute`/`upload` 调用必须有 `timeout_s` |
+| `GLOBAL` / `gen.coroutine` / `report_que` / `distutils` | 多处 | AST 检查标识符、导入、装饰器（注释/docstring 的说明性提及允许） |
+| 删除 `~/.ssh/known_hosts` | `ssh.py:162-164` | AST 检查 `remove/unlink/rmtree` 实参 + 默认 `RejectPolicy` |
+| 硬编码密码 | `ssh.py:121` | AST 检查 `password` 字面量 + 密码只来自环境变量 |
+| `echo '<脚本>' > file` | `firmware.py:306`、`remote_cmd.py:458` | AST 检查字符串常量（排除 docstring） |
+
+### 守卫有效性验证
+
+临时向源码注入 5 类违规，守卫测试全部失败（`CAUGHT`），还原后全部通过：
+
+- `GLOBAL = object()` → 失败
+- `from distutils.version import StrictVersion` → 失败
+- `device.execute_command("true")`（无超时）→ 失败
+- `json.loads(x, encoding="utf-8")` → 失败
+- 回滚三条命令去掉逗号 → 2 例失败（AST + 行为）
+
+### 发现并修正的自身缺陷
+
+- 早期版本的 `test_scripts_are_uploaded_via_sftp` 用 `Path(".")` 调用 Studio 安装器，
+  在仓库根目录落下了 `xarmstudio-aarch64-2.8.2.tar.gz`。已改为 `tmp_path` 并清理残留。
+  这说明"测试本身也是代码，会写坏东西"。
+
+### 更新文件
+
+- `tests/unit/test_legacy_defect_regressions.py`（新增）
+- `docs/TASKS.md`、`docs/REUSE_MAP.md`、`CHANGELOG.md`
+
+### 测试
+
+`python scripts/check.py` → `452 passed`，ruff/format/mypy 全部通过。
+
+### 未验证
+
+静态扫描只能证明"没有出现已知的坏写法"，不能证明"逻辑正确"。真正的行为验证
+仍依赖各模块的单元测试与后续真机验收。
+
 ## v1.29 — 2026-12-03
 
 主题：Phase 1.5 第 11 项 —— 控制器整机重启与重连等待。

@@ -242,5 +242,6 @@ BIN 重命名后上传到 /home/uf/joint_lite6_flash_tool/：
 - [x] 移植代码中无 `GLOBAL`、`gen.coroutine`、`yield upload`、`report_que`、硬编码密码、`known_hosts` 删除（2026-12-03 对 `upgrades/drivers/` 与 `upgrades/studio/` 复查通过）。
 - [x] `install_offline` 回滚逗号、`_exec_cmds` 返回值、`json.loads(encoding=)`、`_check_size` 大小比对已修（2026-12-03，见 `upgrades/studio/installer.py` 与 `tests/unit/test_studio_installer.py`）。
 - [x] 驱动包选择去掉"取最高版本"与"按 SN 猜 major"，改为精确版本唯一匹配 + 版本不可读即阻断（2026-12-03，见 `upgrades/drivers/package_rules.py` 与 `tests/unit/test_driver_package_rules.py`）。
-- [ ] 所有远程命令带超时；脚本经 SFTP 上传而非 `echo`。
-- [ ] 单元测试覆盖：SN/轴数映射、版本解析、包唯一匹配、固定顺序、退出码。
+- [x] 所有远程命令带超时；脚本经 SFTP 上传而非 `echo`（2026-12-03 AST 扫描全部 `execute_command`/`upload_file`/`execute`/`upload` 调用点均带 `timeout_s`；Studio 与固件安装脚本均经 `upload_file` 上传）。
+- [x] 单元测试覆盖：SN/轴数映射、版本解析、包唯一匹配、固定顺序、退出码（`tests/unit/test_identity.py`、`test_version.py`、`test_package_rules.py`、`test_driver_package_rules.py`、`test_ordering.py`、`test_exit_codes.py`）。
+- [x] 旧项目已知缺陷的静态守卫：`tests/unit/test_legacy_defect_regressions.py` 用 AST 扫描把回滚逗号、`json.loads(encoding=)`、无超时、`GLOBAL`/`gen.coroutine`/`report_que`/`distutils`、`known_hosts` 删除、硬编码密码、`echo` 写脚本固化为可执行断言（2026-12-03）。守卫有效性已用 5 类注入实验验证。
