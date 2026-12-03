@@ -1,5 +1,55 @@
 # CHANGELOG
 
+## v1.17 — 2026-12-03
+
+主题：规定代码注释使用中文，并将本次 SSH 移植文件改为中文注释。
+
+### 变更
+
+- `AGENTS.md`「代码要求」新增：代码注释与文档字符串一律使用中文，异常消息、日志键名和机器可读标识符保持英文。
+- `docs/DEVELOPMENT.md §2` 同步该规范。
+- `infrastructure/ssh/paramiko_transport.py`、`transport.py`、`command.py`、`__init__.py` 及 `tests/unit/test_ssh_transport.py` 的 docstring 与行内注释改为中文；异常消息、协议字段、日志文本保持英文。
+
+### 更新文件
+
+- `AGENTS.md`、`docs/DEVELOPMENT.md`
+- `src/xarm_upgrader/infrastructure/ssh/*.py`
+- `tests/unit/test_ssh_transport.py`
+- `CHANGELOG.md`
+
+### 测试
+
+`python scripts/check.py` → `132 passed`，ruff/format/mypy 全部通过。
+
+## v1.16 — 2026-12-03
+
+主题：Phase 1.5 第 1 项 —— 移植 SSH/SFTP 传输层。
+
+### 变更
+
+- 新增 `infrastructure/ssh/paramiko_transport.py`：`ParamikoSshTransport` 同步实现，paramiko 延迟导入，基础安装不新增依赖。
+- 去掉旧项目耦合：无 `GLOBAL`/`report_que`，上传进度改为可选回调；不删除 `~/.ssh/known_hosts`，默认 `RejectPolicy`，可用专用 known_hosts；无硬编码密码。
+- 超时：连接、banner、认证、命令、SFTP 通道全部显式设置；命令输出按墙钟 deadline 轮询，超时抛 `RemoteCommandError`，输出上限 64 MB。
+- 凭据安全：sudo 使用 `sudo -S -p '' sh -c <shlex.quote>`，密码只写入 stdin，不进入命令字符串、结果对象或日志。
+- 传输校验：上传后比对远端 `st_size` 与本地大小；拒绝相对路径、`..` 和 NUL；本地必须是普通文件。
+- `SshTransport` 契约新增 `progress_callback` 参数，`__init__` 导出 `ParamikoSshTransport`。
+
+### 更新文件
+
+- `src/xarm_upgrader/infrastructure/ssh/paramiko_transport.py`（新增）
+- `src/xarm_upgrader/infrastructure/ssh/transport.py`
+- `src/xarm_upgrader/infrastructure/ssh/__init__.py`
+- `tests/unit/test_ssh_transport.py`（新增，12 例）
+- `docs/TASKS.md`、`CHANGELOG.md`
+
+### 测试
+
+`python scripts/check.py` → ruff、format、mypy、pytest 全部通过，`132 passed`。
+
+### 未验证
+
+未连接真实控制器；host key 策略、sudo 免密/密码交互、大文件上传在目标 DG1000 上的实际行为仍需实机验证。
+
 ## v1.15 — 2026-12-03
 
 主题：在项目规则中加入需求澄清流程，接入 `interview-me` skill。

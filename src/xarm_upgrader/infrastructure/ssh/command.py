@@ -1,4 +1,4 @@
-"""Remote command execution contract used by device adapters."""
+"""远程命令执行契约，供设备适配器使用。"""
 
 from __future__ import annotations
 
@@ -8,10 +8,9 @@ from xarm_upgrader.domain.models.commands import RemoteCommandResult
 
 
 class CommandRunner(Protocol):
-    """Run an already-constructed remote command safely.
+    """安全执行一条已构造好的远程命令。
 
-    Credentials must be supplied through sudo stdin or a credential helper,
-    never embedded in the command string or logs.
+    凭证必须通过 sudo stdin 或凭据助手提供，绝不能内嵌在命令字符串或日志里。
     """
 
     def run(

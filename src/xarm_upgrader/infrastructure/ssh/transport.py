@@ -1,12 +1,16 @@
-"""SSH/SFTP transport contract.
+"""SSH/SFTP 传输契约。
 
-No Paramiko implementation is included in Phase 1. Any future implementation
-must omit the old project's ``report_que``, known_hosts deletion, hardcoded
-password, and unbounded commands.
+具体 Paramiko 实现在
+``xarm_upgrader.infrastructure.ssh.paramiko_transport``，该模块延迟导入
+paramiko，因此基础安装不需要它。
+
+任何实现都必须去掉旧项目的 ``report_que``、`known_hosts` 删除、硬编码密码
+和无超时命令。
 """
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 from typing import Protocol
 
@@ -14,7 +18,7 @@ from xarm_upgrader.domain.models.commands import RemoteCommandResult
 
 
 class SshTransport(Protocol):
-    """One SSH connection with explicit timeouts on every operation."""
+    """一条 SSH 连接，所有操作都带显式超时。"""
 
     def connect(
         self,
@@ -25,7 +29,7 @@ class SshTransport(Protocol):
         password: str,
         timeout_s: float,
     ) -> None:
-        """Connect; implementations must never log ``password``."""
+        """建立连接；实现不得记录 ``password``。"""
         ...
 
     def execute(
@@ -35,7 +39,7 @@ class SshTransport(Protocol):
         timeout_s: float,
         sudo: bool = False,
     ) -> RemoteCommandResult:
-        """Run one synchronous command with a hard timeout."""
+        """同步执行一条命令，并施加硬超时。"""
         ...
 
     def upload(
@@ -44,10 +48,14 @@ class SshTransport(Protocol):
         remote_path: str,
         *,
         timeout_s: float,
+        progress_callback: Callable[[int, int], None] | None = None,
     ) -> None:
-        """Upload synchronously; partial transfers are failures."""
+        """同步上传；不完整的传输视为失败。"""
         ...
 
     def close(self) -> None:
-        """Close the connection without masking an earlier upgrade error."""
+        """关闭连接，但不掩盖此前发生的升级错误。"""
         ...
+
+
+__all__ = ["SshTransport"]

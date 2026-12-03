@@ -49,7 +49,8 @@
 
 ## Phase 1.5：从旧项目移植（v1.1 新增，按 REUSE_MAP §12 检查清单验收）
 
-- [ ] `ssh/transport.py`：移植 `SSHTransport`，去掉 `report_que`、`known_hosts` 删除、硬编码密码；`upload` 改为同步返回 + 进度回调。
+- [x] `ssh/transport.py`：移植 `SSHTransport`，去掉 `report_que`、`known_hosts` 删除、硬编码密码；`upload` 改为同步返回 + 进度回调。
+  - 2026-12-03 完成：新增 `infrastructure/ssh/paramiko_transport.py`（`ParamikoSshTransport`）。paramiko 延迟导入；host key 默认 `RejectPolicy`、可用专用 known_hosts；连接/命令/上传全部显式超时；命令输出按墙钟 deadline 轮询、上限 64 MB；sudo 密码经 stdin 写入 `sudo -S -p '' sh -c <quoted>`，不进入命令字符串/结果/日志；上传校验远端 `st_size` 与本地一致，拒绝相对路径和 `..`；`close()` 清空密码且不掩盖先前异常。新增 `tests/unit/test_ssh_transport.py`（12 例，fake paramiko）。
 - [ ] `ssh/command.py`：同步 `run()`，显式超时，sudo 不泄露密码到日志。
 - [ ] `sdk/adapter.py`：按 §3 表格封装 6 个读取接口；`ret != 0` 抛 `DeviceReadError`。
 - [ ] `dg1000/identity.py`：SN 规则、轴数映射、`islite6controller` 判定。
