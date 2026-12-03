@@ -1,5 +1,59 @@
 # CHANGELOG
 
+## v1.26 — 2026-12-03
+
+主题：Phase 1.5 第 8 项 —— 控制器端烧写工具调用封装。
+
+### 变更
+
+- 新增 `upgrades/drivers/flash_tool.py`：`ControllerFlashTool.flash()` 移植自
+  `xarm_new_product_tool` 的 `firmware.py:944-1180` 与归档内 `flash.py` 契约。
+- 新增 `domain/policies/boot.py`：末端板 Boot ID 判定（按 major，不按首字符）。
+- 流程：本地校验归档 → 上传 → `rm -rf` + `tar -xhvf ... -C /home/uf` → 逐板
+  上传固定远端名 → 每板执行一次 `python3 .../flash.py <axis> <board> 0 600 [io]`。
+
+### 关键实现决定
+
+- **双判据**：`ALL_SUCCEED_FLAG:T` 存在且唯一 **且** 退出码 0，另查
+  `SINGLE_SUCCEED_FLAG`。比生产更严格（生产看到 `T` 后不再重置、不查退出码）。
+- **解压显式 `-C /home/uf`**：生产工具依赖 SSH 会话默认工作目录，这里不依赖。
+- **不重试**：无任何重试循环；`flash_retry=0` 在 `UpgradeContext` 已有守卫。
+- **不恢复**：不执行 `rmmod`/`insmod`/`modprobe`/`reboot`/`systemctl`，有回归测试。
+- **板号 8 / 12 显式拒绝**：不在现行生产范围。
+- **`io_version` 缺失即阻断**：含 9 号板时必须可解析，否则不传参数，绝不填空默认值。
+
+### 核实到的反直觉事实
+
+随包 `flash.py` 的 `__main__` **没有** `sys.exit(succeed)`（`flash.py:196-215`），
+烧写失败时进程退出码仍为 0。因此退出码只能拦住解释器崩溃（语法错误、导入失败、
+未捕获异常），**不能**证明烧写成功；唯一可用判据是 `ALL_SUCCEED_FLAG:T`，而它本身
+也只表示 YMODEM 完成。已写入模块 docstring、`docs/TASKS.md` 与测试。
+
+### 修复的旧缺陷
+
+- 旧代码 `io_version[0] == '1'` 首字符判断：`'*.*.*'` 会被误判为新版（ID 9），
+  `'10.x'` 会被误判为旧版（ID 1）。改为按解析后的 major 判定，未知 major 阻断。
+- 旧 wrapper 只解析标记、不检查退出码、且看到 `T` 后不再重置为 `F`。
+
+### 更新文件
+
+- `src/xarm_upgrader/upgrades/drivers/flash_tool.py`
+- `src/xarm_upgrader/domain/policies/boot.py`（新增）
+- `src/xarm_upgrader/upgrades/drivers/__init__.py`
+- `tests/unit/test_flash_tool.py`（36 例）
+- `tests/unit/test_boot_policy.py`（9 例）
+- `docs/TASKS.md`、`CHANGELOG.md`
+
+### 测试
+
+`python scripts/check.py` → `323 passed`，ruff/format/mypy 全部通过。
+
+### 未验证
+
+**未在真机执行任何烧写**。串口驱动切换（`rmmod amba-pl011` → `insmod`）、
+Boot 进入时序、YMODEM 行为、`ALL_SUCCEED_FLAG` 实际输出位置、失败后现场状态
+均待维护窗口确认。失败恢复仍无平台书面流程，现场只能人工处理或整机重启。
+
 ## v1.25 — 2026-12-03
 
 主题：Phase 1.5 第 7 项 —— Studio 安装器移植。

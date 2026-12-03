@@ -68,7 +68,15 @@
   - **发现并修复的自身缺陷**：备份建立前失败时不能回滚（否则 `rm -rf software` 会删掉仍在使用的现场目录）；写回配置必须用安装前留存的基线（安装脚本会用包内损坏的 `release_config.json` 覆盖现场）。`release_config.json` 损坏时不覆盖，写入 `warnings`。
   - 离线预演：新增 `tests/unit/test_studio_script_rehearsal.py`（4 例，本机沙箱，不连设备），确认两层解包、关键文件落位、旧 `software` 被替换、缺关键文件以 1 退出；并锁定"`config` 目录缺失时 `mv` 失败但脚本仍以 0 退出"这一生产脚本既有行为。
   - 新增错误码 `STUDIO_INSTALL_FAILED` / `STUDIO_ROLLBACK_FAILED` / `STUDIO_BACKUP_EXISTS`。新增 `tests/unit/test_studio_package.py`（9 例）、`tests/unit/test_studio_installer.py`（23 例）。**未在真机执行**。
-- [ ] `drivers/flash_tool.py`：按生产逻辑（`DRIVER_FLASH.md §9.1`）移植上传/解压/调用契约；失败不恢复驱动/服务、不自动重启；`flash_retry=0`；以 `ALL_SUCCEED_FLAG:T` + 退出码双判据。
+- [x] `drivers/flash_tool.py`：按生产逻辑（`DRIVER_FLASH.md §9.1`）移植上传/解压/调用契约；失败不恢复驱动/服务、不自动重启；`flash_retry=0`；以 `ALL_SUCCEED_FLAG:T` + 退出码双判据。
+  - 2026-12-03 完成：新增 `ControllerFlashTool.flash(device, context, boards, io_version=...)` 与 `FlashSession` / `BoardFlashResult`。流程：本地校验 `arm_tool.tar.gz`（必须含 `flash.py` / `joint_update2.py` / `ymodem.py`）→ 上传为 `/home/uf/tmp-joint-flash-tool` → `rm -rf` 旧目录 + `tar -xhvf ... -C /home/uf` → 按板号上传固定远端名 → 每板执行一次 `sudo python3 .../flash.py <axis> <board> 0 600 [io]`。**解压显式加 `-C /home/uf`**，不依赖 SSH 会话工作目录（生产工具依赖默认 cwd）。
+  - **双判据**：`ALL_SUCCEED_FLAG:T` 必须出现且唯一，**同时**退出码为 0，并额外检查 `SINGLE_SUCCEED_FLAG`。比生产更严格：生产一旦看到 `T` 就不再重置、也不检查退出码。
+  - **已核实的关键事实**：随包 `flash.py` 的 `__main__` 没有 `sys.exit(succeed)`（`flash.py:196-215`），烧写失败时退出码仍为 0。退出码只能拦住解释器崩溃，不能证明成功；已在模块 docstring、报告与测试中写明。
+  - **失败处理**：任一板失败立即停止后续板；不重试（无任何 `for _ in range` 循环）；不执行 `rmmod`/`insmod`/`modprobe`/`reboot`/`systemctl`（有回归测试）；`needs_manual_inspection()` 标记现场可能停在"驱动已切换、服务已停止"。
+  - **板号范围**：1-7 关节、9 末端、10 安全、11 电源。板号 8（FT）与 12（基板）显式拒绝，附生产依据（现行工具不上传 `ft_app.bin`，`range(1, 8)`）。
+  - **`io_version`**：只有含 9 号板时才必需；不可解析（含 `*.*.*`）直接阻断，且**省略参数**而不是填默认值。生产 `flash.py` 在缺参时默认 `'1.0.0'`，新项目不继承该猜测。
+  - 新增 `domain/policies/boot.py`：按解析后的 major 判定 Boot ID（1→1，2/3→9），未知 major 阻断。修复旧代码两个边界错误：`'*.*.*'` 误判为新版、`'10.x'` 误判为旧版。
+  - 新增 `tests/unit/test_flash_tool.py`（36 例，含真实 `arm_tool.tar.gz` 成员校验）与 `tests/unit/test_boot_policy.py`（9 例）。**未在真机执行**。
 - [ ] `drivers/package_rules.py`：移植文件名→版本、前缀常量、目录选择、major 规则；**去掉"取最高版本"**，改为唯一匹配。
 - [ ] `serial/crc16.py`：复用 `crc_modbus`。
 - [ ] `reboot_service.py`：`sudo reboot` + 等待重连。

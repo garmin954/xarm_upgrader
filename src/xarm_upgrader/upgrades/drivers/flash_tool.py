@@ -1,37 +1,549 @@
-"""Controller-side flash tool wrapper.
+"""控制器端烧写工具（``flash.py``）的调用封装。
 
-The verified invocation contract is documented in ``docs/DRIVER_FLASH.md`` §0
-and the initial-release behavior baseline in §9.1: follow the production
-tool's logic, including its lack of automatic recovery.
+执行契约来自 `tools/arm_tool.tar.gz` 内 ``joint_lite6_flash_tool/flash.py``
+与现行生产调用方 ``xarm_new_product_tool``（``firmware.py:944-1180``）：
 
-Per-board sequence (must match the production tool):
+1. 上传 ``arm_tool.tar.gz`` 为 ``/home/uf/tmp-joint-flash-tool``；
+2. ``sudo rm -rf /home/uf/joint_lite6_flash_tool``，再 ``tar -xhvf`` 解压；
+3. 按板号把 BIN 上传为固定远端名；
+4. 每块板执行一次
+   ``sudo python3 .../flash.py {axis} {board_id} {0} {600} [{io_version}]``；
+5. 成功判据：输出含 ``ALL_SUCCEED_FLAG:T`` **且**进程退出码为 0。
 
-1. Upload ``arm_tool.tar.gz`` and extract it to
-   ``/home/uf/joint_lite6_flash_tool``.
-2. Upload the package BIN under its fixed remote name.
-3. Run ``sudo python3 /home/uf/joint_lite6_flash_tool/flash.py {axis} {s_id}
-   {0} {600} {io_version}`` exactly once.
-4. Treat success only as ``ALL_SUCCEED_FLAG:T`` in stdout/stderr **and** a
-   zero process exit code; re-read versions after the controller reboot.
+失败策略（与生产一致，见 ``DRIVER_FLASH.md §9.1``）：停止当前设备，不重试、
+不恢复 ``amba-pl011``、不重启被 kill 的服务、不整机重启。恢复交给现场人员
+按平台确认的步骤执行。
 
-Failure policy (production parity): stop the current device, do not retry,
-do not restore ``amba-pl011``, do not restart killed services, and do not
-reboot. Recovery is left to the operator and the platform procedure, if any.
+**重要事实**：随包的 ``flash.py`` 在 ``__main__`` 中**没有** ``sys.exit(succeed)``
+（``flash.py:196-215``），因此烧写失败时进程退出码仍是 0。退出码判据只能拦住
+解释器崩溃（语法错误、导入失败、未捕获异常导致的非零退出），**不能**证明
+烧写成功。真正的判据只有 ``ALL_SUCCEED_FLAG:T``，且它本身也只表示 YMODEM
+完成（见 ``protocol-confirmation.md §7``）。版本正确性必须在整机重启后复检。
+
+本模块不部署归档内的 ``amba-pl011_official.ko``：DG1000 镜像已预置匹配内核的
+模块，归档内那份面向 ``5.10.92-rt60-...``，部署会造成内核不匹配。
 """
 
 from __future__ import annotations
 
-from xarm_upgrader.domain.exceptions import UpgradeNotImplementedError
+import re
+import tarfile
+from dataclasses import dataclass
+from enum import Enum
+from pathlib import Path
+
+from xarm_upgrader.domain.enums.errors import ErrorCode
+from xarm_upgrader.domain.enums.modules import UpgradeItemType
+from xarm_upgrader.domain.exceptions import (
+    RemoteCommandError,
+    ResourceValidationError,
+    TransferError,
+    VersionPolicyError,
+)
+from xarm_upgrader.domain.models.commands import RemoteCommandResult
 from xarm_upgrader.domain.models.packages import Package
-from xarm_upgrader.domain.models.upgrade import InstallReport, UpgradeContext
+from xarm_upgrader.domain.models.upgrade import InstallStep, UpgradeContext
+from xarm_upgrader.domain.models.version import Version
+from xarm_upgrader.domain.policies.boot import end_io_boot_id
+from xarm_upgrader.domain.ports import DeviceSession
+from xarm_upgrader.infrastructure.logging.redaction import redact_text
+
+REMOTE_HOME = "/home/uf"
+REMOTE_ARCHIVE_NAME = "tmp-joint-flash-tool"
+REMOTE_TOOL_DIR = "/home/uf/joint_lite6_flash_tool"
+REMOTE_FLASH_SCRIPT = f"{REMOTE_TOOL_DIR}/flash.py"
+
+#: 归档内必须存在的成员；用于在本地发现"传错包"，而不是等远端解压后失败。
+REQUIRED_ARCHIVE_MEMBERS = (
+    "joint_lite6_flash_tool/flash.py",
+    "joint_lite6_flash_tool/joint_flash/joint_update2.py",
+    "joint_lite6_flash_tool/joint_flash/ymodem.py",
+)
+
+#: 板号 -> 远端 BIN 文件名。板号 8（FT）与 12（基板）不在现行生产范围。
+REMOTE_BIN_BY_BOARD: dict[int, str] = {
+    **{board: "uf_servo_app.bin" for board in range(1, 8)},
+    9: "io_board_app.bin",
+    10: "safe_board_app.bin",
+    11: "pwr_control_app.bin",
+}
+
+#: 板号 -> 产生该板请求的模块。
+ITEM_BY_BOARD: dict[int, UpgradeItemType] = {
+    **{board: UpgradeItemType.SERVO for board in range(1, 8)},
+    9: UpgradeItemType.END_IO,
+    10: UpgradeItemType.SAFE,
+    11: UpgradeItemType.PWR,
+}
+
+#: ``flash.py`` 成功标记。
+ALL_SUCCEED_MARKER = "ALL_SUCCEED_FLAG:"
+SINGLE_SUCCEED_MARKER = "SINGLE_SUCCEED_FLAG:"
+#: 生产 wrapper 固定的第 3/4 参数：``flash.py`` 实际未使用，但命令行契约固定。
+FLASH_ARG_SOFT_RESET = 0
+FLASH_ARG_HARD_REBOOT_TIMES = 600
+#: 保留的输出行数上限，避免报告里塞入整段烧写日志。
+_OUTPUT_TAIL_LINES = 20
+
+
+class FlagState(str, Enum):
+    """``ALL_SUCCEED_FLAG`` 的解析结果。"""
+
+    TRUE = "T"
+    FALSE = "F"
+    MISSING = "missing"
+    CONFLICTING = "conflicting"
+
+
+@dataclass(frozen=True, slots=True)
+class BoardRequest:
+    """一块待烧写板卡及其本地 BIN。"""
+
+    board_id: int
+    package: Package
+
+    @property
+    def item(self) -> UpgradeItemType:
+        return ITEM_BY_BOARD[self.board_id]
+
+    @property
+    def remote_bin_name(self) -> str:
+        return REMOTE_BIN_BY_BOARD[self.board_id]
+
+
+@dataclass(frozen=True, slots=True)
+class BoardFlashResult:
+    """单块板的烧写结果。"""
+
+    board_id: int
+    item: UpgradeItemType
+    succeeded: bool
+    exit_status: int | None = None
+    flag: FlagState = FlagState.MISSING
+    failure_step: str | None = None
+    error_code: ErrorCode | None = None
+    reason: str | None = None
+    output_tail: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class FlashSession:
+    """一次设备级烧写会话：准备阶段 + 逐板结果。"""
+
+    boards: tuple[BoardFlashResult, ...]
+    prepare_steps: tuple[InstallStep, ...] = ()
+    failure_step: str | None = None
+    error_code: ErrorCode | None = None
+    reason: str | None = None
+
+    @property
+    def succeeded(self) -> bool:
+        return (
+            self.failure_step is None
+            and bool(self.boards)
+            and all(board.succeeded for board in self.boards)
+        )
+
+    @property
+    def failed_board(self) -> BoardFlashResult | None:
+        return next((board for board in self.boards if not board.succeeded), None)
+
+    def needs_manual_inspection(self) -> bool:
+        """是否应标记"需人工检查"。
+
+        ``flash.py`` 在失败路径不恢复驱动与服务，且不 ``sys.exit``，因此只要
+        有板卡失败，现场就可能停留在"驱动已切换、服务已停止"的状态。
+        """
+        return any(not board.succeeded for board in self.boards)
 
 
 class ControllerFlashTool:
-    """Runs the controller-side flash tool for one board."""
+    """在控制器上调用 ``flash.py``；每块板只调用一次。"""
 
-    def install(self, context: UpgradeContext, package: Package) -> InstallReport:
-        raise UpgradeNotImplementedError(
-            "driver flashing is not implemented in the Phase 1 skeleton; "
-            "port the verified flash.py contract in Phase 1.5/4",
-            stage="drivers",
+    def flash(
+        self,
+        device: DeviceSession,
+        context: UpgradeContext,
+        boards: list[BoardRequest],
+        *,
+        io_version: object | None = None,
+    ) -> FlashSession:
+        """准备工具并逐板烧写。
+
+        ``boards`` 必须非空且板号唯一；顺序即执行顺序，调用方负责按
+        Firmware → Studio → Servo → End IO → Safe → PWR 排列。
+        ``io_version`` 只在包含 9 号末端板时必需，且必须可解析。
+        """
+        if not boards:
+            return FlashSession(
+                boards=(),
+                failure_step="check_boards",
+                error_code=ErrorCode.FLASH_PROTOCOL_FAILED,
+                reason="no board was requested for flashing",
+            )
+        duplicate = _duplicate_board_ids(boards)
+        if duplicate:
+            return FlashSession(
+                boards=(),
+                failure_step="check_boards",
+                error_code=ErrorCode.FLASH_PROTOCOL_FAILED,
+                reason=f"duplicate board ids in one flash session: {duplicate}",
+            )
+        unsupported = [board.board_id for board in boards if board.board_id not in ITEM_BY_BOARD]
+        if unsupported:
+            return FlashSession(
+                boards=(),
+                failure_step="check_boards",
+                error_code=ErrorCode.FLASH_PROTOCOL_FAILED,
+                reason=(
+                    f"unsupported board ids: {unsupported}; board 8 (FT) and 12 (base) "
+                    "are outside the current production scope"
+                ),
+            )
+
+        io_text = self._resolve_io_version(boards, io_version)
+        if isinstance(io_text, _InvalidIoVersion):
+            return FlashSession(
+                boards=(),
+                failure_step="check_io_version",
+                error_code=ErrorCode.FLASH_PROTOCOL_FAILED,
+                reason=(
+                    "board 9 (end io) requires a parseable end io version to choose the "
+                    f"boot id, got {io_version!r}"
+                ),
+            )
+
+        steps: list[InstallStep] = []
+        try:
+            steps.append(self._upload_tool(device, context))
+            steps.append(self._extract_tool(device, context))
+            for board in boards:
+                steps.append(self._upload_bin(device, context, board))
+        except (TransferError, ResourceValidationError, RemoteCommandError) as exc:
+            return FlashSession(
+                boards=(),
+                prepare_steps=tuple(steps),
+                failure_step=exc.stage or "prepare",
+                error_code=exc.code,
+                reason=str(exc),
+            )
+
+        results: list[BoardFlashResult] = []
+        for board in boards:
+            result = self._flash_one(device, context, board, io_text)
+            results.append(result)
+            if not result.succeeded:
+                # 任一板失败立即停止，不继续后续板卡（DRIVER_FLASH §8）。
+                break
+        return FlashSession(
+            boards=tuple(results),
+            prepare_steps=tuple(steps),
+            failure_step=None if all(r.succeeded for r in results) else results[-1].failure_step,
+            error_code=None if all(r.succeeded for r in results) else results[-1].error_code,
+            reason=None if all(r.succeeded for r in results) else results[-1].reason,
         )
+
+    def _upload_tool(self, device: DeviceSession, context: UpgradeContext) -> InstallStep:
+        """上传并本地校验烧写工具归档。"""
+        archive = Path(context.flash_tool_dir) / "arm_tool.tar.gz"
+        _validate_archive(archive)
+        remote = f"{REMOTE_HOME}/{REMOTE_ARCHIVE_NAME}"
+        device.upload_file(archive, remote, timeout_s=context.transfer_timeout_s)
+        return InstallStep(name="upload_flash_tool", message=archive.name)
+
+    def _extract_tool(self, device: DeviceSession, context: UpgradeContext) -> InstallStep:
+        """删除旧目录并解压到 ``/home/uf``。
+
+        生产工具依赖 SSH 会话的默认工作目录就是 ``/home/uf``；这里显式加
+        ``-C /home/uf``，避免因工作目录不同把文件解到别处。
+        """
+        _require_ok(
+            device,
+            f"rm -rf {REMOTE_TOOL_DIR}",
+            context,
+            step="extract_flash_tool",
+            stage="extract_flash_tool",
+            sudo=True,
+        )
+        _require_ok(
+            device,
+            f"tar -xhvf {REMOTE_HOME}/{REMOTE_ARCHIVE_NAME} -C {REMOTE_HOME}",
+            context,
+            step="extract_flash_tool",
+            stage="extract_flash_tool",
+        )
+        _require_ok(
+            device,
+            f"rm -f {REMOTE_HOME}/{REMOTE_ARCHIVE_NAME}",
+            context,
+            step="extract_flash_tool",
+            stage="extract_flash_tool",
+        )
+        _require_ok(
+            device,
+            f"test -f {REMOTE_FLASH_SCRIPT}",
+            context,
+            step="extract_flash_tool",
+            stage="extract_flash_tool",
+        )
+        return InstallStep(name="extract_flash_tool", message=REMOTE_TOOL_DIR)
+
+    def _upload_bin(
+        self,
+        device: DeviceSession,
+        context: UpgradeContext,
+        board: BoardRequest,
+    ) -> InstallStep:
+        path = Path(board.package.path)
+        if not path.is_file():
+            raise ResourceValidationError(
+                f"driver package does not exist: {path}",
+                stage="upload_bin",
+            )
+        device.upload_file(
+            path,
+            f"{REMOTE_TOOL_DIR}/{board.remote_bin_name}",
+            timeout_s=context.transfer_timeout_s,
+        )
+        return InstallStep(name=f"upload_bin_{board.board_id}", message=board.remote_bin_name)
+
+    def _flash_one(
+        self,
+        device: DeviceSession,
+        context: UpgradeContext,
+        board: BoardRequest,
+        io_text: str | None,
+    ) -> BoardFlashResult:
+        """执行一次 ``flash.py``；不做任何重试。"""
+        command = self._build_command(context, board, io_text)
+        result = device.execute_command(
+            command,
+            timeout_s=context.command_timeout_s,
+            sudo=True,
+        )
+        flag = parse_all_succeed_flag(result)
+        single = parse_single_succeed_flags(result)
+        tail = _tail(result)
+
+        # 退出码只能拦住解释器崩溃：flash.py 失败时不 sys.exit(succeed)。
+        failures: list[str] = []
+        error_code = ErrorCode.FLASH_PROTOCOL_FAILED
+        if not result.succeeded:
+            failures.append(f"flash.py exited with status {result.exit_status}")
+        if flag is FlagState.MISSING:
+            failures.append(f"output has no {ALL_SUCCEED_MARKER} marker")
+        elif flag is FlagState.CONFLICTING:
+            failures.append(f"output has conflicting {ALL_SUCCEED_MARKER} values")
+        elif flag is FlagState.FALSE:
+            failures.append(f"{ALL_SUCCEED_MARKER}F reported")
+        # 元组是 (board_id, succeeded)；只把 succeeded=False 视为失败。
+        if any(not succeeded for _, succeeded in single):
+            failures.append(f"{SINGLE_SUCCEED_MARKER} reported a failed board")
+        if failures:
+            return BoardFlashResult(
+                board_id=board.board_id,
+                item=board.item,
+                succeeded=False,
+                exit_status=result.exit_status,
+                flag=flag,
+                failure_step="flash",
+                error_code=error_code,
+                reason="; ".join(failures),
+                output_tail=tail,
+            )
+        return BoardFlashResult(
+            board_id=board.board_id,
+            item=board.item,
+            succeeded=True,
+            exit_status=result.exit_status,
+            flag=flag,
+            output_tail=tail,
+        )
+
+    @staticmethod
+    def _build_command(
+        context: UpgradeContext,
+        board: BoardRequest,
+        io_text: str | None,
+    ) -> str:
+        """拼出 ``flash.py`` 命令行。
+
+        ``io_version`` 是第 5 个可选参数，``flash.py`` 只在板号 9 时读取它。
+        没有可靠值时**省略**该参数，而不是塞一个默认值去猜 Boot ID。
+        """
+        parts = [
+            "python3",
+            REMOTE_FLASH_SCRIPT,
+            str(context.device.axis_count),
+            str(board.board_id),
+            str(FLASH_ARG_SOFT_RESET),
+            str(FLASH_ARG_HARD_REBOOT_TIMES),
+        ]
+        if io_text is not None:
+            parts.append(io_text)
+        return " ".join(parts)
+
+    @staticmethod
+    def _resolve_io_version(
+        boards: list[BoardRequest], io_version: object
+    ) -> str | _InvalidIoVersion | None:
+        """决定是否向 ``flash.py`` 传 ``io_version``。
+
+        只有包含 9 号板时才需要它；此时必须可解析（``'*.*.*'`` 不可解析）。
+        """
+        needs_io = any(board.board_id == 9 for board in boards)
+        normalized = getattr(io_version, "normalized", None)
+        if not needs_io:
+            # 不需要时只在确实可解析的情况下顺带传入，绝不编造。
+            return normalized if isinstance(normalized, str) else None
+        if not isinstance(normalized, str):
+            return _IO_VERSION_INVALID
+        if not isinstance(io_version, Version):
+            return _IO_VERSION_INVALID
+        try:
+            end_io_boot_id(io_version)
+        except VersionPolicyError:
+            return _IO_VERSION_INVALID
+        return normalized
+
+
+class _InvalidIoVersion:
+    """``io_version`` 不可用的哨兵值。"""
+
+    __slots__ = ()
+
+    def __repr__(self) -> str:
+        return "<invalid io_version>"
+
+
+_IO_VERSION_INVALID = _InvalidIoVersion()
+
+
+def parse_all_succeed_flag(result: RemoteCommandResult) -> FlagState:
+    """解析 ``ALL_SUCCEED_FLAG``。
+
+    要求至少出现一次，且所有出现位置的值一致为 ``T``。生产 wrapper 一旦看到
+    ``T`` 就不再重置为 ``F``；这里更严格：出现矛盾值即视为失败。
+    """
+    values = _flag_values(result, ALL_SUCCEED_MARKER)
+    if not values:
+        return FlagState.MISSING
+    unique = set(values)
+    if len(unique) > 1:
+        return FlagState.CONFLICTING
+    return FlagState.TRUE if unique == {"T"} else FlagState.FALSE
+
+
+def parse_single_succeed_flags(result: RemoteCommandResult) -> list[tuple[int, bool]]:
+    """解析 ``SINGLE_SUCCEED_FLAG:{T|F},{id}``。格式不符的条目忽略。"""
+    entries: list[tuple[int, bool]] = []
+    for value in _flag_values(result, SINGLE_SUCCEED_MARKER):
+        state, _, board = value.partition(",")
+        board = board.rstrip(",")
+        if state not in ("T", "F") or not board.isdigit():
+            continue
+        entries.append((int(board), state == "T"))
+    return entries
+
+
+_ALL_FLAG_PATTERN = re.compile(r"ALL_SUCCEED_FLAG:([^\s]*)")
+_SINGLE_FLAG_PATTERN = re.compile(r"SINGLE_SUCCEED_FLAG:([^\s]*)")
+
+
+def _flag_values(result: RemoteCommandResult, marker: str) -> list[str]:
+    """从 stdout/stderr 中取出某个标记后面的值。
+
+    ``ALL_SUCCEED_FLAG`` 只取冒号后的单个字符；``SINGLE_SUCCEED_FLAG`` 取
+    ``T,9,`` 这样的整段，交由上层按逗号拆分。
+    """
+    pattern = _ALL_FLAG_PATTERN if marker == ALL_SUCCEED_MARKER else _SINGLE_FLAG_PATTERN
+    found: list[str] = []
+    for text in (result.stdout, result.stderr):
+        found.extend(match.group(1) for match in pattern.finditer(text))
+    if marker == ALL_SUCCEED_MARKER:
+        # 只保留首字符，避免 `T,` 之类的尾随标点影响判断。
+        return [value[:1] for value in found]
+    return found
+
+
+def _tail(result: RemoteCommandResult, limit: int = _OUTPUT_TAIL_LINES) -> tuple[str, ...]:
+    """保留输出末尾若干行，写入报告前脱敏。"""
+    lines = [
+        line
+        for text in (result.stdout, result.stderr)
+        for line in text.splitlines()
+        if line.strip()
+    ]
+    return tuple(redact_text(line) for line in lines[-limit:])
+
+
+def _duplicate_board_ids(boards: list[BoardRequest]) -> list[int]:
+    seen: set[int] = set()
+    duplicates: list[int] = []
+    for board in boards:
+        if board.board_id in seen and board.board_id not in duplicates:
+            duplicates.append(board.board_id)
+        seen.add(board.board_id)
+    return duplicates
+
+
+def _validate_archive(archive: Path) -> None:
+    """确认归档存在且包含必需的烧写脚本。"""
+    if archive.is_symlink() or not archive.is_file():
+        raise ResourceValidationError(
+            f"flash tool archive is missing or not a regular file: {archive}",
+            stage="flash_tool",
+        )
+    try:
+        with tarfile.open(archive, "r:*") as handle:
+            names = set(handle.getnames())
+    except (tarfile.TarError, OSError) as exc:
+        raise ResourceValidationError(
+            f"cannot read flash tool archive {archive}: {exc}",
+            stage="flash_tool",
+            cause=exc,
+        ) from exc
+    missing = [name for name in REQUIRED_ARCHIVE_MEMBERS if name not in names]
+    if missing:
+        raise ResourceValidationError(
+            f"flash tool archive {archive} is missing {missing}; "
+            "refusing to use an unexpected archive",
+            stage="flash_tool",
+        )
+
+
+def _require_ok(
+    device: DeviceSession,
+    command: str,
+    context: UpgradeContext,
+    *,
+    step: str,
+    stage: str,
+    sudo: bool = False,
+) -> RemoteCommandResult:
+    """执行一条命令，非零退出码时抛 ``RemoteCommandError``。"""
+    result = device.execute_command(command, timeout_s=context.command_timeout_s, sudo=sudo)
+    if not result.succeeded:
+        preview = (result.stderr or result.stdout).strip()[:400] or "<no output>"
+        raise RemoteCommandError(
+            f"{step} failed with exit status {result.exit_status}: {redact_text(preview)}",
+            stage=stage,
+        )
+    return result
+
+
+__all__ = [
+    "ALL_SUCCEED_MARKER",
+    "ITEM_BY_BOARD",
+    "REMOTE_BIN_BY_BOARD",
+    "REMOTE_TOOL_DIR",
+    "REQUIRED_ARCHIVE_MEMBERS",
+    "SINGLE_SUCCEED_MARKER",
+    "BoardFlashResult",
+    "BoardRequest",
+    "ControllerFlashTool",
+    "FlagState",
+    "FlashSession",
+    "parse_all_succeed_flag",
+    "parse_single_succeed_flags",
+]
