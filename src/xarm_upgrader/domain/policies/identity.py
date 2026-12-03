@@ -111,10 +111,7 @@ def is_lite6_controller(controller_sn: str) -> bool:
     """
     if not isinstance(controller_sn, str) or len(controller_sn) < 5:
         return False
-    return (
-        controller_sn[:2] in _CONTROLLER_PREFIXES
-        and controller_sn[2:5] == _CONTROLLER_FAMILY
-    )
+    return controller_sn[:2] in _CONTROLLER_PREFIXES and controller_sn[2:5] == _CONTROLLER_FAMILY
 
 
 def controller_model_from_sn(controller_sn: str) -> ControllerModel:

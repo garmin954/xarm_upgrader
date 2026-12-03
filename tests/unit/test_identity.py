@@ -38,9 +38,7 @@ def test_valid_arm_sn() -> None:
     assert validate_arm_sn("XS130512345678") == "XS130512345678"
 
 
-@pytest.mark.parametrize(
-    "sn", ["", "SHORT", "XS13051234567", "XS1305123456789", "XS-30512345678"]
-)
+@pytest.mark.parametrize("sn", ["", "SHORT", "XS13051234567", "XS1305123456789", "XS-30512345678"])
 def test_invalid_arm_sn(sn: str) -> None:
     with pytest.raises(DeviceIdentityError):
         validate_arm_sn(sn)

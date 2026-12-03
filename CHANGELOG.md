@@ -1,5 +1,33 @@
 # CHANGELOG
 
+## v1.21 — 2026-12-03
+
+主题：Phase 1.5 第 4/5 项 —— DG1000 身份与版本读取。
+
+### 变更
+
+- `domain/policies/identity.py` 扩展为完整纯规则层：SN 格式、机型解析（`sn[0]=='X'`、`sn[1]∈{F,I,S}`、代际必须 `1305`）、轴数映射（F=5/I=6/S=7）、SDK 轴数交叉校验、Lite6 控制器判定（`DG`/`DL` + `100`）。
+- 明确拒绝旧工具不兼容的 `sn[1]=='X' -> 6` 分支。
+- `devices/dg1000/identity.py` 新增 `read_dg1000_identity()`：从适配器读字段 → 组装 `DeviceInfo` → 全量校验；架构必须由外部独立来源传入。
+- `devices/dg1000/version_reader.py` 新增 `Dg1000VersionReader`：读固件、逐轴 servo、末端、电源/安全、Studio。`read()` 允许 Studio 失败只记 warning；`read_strict()` 用于复检，任何 warning 抛 `VerificationError`。
+- `parse_studio_config()` 只接受已解码字符串，去掉旧项目 `json.loads(encoding=)` 的 3.9+ 报错。
+- 电源/安全改为一次 SDK 读取后拆分，避免重复往返。
+
+### 更新文件
+
+- `src/xarm_upgrader/domain/policies/identity.py`
+- `src/xarm_upgrader/devices/dg1000/identity.py`、`__init__.py`、`version_reader.py`
+- `tests/unit/test_identity.py`（15 例）、`test_dg1000_identity.py`（新增 7 例）、`test_version_reader.py`（新增 12 例）
+- `docs/TASKS.md`、`CHANGELOG.md`
+
+### 测试
+
+`python scripts/check.py` → `202 passed`，ruff/format/mypy 全部通过。
+
+### 未验证
+
+未连接真实设备；Studio 配置文件的实际字段、`device_type` 取值、急停状态下的返回码仍需实机确认。XS1305 仍未采样。
+
 ## v1.20 — 2026-12-03
 
 主题：新增只读设备版本诊断脚本。
