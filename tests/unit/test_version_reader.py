@@ -2,17 +2,19 @@
 
 from __future__ import annotations
 
-import json
+import socket
 from typing import Any
 
 import pytest
 
 from xarm_upgrader.devices.dg1000.version_reader import (
     Dg1000VersionReader,
-    parse_studio_config,
+    _parse_studio_info,
+    read_studio_version,
 )
 from xarm_upgrader.devices.sdk.adapter import XArmSdkAdapter
 from xarm_upgrader.domain.exceptions import DeviceReadError, VerificationError
+from xarm_upgrader.domain.models.version import Version
 
 
 class FakeArm:
@@ -32,12 +34,12 @@ class FakeSdk:
 
     def __init__(self, **overrides: Any) -> None:
         self._values: dict[str, Any] = {
-            "version_number": (2, 7, 110),
-            "sn": "XI130512345678",
-            "control_box_sn": "DG1000ABC123",
+            "version_number": (2, 8, 2),
+            "sn": "XI130504F56A13",
+            "control_box_sn": "DG100022050L01",
             "axis": 3,
-            "device_type": 7,
-            "tgpio": (0, "3.1.7"),
+            "device_type": 6,
+            "tgpio": (0, "3.1.6"),
             "servo": {1: (0, "5.0.19"), 2: (0, "5.0.19"), 3: (0, "5.0.19")},
         }
         self._values.update(overrides)
@@ -75,45 +77,83 @@ class FakeSdk:
     def get_tgpio_version(self) -> Any:
         return self._values["tgpio"]
 
+    def get_robot_sn(self) -> Any:
+        return (0, self._values["sn"])
+
 
 def _reader(sdk: FakeSdk | None = None) -> tuple[Dg1000VersionReader, FakeSdk]:
     sdk = sdk or FakeSdk()
     return Dg1000VersionReader(XArmSdkAdapter(sdk)), sdk
 
 
-def test_parse_studio_config() -> None:
-    text = json.dumps({"version": "2.8.2", "other": 1})
-    assert parse_studio_config(text).normalized == "2.8.2"
+# --- Studio WebSocket 响应解析 ---------------------------------------------
+
+
+def test_parse_studio_info_real_sample() -> None:
+    """实机样本：get_studio_info 响应中的 data.version 即 Studio 版本。"""
+    message = {
+        "type": "response",
+        "id": 1,
+        "code": 0,
+        "data": {
+            "version": "2.8.2",
+            "xArmCoreVersion": "1.9.10",
+            "xArmJediVersion": "1.3.0",
+            "xArmDaemonVersion": "1.3.0",
+            "xArmStudioVersion": None,
+            "xArmPythonSDKVersion": "1.9.10",
+            "studioLanguage": "CN",
+        },
+    }
+
+    assert _parse_studio_info(message).normalized == "2.8.2"
 
 
 @pytest.mark.parametrize(
-    "text",
+    "message",
     [
-        "not json",
-        "[]",
-        '{"version": ""}',
-        '{"version": null}',
-        '{"other": "2.8.2"}',
-        '{"version": "v2.8.2"}',
+        {"type": "response", "id": 1},
+        {"type": "response", "id": 1, "data": {}},
+        {"type": "response", "id": 1, "data": {"version": ""}},
+        {"type": "response", "id": 1, "data": {"version": None}},
+        {"type": "response", "id": 1, "data": {"version": "v2.8.2"}},
+        {"type": "response", "id": 1, "data": "not-a-dict"},
     ],
 )
-def test_parse_studio_config_rejects_bad_input(text: str) -> None:
+def test_parse_studio_info_rejects_bad_input(message: dict[str, Any]) -> None:
     """缺少、空值或不可解析的 version 必须报错，不能猜测。"""
     with pytest.raises(DeviceReadError):
-        parse_studio_config(text)
+        _parse_studio_info(message)
+
+
+def test_parse_studio_info_ignores_null_sub_versions() -> None:
+    """xArmStudioVersion 为 null 不影响 data.version 的读取。
+
+    实机样本中 xArmStudioVersion 为 null，但 data.version 是有效的 2.8.2。
+    """
+    message = {
+        "type": "response",
+        "id": 1,
+        "data": {"version": "2.8.2", "xArmStudioVersion": None},
+    }
+
+    assert _parse_studio_info(message).normalized == "2.8.2"
+
+
+# --- 读取编排 ---------------------------------------------------------------
 
 
 def test_read_all_versions() -> None:
     """正常设备应读出六类版本。"""
     reader, _ = _reader()
 
-    result = reader.read(studio_reader=lambda: '{"version": "2.8.2"}')
+    result = reader.read(studio_reader=lambda: Version.parse("2.8.2"))
 
     versions = result.versions
-    assert versions.firmware is not None and versions.firmware.normalized == "2.7.110"
+    assert versions.firmware is not None and versions.firmware.normalized == "2.8.2"
     assert versions.studio is not None and versions.studio.normalized == "2.8.2"
     assert [item.axis for item in versions.servo] == [1, 2, 3]
-    assert versions.end_io is not None and versions.end_io.normalized == "3.1.7"
+    assert versions.end_io is not None and versions.end_io.normalized == "3.1.6"
     assert versions.pwr is not None and versions.pwr.normalized == "5.6.11"
     assert versions.safe is not None and versions.safe.normalized == "5.6.15"
     assert result.warnings == ()
@@ -141,11 +181,14 @@ def test_studio_failure_becomes_warning() -> None:
     """Studio 读取失败只记录警告，不阻断其他模块。"""
     reader, _ = _reader()
 
-    result = reader.read(studio_reader=lambda: "not json")
+    def failing_studio() -> Version:
+        raise DeviceReadError("studio unreachable", stage="versions")
+
+    result = reader.read(studio_reader=failing_studio)
 
     assert result.versions.studio is None
     assert len(result.warnings) == 1
-    assert "Studio config" in result.warnings[0]
+    assert "studio unreachable" in result.warnings[0]
     assert result.versions.firmware is not None
 
 
@@ -171,13 +214,36 @@ def test_read_strict_raises_on_studio_warning() -> None:
     """复检模式不允许把 Studio 读取失败当作通过。"""
     reader, _ = _reader()
 
+    def failing_studio() -> Version:
+        raise DeviceReadError("studio unreachable", stage="versions")
+
     with pytest.raises(VerificationError):
-        reader.read_strict(studio_reader=lambda: "not json")
+        reader.read_strict(studio_reader=failing_studio)
 
 
 def test_read_strict_returns_versions_when_all_ok() -> None:
     reader, _ = _reader()
 
-    versions = reader.read_strict(studio_reader=lambda: '{"version": "2.8.2"}')
+    versions = reader.read_strict(studio_reader=lambda: Version.parse("2.8.2"))
 
     assert versions.studio is not None and versions.studio.normalized == "2.8.2"
+
+
+# --- WebSocket 连接失败路径 -------------------------------------------------
+
+
+def test_studio_ws_connect_failure_raises(monkeypatch: pytest.MonkeyPatch) -> None:
+    """连接失败必须抛 DeviceReadError，不猜测版本。"""
+
+    def failing_connect(*args: object, **kwargs: object) -> socket.socket:
+        raise OSError("connection refused")
+
+    monkeypatch.setattr(socket, "create_connection", failing_connect)
+
+    with pytest.raises(DeviceReadError):
+        read_studio_version("192.168.1.76")
+
+
+def test_studio_ws_requires_positive_timeout() -> None:
+    with pytest.raises(DeviceReadError):
+        read_studio_version("192.168.1.76", timeout_s=0)

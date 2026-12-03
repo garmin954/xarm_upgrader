@@ -36,11 +36,21 @@ class PathsConfig:
 
 @dataclass(frozen=True, slots=True)
 class SshConfig:
-    """SSH connection settings; the password itself is never stored here."""
+    """SSH connection settings; the password itself is never stored here.
+
+    固件代际不同，控制器 SSH 密码也不同：
+
+    * ``password_env``：新固件（18330 端口有 ``UFACTORY`` 服务）；
+    * ``password_env_legacy``：出厂默认 / 老固件。
+
+    运行时探测 18330 选择哪一个。两个变量都只保存**环境变量名**，
+    密码值由操作员在 shell 环境中提供。
+    """
 
     port: int = 22
     username: str = "uf"
     password_env: str = "XARM_SSH_PASSWORD"
+    password_env_legacy: str = "XARM_SSH_PASSWORD_LEGACY"
 
 
 @dataclass(frozen=True, slots=True)

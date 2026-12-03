@@ -23,14 +23,20 @@ class FakeArm:
 class FakeSdk:
     """按 SDK 1.18.11 的返回结构构造的假对象。
 
-    关键点：``get_power_board_version`` **不在** ``XArmAPI`` 包装类上，
-    只能通过 ``api.arm`` 调用；包装类只有 ``get_base_board_version``。
+    关键点：
+
+    * ``get_power_board_version`` **不在** ``XArmAPI`` 包装类上，
+      只能通过 ``api.arm`` 调用；
+    * ``sn`` / ``control_box_sn`` 属性在版本串解析路径下只有机型
+      （``XI1305`` / ``DG1000``），完整 SN 必须经 ``get_robot_sn()``
+      刷新后才可读。
     """
 
     def __init__(self, **overrides: Any) -> None:
         self._version_number: Any = (2, 7, 110)
-        self._sn: Any = "XS130308B22L06"
-        self._control_box_sn: Any = "DG1000207A001"
+        self._full_arm_sn: Any = "XS130308B22L06"
+        self._full_control_box_sn: Any = "DG1000207A001"
+        self._robot_sn_code: Any = (0, "XS130308B22L06")
         self._axis: Any = 3
         self._device_type: Any = 7
         self._servo: dict[int, Any] = {
@@ -42,6 +48,10 @@ class FakeSdk:
         self._power_board: Any = (0, [5, 6, 11, 5, 6, 15])
         for key, value in overrides.items():
             setattr(self, f"_{key}", value)
+        # 模拟版本串解析后的属性值：只有机型
+        self._sn: Any = "XI1305"
+        self._control_box_sn: Any = "DG1000"
+        self.robot_sn_calls = 0
 
     @property
     def version_number(self) -> Any:
@@ -73,6 +83,14 @@ class FakeSdk:
     def get_tgpio_version(self) -> Any:
         return self._tgpio
 
+    def get_robot_sn(self) -> Any:
+        """模拟 SDK 行为：刷新属性后返回 ``(code, sn)``。"""
+        self.robot_sn_calls += 1
+        if self._robot_sn_code[0] == 0:
+            self._sn = self._full_arm_sn
+            self._control_box_sn = self._full_control_box_sn
+        return self._robot_sn_code
+
 
 def test_read_firmware_version_from_triple() -> None:
     """固件版本来自 version_number 三元组。"""
@@ -85,13 +103,34 @@ def test_read_firmware_version_from_triple() -> None:
 
 
 def test_read_identity_fields() -> None:
-    """SN、轴数和机型直接来自 SDK 属性。"""
-    adapter = XArmSdkAdapter(FakeSdk())
+    """SN 必须经 get_robot_sn 刷新，不能直接读只有机型的属性。"""
+    sdk = FakeSdk()
+    adapter = XArmSdkAdapter(sdk)
 
     assert adapter.read_arm_sn() == "XS130308B22L06"
     assert adapter.read_control_box_sn() == "DG1000207A001"
     assert adapter.read_axis_count() == 3
     assert adapter.read_device_type() == 7
+    assert sdk.robot_sn_calls == 2
+
+
+def test_sn_property_alone_is_model_not_serial() -> None:
+    """回归：未调用 get_robot_sn 时，属性只有机型，不能当 SN 使用。"""
+    sdk = FakeSdk()
+    assert sdk.sn == "XI1305"
+    assert sdk.control_box_sn == "DG1000"
+
+    XArmSdkAdapter(sdk).read_arm_sn()
+
+    assert sdk.sn == "XS130308B22L06"
+
+
+def test_get_robot_sn_failure_raises() -> None:
+    """get_robot_sn 返回非 0 时必须报错，不能退回机型字符串。"""
+    sdk = FakeSdk(robot_sn_code=(1, ""))
+
+    with pytest.raises(DeviceReadError):
+        XArmSdkAdapter(sdk).read_arm_sn()
 
 
 def test_read_servo_versions_iterates_to_axis_count() -> None:
@@ -212,9 +251,9 @@ def test_axis_count_must_be_positive_int() -> None:
 def test_sn_must_be_non_empty_string() -> None:
     """空 SN 或非字符串 SN 直接报错。"""
     with pytest.raises(DeviceReadError):
-        XArmSdkAdapter(FakeSdk(sn="")).read_arm_sn()
+        XArmSdkAdapter(FakeSdk(full_arm_sn="")).read_arm_sn()
     with pytest.raises(DeviceReadError):
-        XArmSdkAdapter(FakeSdk(control_box_sn=None)).read_control_box_sn()
+        XArmSdkAdapter(FakeSdk(full_control_box_sn=None)).read_control_box_sn()
 
 
 def test_read_driver_versions_combines_all_boards() -> None:

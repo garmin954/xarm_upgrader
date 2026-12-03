@@ -37,9 +37,23 @@ SSH 凭据不写入 INI。建议增加：
 port = 22
 username = uf
 password_env = XARM_SSH_PASSWORD
+password_env_legacy = XARM_SSH_PASSWORD_LEGACY
 ```
 
-密码从环境变量读取（或 `getpass` 交互输入），缺失时报 `ConfigurationError`；日志与异常中一律脱敏。旧项目 `ssh.py:121` 的硬编码默认密码不得复制。
+不同固件代际的控制器 SSH 密码不同，因此需要两个环境变量：
+
+| 场景 | 判定依据 | 使用变量 |
+|---|---|---|
+| 新固件 | 18330 端口发送 `UFACTORY` 后返回非空 | `password_env` |
+| 出厂默认 / 老固件 | 18330 无响应或连接失败 | `password_env_legacy` |
+
+- 配置里只出现**环境变量名**，密码值由操作员在 shell 环境中设置。
+- 运行时只读探测 18330 决定使用哪一套，探测不发送密码、不做认证。
+- 缺少对应变量时报 `ConfigurationError`，消息只含变量名，不含任何密码内容。
+- 两个变量名必须不同，否则加载器报错。
+- 旧项目 `ssh.py:121` 的硬编码密码不得复制进代码、配置或文档。
+
+密码从环境变量读取（或 `getpass` 交互输入），缺失时报 `ConfigurationError`；日志与异常中一律脱敏。
 
 ## 2. IP 输入
 

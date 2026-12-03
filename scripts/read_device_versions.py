@@ -83,9 +83,16 @@ def collect(api: Any) -> dict[str, Any]:
             entry.update(extra)
         report["items"].append(entry)
 
+    # 机型信息必须在任何 get_robot_sn() 调用之前抓取：
+    # 该调用会把 sn / control_box_sn 属性从机型刷新成完整序列号。
+    model_hint = getattr(api, "sn", None)
+    control_model_hint = getattr(api, "control_box_sn", None)
+
     # 身份字段
+    # 注意：xarm.sn / control_box_sn 属性在版本串解析路径下只有机型
+    # （如 XI1305 / DG1000），完整 SN 必须经 get_robot_sn() 读取。
     for name, reader in (
-        ("sn", adapter.read_arm_sn),
+        ("arm_sn", adapter.read_arm_sn),
         ("control_box_sn", adapter.read_control_box_sn),
         ("axis", adapter.read_axis_count),
         ("device_type", adapter.read_device_type),
@@ -97,6 +104,16 @@ def collect(api: Any) -> dict[str, Any]:
         except DeviceReadError as exc:
             add_item(name, None, None, str(exc))
             report["raw"][name] = None
+
+    report["raw"]["sn_model_hint"] = model_hint
+    report["raw"]["control_box_model_hint"] = control_model_hint
+    add_item(
+        "arm_model_hint",
+        model_hint,
+        model_hint,
+        None,
+        extra={"note": "来自版本串的机型，不是序列号"},
+    )
 
     # 固件版本
     raw_firmware = getattr(api, "version_number", None)

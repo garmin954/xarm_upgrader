@@ -53,6 +53,8 @@ class SdkLike(Protocol):
 
     def get_tgpio_version(self) -> Any: ...
 
+    def get_robot_sn(self) -> Any: ...
+
     def get_power_board_version(self) -> Any: ...
 
 
@@ -127,12 +129,37 @@ class XArmSdkAdapter:
         return _version_from_triple(self._sdk.version_number, what="version_number")
 
     def read_arm_sn(self) -> str:
-        """读取机械臂 SN。"""
-        return self._require_sn(self._sdk.sn, what="sn")
+        """读取机械臂完整序列号。
+
+        注意：``xarm.sn`` 属性返回的是**机型**（如 ``XI1305``），来自版本串
+        解析（``base.py:487``），不是 14 位序列号。完整序列号必须调用
+        ``get_robot_sn()``，它会同时刷新 ``_robot_sn`` 与
+        ``_control_box_sn``（``base.py:2201-2212``）。
+        """
+        return self._read_sn_via(get_robot_sn=True, what="get_robot_sn")
 
     def read_control_box_sn(self) -> str:
-        """读取控制盒 SN。"""
-        return self._require_sn(self._sdk.control_box_sn, what="control_box_sn")
+        """读取控制盒完整序列号。
+
+        同样必须经 ``get_robot_sn()`` 读取；``control_box_sn`` 属性在版本串
+        解析路径下只有机型（如 ``DG1000``）。
+        """
+        return self._read_sn_via(get_robot_sn=False, what="control_box_sn")
+
+    def _read_sn_via(self, *, get_robot_sn: bool, what: str) -> str:
+        """通过 ``get_robot_sn()`` 刷新并读取 SN。
+
+        该调用同时填充机械臂与控制盒 SN，因此读取任意一个都会先刷新两者。
+        """
+        getter = getattr(self._sdk, "get_robot_sn", None)
+        if not callable(getter):
+            raise DeviceReadError(
+                "get_robot_sn is not available on the SDK object",
+                stage="sdk",
+            )
+        _require_code(getter(), what="get_robot_sn")
+        value = getattr(self._sdk, "sn" if get_robot_sn else "control_box_sn", None)
+        return self._require_sn(value, what=what)
 
     def read_axis_count(self) -> int:
         """读取实际轴数；运行时以该值为准，不按 SN 推断。"""

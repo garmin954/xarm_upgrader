@@ -26,8 +26,22 @@ def script() -> ModuleType:
     return _load_script()
 
 
+class FakeArm:
+    """模拟 ``api.arm``；电源板方法只在这里定义。"""
+
+    def __init__(self, power: Any) -> None:
+        self._power = power
+
+    def get_power_board_version(self) -> Any:
+        return self._power
+
+
 class FakeApi:
-    """模拟 XArmAPI 的只读接口。"""
+    """模拟 XArmAPI 的只读接口。
+
+    与真实 SDK 一致：``sn`` / ``control_box_sn`` 属性在
+    ``get_robot_sn()`` 调用前只有机型。
+    """
 
     def __init__(self, **overrides: Any) -> None:
         self._values: dict[str, Any] = {
@@ -41,6 +55,9 @@ class FakeApi:
             "servo": {1: (0, "5.0.19"), 2: (0, "5.0.19"), 3: (0, "5.0.19")},
         }
         self._values.update(overrides)
+        # 版本串解析路径下的属性值：只有机型
+        self._sn = "XS1305"
+        self._control_box_sn = "DG1000"
 
     @property
     def version_number(self) -> Any:
@@ -48,11 +65,11 @@ class FakeApi:
 
     @property
     def sn(self) -> Any:
-        return self._values["sn"]
+        return self._sn
 
     @property
     def control_box_sn(self) -> Any:
-        return self._values["control_box_sn"]
+        return self._control_box_sn
 
     @property
     def axis(self) -> Any:
@@ -62,14 +79,21 @@ class FakeApi:
     def device_type(self) -> Any:
         return self._values["device_type"]
 
+    @property
+    def arm(self) -> FakeArm:
+        return FakeArm(self._values["power"])
+
     def get_servo_version(self, servo_id: int) -> Any:
         return self._values["servo"][servo_id]
 
     def get_tgpio_version(self) -> Any:
         return self._values["tgpio"]
 
-    def get_power_board_version(self) -> Any:
-        return self._values["power"]
+    def get_robot_sn(self) -> Any:
+        """模拟 SDK：刷新属性为完整序列号后返回成功码。"""
+        self._sn = self._values["sn"]
+        self._control_box_sn = self._values["control_box_sn"]
+        return (0, self._values["sn"])
 
 
 def _by_name(report: dict[str, Any]) -> dict[str, dict[str, Any]]:
@@ -81,7 +105,9 @@ def test_collect_reports_all_items(script: ModuleType) -> None:
     report = script.collect(FakeApi())
 
     items = _by_name(report)
-    assert items["sn"]["parsed"] == "XS130308B22L06"
+    assert items["arm_sn"]["parsed"] == "XS130308B22L06"
+    assert items["control_box_sn"]["parsed"] == "DG1000207A001"
+    assert items["arm_model_hint"]["parsed"] == "XS1305"
     assert items["axis"]["parsed"] == 3
     assert items["device_type"]["parsed"] == 7
     assert items["firmware"]["parsed"] == "2.7.110"

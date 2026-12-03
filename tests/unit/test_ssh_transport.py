@@ -31,6 +31,7 @@ class FakeChannel:
         self._stderr = b""
         self._exit_status = 0
         self.exit_ready = True
+        self.eof_received = True
         self.executed: str | None = None
 
     def settimeout(self, timeout: float) -> None:
@@ -49,6 +50,9 @@ class FakeChannel:
         return bool(self._stdout)
 
     def recv(self, size: int) -> bytes:
+        """阻塞式读取；无数据时返回空 bytes 表示 EOF。"""
+        if not self._stdout:
+            return b""
         chunk, self._stdout = self._stdout[:size], self._stdout[size:]
         return chunk
 
@@ -252,7 +256,6 @@ def test_execute_with_sudo_sends_password_over_stdin(
 
 def test_execute_timeout_raises_and_closes_channel(
     fake_paramiko: types.SimpleNamespace,
-    transport: ParamikoSshTransport,
 ) -> None:
     """命令超时必须抛错并关闭通道。"""
     del fake_paramiko
@@ -262,9 +265,35 @@ def test_execute_timeout_raises_and_closes_channel(
     channel = FakeSSHClient.instances[-1].transport.channel
     channel.exit_ready = False
 
+    def never_returns(_size: int) -> bytes:
+        """模拟通道一直有数据但永不 EOF。"""
+        return b"x"
+
+    channel.recv = never_returns  # type: ignore[method-assign]
+
     with pytest.raises(RemoteCommandError):
         transport.execute("sleep 100", timeout_s=1.0)
     assert channel.closed is True
+
+
+def test_execute_waits_for_late_data_before_returning(
+    fake_paramiko: types.SimpleNamespace,
+) -> None:
+    """跨多个 SSH 包的数据必须完整读取，不能截断。
+
+    实机回归：release_config.json 15337 字节，轮询 recv_ready 的实现
+    只读到 13202 字节。阻塞 recv 直到空 bytes 才是可靠判据。
+    """
+    del fake_paramiko
+    _connect(transport := ParamikoSshTransport())
+    channel = FakeSSHClient.instances[-1].transport.channel
+    payload = b"x" * 15337
+    channel._stdout = payload
+
+    result = transport.execute("cat big.json", timeout_s=60.0)
+
+    assert len(result.stdout) == 15337
+    assert result.stdout == payload.decode()
 
 
 def test_upload_verifies_remote_size(

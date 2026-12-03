@@ -1,5 +1,44 @@
 # CHANGELOG
 
+## v1.22 — 2026-12-03
+
+主题：新增「优先参考 xarm_new_product_tool 逻辑」规则；Studio 版本改为 WebSocket 读取。
+
+### 规则变更
+
+- `AGENTS.md` 复用规则新增第 15 条：遇到"值从哪里读""流程怎么走""接口怎么调"这类问题，先去 `D:\python\xarm_new_product_tool` 找对应实现，以它为准再决定移植或改写；不得凭 SDK 文档、经验或猜测直接下结论。
+- 说明第 15 条与第 16-19 条的关系：旧项目是"它实际怎么工作"的事实来源，不是照抄对象；参考后仍须去掉框架耦合、修复已知缺陷、遵守策略变更，并以实机采样确认。
+- 开发流程第 2 步加入"先查旧项目对应实现"。
+
+### 实现修正
+
+- **Studio 版本改为 WebSocket 读取**：`read_studio_version(ip)` 连接 `ws://<ip>:18333/ws`，发送 `{"cmd":"get_studio_info","id":1}`，从 `id==1` 的 response 读取 `data.version`。依据 `handlers/ws_handler.py:105-157`。
+- 删除 `parse_studio_config()` 与配置文件读取路径：实机证明 `xarm_config.json` 的 `xArmStudio.version` 为空串，`release_config.json` 是 2023 年下载清单且 JSON 已损坏。
+- 修复握手响应与首帧同段到达导致帧头被吞的 bug（实机报 `0x81` 解码错误），改为带预读缓冲的读取器。
+- 帧解析补全：校验 opcode、拼接分片、跳过 ping/pong、识别 close。
+- 不引入 `websocket-client` 依赖，用标准库 `socket` 实现。
+
+### 实机验证（192.168.1.76，XI1305 + DG1000）
+
+```text
+firmware: 2.8.2
+studio  : 2.8.2   （WebSocket）
+servo   : 1-6 轴全部 5.0.19
+end_io  : 3.1.7
+safe    : 5.6.15
+pwr     : 5.6.11
+```
+
+### 更新文件
+
+- `AGENTS.md`、`CHANGELOG.md`
+- `src/xarm_upgrader/devices/dg1000/version_reader.py`
+- `tests/unit/test_version_reader.py`（16 例，含实机样本回归）
+
+### 测试
+
+`python scripts/check.py` → `217 passed`，ruff/format/mypy 全部通过。
+
 ## v1.21 — 2026-12-03
 
 主题：Phase 1.5 第 4/5 项 —— DG1000 身份与版本读取。

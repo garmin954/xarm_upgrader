@@ -300,33 +300,47 @@ class ParamikoSshTransport:
         return self._sftp
 
     def _drain(self, channel: Any, timeout_s: float) -> tuple[str, str, int]:
-        """按墙钟 deadline 轮询读取通道输出，超时或超量即报错。"""
+        """读取通道直到 EOF，按墙钟 deadline 控制总时长。
+
+        直接用阻塞 ``recv()``：paramiko 在通道 EOF 时返回空 ``bytes``，
+        这是唯一可靠的结束信号。轮询 ``recv_ready()`` 会在跨 SSH 包时出现
+        假空窗，导致静默截断（实机 15337 字节曾被截到 13202）。
+
+        ``channel.settimeout()`` 已由调用方设置为本次超时，单次 ``recv``
+        阻塞不会超过它；这里再叠加墙钟 deadline 防止整体超时。
+        """
         deadline = self._clock() + timeout_s
         stdout = bytearray()
-        stderr = bytearray()
         while True:
-            stdout += self._read_available(channel.recv_ready, channel.recv)
-            stderr += self._read_available(
-                channel.recv_stderr_ready,
-                channel.recv_stderr,
-            )
-            if len(stdout) + len(stderr) > _MAX_OUTPUT_BYTES:
-                raise RemoteCommandError(
-                    f"remote command output exceeded {_MAX_OUTPUT_BYTES} bytes",
-                    stage="ssh",
-                )
-            if (
-                channel.exit_status_ready()
-                and not channel.recv_ready()
-                and not channel.recv_stderr_ready()
-            ):
-                break
             if self._clock() >= deadline:
                 raise RemoteCommandError(
                     f"remote command timed out after {timeout_s:g}s",
                     stage="ssh",
                 )
-            self._sleep(_POLL_INTERVAL_S)
+            try:
+                chunk = channel.recv(_READ_CHUNK_BYTES)
+            except (OSError, EOFError) as exc:
+                raise RemoteCommandError(
+                    f"cannot read remote output: {exc}",
+                    stage="ssh",
+                    cause=exc,
+                ) from exc
+            if not chunk:
+                break
+            stdout += chunk
+            if len(stdout) > _MAX_OUTPUT_BYTES:
+                raise RemoteCommandError(
+                    f"remote command output exceeded {_MAX_OUTPUT_BYTES} bytes",
+                    stage="ssh",
+                )
+        stderr = bytearray()
+        while channel.recv_stderr_ready():
+            stderr += channel.recv_stderr(_READ_CHUNK_BYTES)
+        return (
+            bytes(stdout).decode("utf-8", errors="replace"),
+            bytes(stderr).decode("utf-8", errors="replace"),
+            int(channel.recv_exit_status()),
+        )
         return (
             bytes(stdout).decode("utf-8", errors="replace"),
             bytes(stderr).decode("utf-8", errors="replace"),

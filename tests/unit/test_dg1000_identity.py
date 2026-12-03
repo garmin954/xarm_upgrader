@@ -23,7 +23,11 @@ class FakeArm:
 
 
 class FakeSdk:
-    """按 SDK 1.18.11 结构构造的假 SDK。"""
+    """按 SDK 1.18.11 结构构造的假 SDK。
+
+    与真实 SDK 一致：``sn`` / ``control_box_sn`` 属性在
+    ``get_robot_sn()`` 调用前只有机型，调用后才变成完整序列号。
+    """
 
     def __init__(self, **overrides: Any) -> None:
         self._values: dict[str, Any] = {
@@ -35,6 +39,8 @@ class FakeSdk:
             "tgpio": (0, "3.1.7"),
         }
         self._values.update(overrides)
+        self._model_hint = "XI1305"
+        self._control_model_hint = "DG1000"
 
     @property
     def version_number(self) -> Any:
@@ -65,6 +71,10 @@ class FakeSdk:
 
     def get_tgpio_version(self) -> Any:
         return self._values["tgpio"]
+
+    def get_robot_sn(self) -> Any:
+        """返回完整 SN；属性已是完整值，直接返回成功码。"""
+        return (0, self._values["sn"])
 
 
 def _read(**overrides: Any) -> Any:
