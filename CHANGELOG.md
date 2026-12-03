@@ -1,5 +1,65 @@
 # CHANGELOG
 
+## v1.25 — 2026-12-03
+
+主题：Phase 1.5 第 7 项 —— Studio 安装器移植。
+
+### 变更
+
+- 新增 `upgrades/studio/installer.py` 的 `StudioInstaller`，移植自旧项目
+  `remote_cmd.py:38-113`（安装脚本）、`406-520`（`install_offline`）、`358-403`（关键文件大小）。
+- 新增 `upgrades/studio/package.py`：只读、流式解析双层 tar 包，提取
+  `linux/version.txt` 与 4 个关键文件大小；不解包、不写盘。
+- 新增 `upgrades/studio/script.py`：安装脚本逐字移植（单独成文件以隔离
+  `E501`，并有测试比对生产源码）。
+
+### 修复的旧项目缺陷
+
+1. **回滚命令缺逗号**：拆成三条独立命令并逐步检查退出码。
+2. **备份返回值未检查**：`chown` / `mv` 任一失败立即中止。
+3. **大小比对被注释**：恢复"远端大小 == 包内大小"校验，改用 POSIX `wc -c`。
+4. **备份清理时机**：成功保留 `software-bak`，只由 `cleanup_backup()` 显式删除。
+5. **离线安装不写 `release_config.json`**：安装后显式写回 `version`。
+6. **`echo '<脚本>' > file`**：改为脚本经 SFTP 上传。
+7. **`json.loads(encoding=)`**：改用 `json.loads`。
+
+### 两处有意偏离生产工具
+
+- 残留 `software-bak` 存在时**拒绝安装**并返回 `STUDIO_BACKUP_EXISTS`。生产每次
+  无条件 `rm -rf software-bak`；若上一轮安装成功但复检失败，备份是唯一回滚点。
+- 停进程不再用 `ps -aux | grep <名字>`（会匹配到 `grep` 与执行该命令的 shell），
+  改为按 `$11` 可执行文件名精确匹配并排除 `sh`/`bash`/`awk`/`ps`/`grep`/`sudo`。
+
+### 自查发现并修复的自身缺陷
+
+- **备份建立前失败不得回滚**：此时 `software` 仍在原处，回滚的 `rm -rf software`
+  会删掉现场正在使用的目录，把普通失败升级为设备不可用。现仅在
+  `backup_software` 成功后回滚。
+- **写回配置必须用安装前基线**：安装脚本会用包内 `config/*` 覆盖现场，而包内
+  `release_config.json` 已知 JSON 损坏（缺逗号）。改为安装前先留存现场配置。
+  两处都不可用时不覆盖文件，只写入 `warnings`。
+
+### 更新文件
+
+- `src/xarm_upgrader/upgrades/studio/{installer,package,script,__init__}.py`
+- `src/xarm_upgrader/domain/enums/errors.py`（新增 3 个 Studio 错误码）
+- `tests/unit/test_studio_package.py`（9 例）
+- `tests/unit/test_studio_installer.py`（23 例）
+- `tests/unit/test_studio_script_rehearsal.py`（4 例，本机沙箱）
+- `docs/TASKS.md`、`CHANGELOG.md`
+
+### 测试
+
+`python scripts/check.py` → `276 passed`，ruff/format/mypy 全部通过。
+
+### 未验证
+
+版本复检仍以 WebSocket `get_studio_info` 为准，不依赖 `release_config.json`。
+脚本未在真机执行：控制器上的 `/bin/sh` 行为、`sudo` 免密或密码路径、`/tmp`
+空间（外层解包后内层展开约 300 MB）、`software` 目录的实际属主、`xarmdaemon`
+重启行为，均需维护窗口确认。另已确认生产脚本在 `config` 目录缺失时 `mv` 失败
+但仍以 0 退出，安装器靠独立的大小校验与基线留存活兜底。
+
 ## v1.24 — 2026-12-03
 
 主题：固件安装脚本的真机前保守验证（离线沙箱预演 + dry-run 开关）。

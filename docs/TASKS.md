@@ -61,7 +61,13 @@
 - [x] `firmware/installer.py`：移植 `install_script`，脚本经 SFTP 上传；`axis`/`device_type` 强制来自设备。
   - 2026-12-03 完成：新增 `FirmwareInstaller`。按旧项目 `firmware.py:66-153` 与 `262-348` 移植：上传包为 `/home/uf/xArm/tmp-xArmController` → SFTP 上传安装脚本 → `chmod` → 执行 `<script> <pkg> <target> <axis> <type>` → 清理脚本。**不用 `echo '<脚本>' > file`**（旧缺陷）。`axis`/`device_type` 强制来自 `DeviceInfo`，缺失或非正数直接拒绝，不回退配置默认值。每步检查退出码，失败写入 `failure_step` 与 `error_code`。不在此重启控制器。新增 `tests/unit/test_firmware_installer.py`（12 例）。
   - 2026-12-03 保守验证补充：安装脚本**未在真机执行**。新增 `scripts/rehearse_install_script.py` 在本地沙箱内预演脚本（路径白名单替换，不连设备、不写生产路径），并给 `FirmwareInstaller.install()` 加 `context.dry_run` 分支（只校验、不上传、不执行）。预演通过：脚本以 0 退出并正确生成控制器与运行文件；缺控制器二进制的包以 1 退出且不写目标目录。新增 `tests/unit/test_rehearse_install_script.py`（9 例）与 2 例 dry-run 测试。真机侧行为（`/bin/sh`、`sudo`、`chmod`、现有软链状态）仍待维护窗口确认。
-- [ ] `studio/installer.py`：移植 `install_offline`，**修复回滚逗号、检查备份返回值、恢复大小比对、安装后写回 `release_config.json`、备份延迟到复检后清理**。
+- [x] `studio/installer.py`：移植 `install_offline`，**修复回滚逗号、检查备份返回值、恢复大小比对、安装后写回 `release_config.json`、备份延迟到复检后清理**。
+  - 2026-12-03 完成：新增 `StudioInstaller`（`install` / `cleanup_backup`）、`studio/package.py`（双层包结构校验与关键文件大小）与 `studio/script.py`（安装脚本逐字移植）。流程：包结构校验 → 残留备份检查 → 停进程 → 上传包 → `chown` + `mv software software-bak`（**逐步检查退出码**）→ SFTP 上传脚本 + `chmod` → 执行 `<script> <pkg> /home/uf/.UFACTORY/xarm` → 4 个关键文件**存在且大小等于包内大小** → 写回 `release_config.json`。成功保留 `software-bak`，只在 `cleanup_backup()` 显式调用时删除。
+  - **修复的旧缺陷**：回滚三条命令拆开逐条执行并检查（旧代码缺逗号会连带删掉备份）；备份失败立即中止；恢复被注释掉的大小比对；备份清理延迟到复检后；`echo '<脚本>' > file` 改为 SFTP；去掉 `json.loads(encoding=)`。
+  - **额外两处有意偏离生产**：① 残留 `software-bak` 存在时拒绝安装（生产每次无条件 `rm -rf`，会删掉上一轮唯一回滚点），返回 `STUDIO_BACKUP_EXISTS`；② 关键文件校验改用 POSIX `wc -c`，不依赖 GNU `stat -c`。
+  - **发现并修复的自身缺陷**：备份建立前失败时不能回滚（否则 `rm -rf software` 会删掉仍在使用的现场目录）；写回配置必须用安装前留存的基线（安装脚本会用包内损坏的 `release_config.json` 覆盖现场）。`release_config.json` 损坏时不覆盖，写入 `warnings`。
+  - 离线预演：新增 `tests/unit/test_studio_script_rehearsal.py`（4 例，本机沙箱，不连设备），确认两层解包、关键文件落位、旧 `software` 被替换、缺关键文件以 1 退出；并锁定"`config` 目录缺失时 `mv` 失败但脚本仍以 0 退出"这一生产脚本既有行为。
+  - 新增错误码 `STUDIO_INSTALL_FAILED` / `STUDIO_ROLLBACK_FAILED` / `STUDIO_BACKUP_EXISTS`。新增 `tests/unit/test_studio_package.py`（9 例）、`tests/unit/test_studio_installer.py`（23 例）。**未在真机执行**。
 - [ ] `drivers/flash_tool.py`：按生产逻辑（`DRIVER_FLASH.md §9.1`）移植上传/解压/调用契约；失败不恢复驱动/服务、不自动重启；`flash_retry=0`；以 `ALL_SUCCEED_FLAG:T` + 退出码双判据。
 - [ ] `drivers/package_rules.py`：移植文件名→版本、前缀常量、目录选择、major 规则；**去掉"取最高版本"**，改为唯一匹配。
 - [ ] `serial/crc16.py`：复用 `crc_modbus`。

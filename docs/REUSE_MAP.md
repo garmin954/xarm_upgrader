@@ -232,6 +232,6 @@ BIN 重命名后上传到 /home/uf/joint_lite6_flash_tool/：
 - [x] 已核对已安装生产工具、生产资源目录与生产 `resources.zip` 内 `arm_tool.tar.gz` 的 SHA256，与本仓库样本一致。见 `docs/protocol-confirmation.md §8.3`。
 - [ ] 实机采样 DG1000：`xarm.version_number`、`get_servo_version(8)`、`get_tgpio_version()`、`arm.get_power_board_version()`、`xarm.sn`、`xarm.control_box_sn`、`xarm.axis`、`xarm.device_type`（`uname -m` 已确认 `aarch64`；其余待采样）。
 - [ ] 移植代码中无 `GLOBAL`、`gen.coroutine`、`yield upload`、`report_que`、硬编码密码、`known_hosts` 删除。
-- [ ] `install_offline` 回滚逗号、`_exec_cmds` 返回值、`json.loads(encoding=)`、`_check_size` 大小比对已修。
+- [x] `install_offline` 回滚逗号、`_exec_cmds` 返回值、`json.loads(encoding=)`、`_check_size` 大小比对已修（2026-12-03，见 `upgrades/studio/installer.py` 与 `tests/unit/test_studio_installer.py`）。
 - [ ] 所有远程命令带超时；脚本经 SFTP 上传而非 `echo`。
 - [ ] 单元测试覆盖：SN/轴数映射、版本解析、包唯一匹配、固定顺序、退出码。

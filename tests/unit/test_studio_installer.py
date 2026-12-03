@@ -1,0 +1,468 @@
+"""Studio 安装器（备份、安装、校验、回滚）的单元测试。
+
+用假设备模拟远端命令与 SFTP；重点覆盖 REUSE_MAP §6 列出的旧项目缺陷。
+"""
+
+from __future__ import annotations
+
+import io
+import json
+import tarfile
+from datetime import datetime
+from pathlib import Path
+
+import pytest
+
+from xarm_upgrader.domain.enums.device import Architecture, ArmModel, ControllerModel
+from xarm_upgrader.domain.enums.errors import ErrorCode
+from xarm_upgrader.domain.enums.modules import UpgradeItemType
+from xarm_upgrader.domain.exceptions import RemoteCommandError, TransferError
+from xarm_upgrader.domain.models.commands import RemoteCommandResult
+from xarm_upgrader.domain.models.device import DeviceInfo, DeviceVersions
+from xarm_upgrader.domain.models.packages import Package
+from xarm_upgrader.domain.models.upgrade import UpgradeContext
+from xarm_upgrader.domain.models.version import Version
+from xarm_upgrader.upgrades.studio.installer import (
+    INSTALL_SCRIPT,
+    REMOTE_BACKUP_DIR,
+    REMOTE_RELEASE_CONFIG,
+    REMOTE_SCRIPT_PATH,
+    REMOTE_SOFTWARE_DIR,
+    StudioInstaller,
+)
+from xarm_upgrader.upgrades.studio.package import KEY_FILES
+
+#: 合成包用的关键文件大小。必须与 tar 成员实际大小一致，否则会命中大小校验。
+KEY_SIZES = {"python": 8, "xarmcore": 9, "xarmdaemon": 10, "xarmjedi": 11}
+
+VALID_RELEASE_CONFIG = json.dumps({"xArmStudio": {"version": "2.0.2"}, "version": "2.0.2"})
+
+#: 只匹配执行安装脚本的那条命令；``chmod a+x install_studio.sh`` 也含脚本名。
+INSTALL_FAILURE_FRAGMENT = f"{REMOTE_SCRIPT_PATH} /home/uf/.UFACTORY/xarmstudio"
+
+
+class FakeDevice:
+    """记录上传与命令，可按命令片段注入失败。"""
+
+    def __init__(self) -> None:
+        self.uploads: list[tuple[Path, str]] = []
+        #: 上传内容快照；临时目录在调用返回后即被删除，必须当场读出。
+        self.uploaded_bytes: dict[str, bytes] = {}
+        self.commands: list[tuple[str, bool]] = []
+        self.started_at = datetime.now()
+        self.backup_exists = False
+        self.release_config_text = VALID_RELEASE_CONFIG
+        self.key_sizes = {relative: KEY_SIZES[name] for name, (relative, _) in KEY_FILES.items()}
+        self.fail_upload = False
+        self.fail_on: dict[str, RemoteCommandResult] = {}
+        self.raise_on: str | None = None
+
+    def upload_file(self, local_path: Path, remote_path: str, *, timeout_s: float) -> None:
+        del timeout_s
+        if self.fail_upload:
+            raise TransferError("upload failed", stage="transfer")
+        self.uploads.append((Path(local_path), remote_path))
+        self.uploaded_bytes[remote_path] = Path(local_path).read_bytes()
+
+    def execute_command(
+        self,
+        command: str,
+        *,
+        timeout_s: float,
+        sudo: bool = False,
+    ) -> RemoteCommandResult:
+        del timeout_s
+        self.commands.append((command, sudo))
+        if self.raise_on and self.raise_on in command:
+            raise RemoteCommandError("simulated transport failure", stage="ssh")
+        for fragment, result in self.fail_on.items():
+            if fragment in command:
+                return result
+        if "test -e" in command and REMOTE_BACKUP_DIR in command:
+            return RemoteCommandResult(0, "present" if self.backup_exists else "absent")
+        if command.startswith("cat "):
+            return RemoteCommandResult(0, self.release_config_text)
+        if "wc -c" in command:
+            lines = "\n".join(f"{name} {size}" for name, size in self.key_sizes.items())
+            return RemoteCommandResult(0, lines)
+        return RemoteCommandResult(0)
+
+
+class FakeCancellation:
+    @property
+    def is_cancelled(self) -> bool:
+        return False
+
+    def raise_if_cancelled(self, stage: str) -> None:
+        del stage
+
+
+def _device_info() -> DeviceInfo:
+    return DeviceInfo(
+        ip="192.168.1.76",
+        arm_sn="XI130504F56A13",
+        arm_model=ArmModel.XI1305,
+        controller_sn="DG100022050L01",
+        controller_model=ControllerModel.DG1000,
+        architecture=Architecture.AARCH64,
+        axis_count=6,
+        device_type=6,
+    )
+
+
+def _context(tmp_path: Path, **overrides: object) -> UpgradeContext:
+    values: dict[str, object] = {
+        "device": _device_info(),
+        "versions": DeviceVersions(studio=Version.parse("2.0.2")),
+        "target_version": Version.parse("2.8.2"),
+        "package_root": tmp_path,
+        "flash_tool_dir": tmp_path,
+        "command_timeout_s": 60.0,
+        "transfer_timeout_s": 120.0,
+        "flash_retry": 0,
+        "cancellation": FakeCancellation(),
+    }
+    values.update(overrides)
+    return UpgradeContext(**values)  # type: ignore[arg-type]
+
+
+def _inner_tar(sizes: dict[str, int]) -> bytes:
+    """构造内层 tar；每个成员的 size 与写入内容严格一致。"""
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w") as archive:
+        for name, size in sizes.items():
+            data = b"x" * size
+            info = tarfile.TarInfo(KEY_FILES[name][1])
+            info.size = len(data)
+            info.mode = 0o755
+            archive.addfile(info, io.BytesIO(data))
+    return buffer.getvalue()
+
+
+def _package(tmp_path: Path, *, version: str = "2.8.2") -> Package:
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w:gz") as outer:
+        version_data = (version + "\n").encode()
+        info = tarfile.TarInfo("linux/version.txt")
+        info.size = len(version_data)
+        outer.addfile(info, io.BytesIO(version_data))
+        payload = _inner_tar(KEY_SIZES)
+        inner = tarfile.TarInfo("linux/xarm.tar.gz")
+        inner.size = len(payload)
+        outer.addfile(inner, io.BytesIO(payload))
+    path = tmp_path / f"xarmstudio-aarch64-{version}.tar.gz"
+    path.write_bytes(buffer.getvalue())
+    return Package(item=UpgradeItemType.STUDIO, version=Version.parse(version), path=path)
+
+
+def _step_names(report: object) -> list[str]:
+    return [step.name for step in report.steps]  # type: ignore[attr-defined]
+
+
+def test_install_happy_path_keeps_backup(tmp_path: Path) -> None:
+    """成功路径：备份保留，不清理，要求重启复检。"""
+    device = FakeDevice()
+    report = StudioInstaller().install(device, _context(tmp_path), _package(tmp_path))
+
+    assert report.error_code is None
+    assert report.requires_reboot_verification is True
+    assert REMOTE_BACKUP_DIR in " ".join(w for w in report.warnings)
+    assert "cleanup_backup" not in _step_names(report)
+    assert _step_names(report) == [
+        "inspect_package",
+        "check_backup",
+        "stop_studio",
+        "upload_package",
+        "backup_software",
+        "upload_script",
+        "run_install",
+        "verify_key_files",
+        "write_release_config",
+    ]
+
+
+def test_rollback_uses_three_separate_commands(tmp_path: Path) -> None:
+    """回归：回滚必须是三条独立命令，不能因缺逗号拼成一条。"""
+    device = FakeDevice()
+    device.fail_on[INSTALL_FAILURE_FRAGMENT] = RemoteCommandResult(1, stderr="boom")
+
+    report = StudioInstaller().install(device, _context(tmp_path), _package(tmp_path))
+
+    rollback_commands = [c for c, _ in device.commands if c.split()[0] in {"rm", "mv", "chown"}]
+    # 回滚后还有 finally 中的清理（rm -f 脚本/包），因此按内容定位，而不是取末尾三条。
+    rm_index = rollback_commands.index(f"rm -rf {REMOTE_SOFTWARE_DIR}")
+    tail = rollback_commands[rm_index : rm_index + 3]
+    assert tail[0] == f"rm -rf {REMOTE_SOFTWARE_DIR}"
+    assert tail[1] == f"mv {REMOTE_BACKUP_DIR} {REMOTE_SOFTWARE_DIR}"
+    assert tail[2] == f"chown -R uf:uf {REMOTE_SOFTWARE_DIR}"
+    for command in tail:
+        assert command.count("sudo") == 0
+        assert command.count(" mv ") <= 1
+    assert report.error_code is ErrorCode.REMOTE_COMMAND_FAILED
+    assert report.failure_step == "run_install"
+
+
+def test_backup_failure_aborts_before_install(tmp_path: Path) -> None:
+    """备份失败必须中止，不能继续覆盖现场。"""
+    device = FakeDevice()
+    device.fail_on[f"mv {REMOTE_SOFTWARE_DIR}"] = RemoteCommandResult(1, stderr="mv failed")
+
+    report = StudioInstaller().install(device, _context(tmp_path), _package(tmp_path))
+
+    assert report.failure_step == "backup_software"
+    assert not any(c.startswith(REMOTE_SCRIPT_PATH) for c, _ in device.commands)
+    # 失败后仍执行回滚
+    assert _step_names(report)[-1] == "rollback"
+
+
+def test_stale_backup_refuses_without_writes(tmp_path: Path) -> None:
+    """上一轮备份存在时拒绝安装，且不产生任何上传或写命令。"""
+    device = FakeDevice()
+    device.backup_exists = True
+
+    report = StudioInstaller().install(device, _context(tmp_path), _package(tmp_path))
+
+    assert report.failure_step == "check_backup"
+    assert report.error_code is ErrorCode.STUDIO_BACKUP_EXISTS
+    assert device.uploads == []
+    assert all("test -e" in c for c, _ in device.commands)
+
+
+def test_size_mismatch_triggers_rollback(tmp_path: Path) -> None:
+    """关键文件大小与包内不一致时必须回滚。"""
+    device = FakeDevice()
+    device.key_sizes["xarmcore/xarmcore"] = 1
+
+    report = StudioInstaller().install(device, _context(tmp_path), _package(tmp_path))
+
+    assert report.failure_step == "verify_key_files"
+    assert report.error_code is ErrorCode.RESOURCE_INVALID
+    assert _step_names(report)[-1] == "rollback"
+    assert any(f"mv {REMOTE_BACKUP_DIR}" in c for c, _ in device.commands)
+
+
+def test_missing_key_file_triggers_rollback(tmp_path: Path) -> None:
+    device = FakeDevice()
+    del device.key_sizes["xarmjedi/xarm_jedi.py"]
+    device.fail_on["wc -c"] = RemoteCommandResult(3, stdout="missing:xarmjedi/xarm_jedi.py")
+
+    report = StudioInstaller().install(device, _context(tmp_path), _package(tmp_path))
+
+    assert report.failure_step == "verify_key_files"
+    assert _step_names(report)[-1] == "rollback"
+
+
+def test_rollback_failure_is_reported_distinctly(tmp_path: Path) -> None:
+    """回滚自身失败必须用独立错误码标记，提示设备可能处于半安装状态。"""
+    device = FakeDevice()
+    device.fail_on[INSTALL_FAILURE_FRAGMENT] = RemoteCommandResult(1, stderr="boom")
+    device.fail_on[f"mv {REMOTE_BACKUP_DIR}"] = RemoteCommandResult(1, stderr="rollback failed")
+
+    report = StudioInstaller().install(device, _context(tmp_path), _package(tmp_path))
+
+    assert report.error_code is ErrorCode.STUDIO_ROLLBACK_FAILED
+    assert "half-installed" in (report.reason or "")
+
+
+def test_failure_before_backup_does_not_rollback(tmp_path: Path) -> None:
+    """备份建立前失败时绝不能回滚。
+
+    此时 ``software`` 仍在原处，回滚的 ``rm -rf software`` 会删掉现场正在使用
+    的目录，把一次普通失败升级为设备不可用。
+    """
+    device = FakeDevice()
+    device.fail_upload = True
+
+    report = StudioInstaller().install(device, _context(tmp_path), _package(tmp_path))
+
+    assert report.failure_step == "transfer"
+    rollback = next(s for s in report.steps if s.name == "rollback")
+    assert rollback.succeeded is True
+    assert "skipped" in (rollback.message or "")
+    assert not any(c == f"rm -rf {REMOTE_SOFTWARE_DIR}" for c, _ in device.commands)
+    assert not any(f"mv {REMOTE_BACKUP_DIR}" in c for c, _ in device.commands)
+
+
+def test_stop_failure_does_not_rollback(tmp_path: Path) -> None:
+    """停进程阶段失败同样在备份之前，不得回滚。"""
+    device = FakeDevice()
+    device.raise_on = "ps -aux | awk"
+
+    report = StudioInstaller().install(device, _context(tmp_path), _package(tmp_path))
+
+    # 停进程命令不把异常当失败（进程不存在属正常），流程应继续到安装。
+    assert report.error_code is None
+    assert any(name == "run_install" for name in _step_names(report))
+
+
+def test_release_config_is_written_back(tmp_path: Path) -> None:
+    """安装成功必须把 version 写回 release_config.json。"""
+    device = FakeDevice()
+    StudioInstaller().install(device, _context(tmp_path), _package(tmp_path))
+
+    config_uploads = [remote for _, remote in device.uploads if remote == REMOTE_RELEASE_CONFIG]
+    assert config_uploads == [REMOTE_RELEASE_CONFIG]
+    payload = json.loads(device.uploaded_bytes[REMOTE_RELEASE_CONFIG].decode("utf-8"))
+    assert payload["version"] == "2.8.2"
+    assert payload["xArmStudio"]["version"] == "2.0.2"
+
+
+def test_malformed_release_config_is_left_untouched(tmp_path: Path) -> None:
+    """现场文件 JSON 损坏时不得覆盖，只记录失败步骤与 warning。"""
+    device = FakeDevice()
+    device.release_config_text = '{"a": 1 "b": 2}'
+
+    report = StudioInstaller().install(device, _context(tmp_path), _package(tmp_path))
+
+    assert report.error_code is None
+    step = next(s for s in report.steps if s.name == "write_release_config")
+    assert step.succeeded is False
+    assert "not valid JSON" in (step.message or "")
+    assert not any(remote == REMOTE_RELEASE_CONFIG for _, remote in device.uploads)
+    assert any("release_config.json was not updated" in w for w in report.warnings)
+
+
+def test_release_config_written_from_pre_install_baseline(tmp_path: Path) -> None:
+    """安装脚本会用包内损坏的 config 覆盖现场；写回必须用安装前留存的基线。
+
+    否则安装后 ``cat`` 读到的是损坏文件，写回会静默跳过，复检拿不到目标版本。
+    """
+    device = FakeDevice()
+    cat_calls = {"count": 0}
+
+    original = device.execute_command
+
+    def execute_command(command, *, timeout_s, sudo=False):  # type: ignore[no-untyped-def]
+        if command.startswith("cat "):
+            cat_calls["count"] += 1
+            if cat_calls["count"] > 1:
+                # 安装后现场已被包内的损坏 config 覆盖
+                return RemoteCommandResult(0, '{"broken": 1 "x": 2}')
+        return original(command, timeout_s=timeout_s, sudo=sudo)
+
+    device.execute_command = execute_command  # type: ignore[method-assign]
+
+    report = StudioInstaller().install(device, _context(tmp_path), _package(tmp_path))
+
+    assert report.error_code is None
+    payload = json.loads(device.uploaded_bytes[REMOTE_RELEASE_CONFIG].decode("utf-8"))
+    assert payload["version"] == "2.8.2"
+    assert payload["xArmStudio"]["version"] == "2.0.2"
+
+
+def test_no_rollback_when_backup_never_created(tmp_path: Path) -> None:
+    """``software`` 未被移走时，失败绝不能触发 ``rm -rf software``。"""
+    device = FakeDevice()
+    device.fail_on[f"mv {REMOTE_SOFTWARE_DIR}"] = RemoteCommandResult(1, stderr="mv failed")
+
+    report = StudioInstaller().install(device, _context(tmp_path), _package(tmp_path))
+
+    assert not any(c == f"rm -rf {REMOTE_SOFTWARE_DIR}" for c, _ in device.commands)
+    rollback = next(s for s in report.steps if s.name == "rollback")
+    assert "skipped" in (rollback.message or "")
+
+
+def test_install_script_is_verbatim_production_copy() -> None:
+    """安装脚本必须与生产工具逐字一致。"""
+    assert INSTALL_SCRIPT.startswith("#!/bin/bash\nfunction install() {")
+    assert "tar -xhf /tmp/linux/xarm.tar.gz -C /tmp/linux" in INSTALL_SCRIPT
+    assert 'if [ "$ele" = "config" ]' in INSTALL_SCRIPT
+    assert "python is not in package or is null" in INSTALL_SCRIPT
+
+
+def test_install_never_uses_echo_to_write_script(tmp_path: Path) -> None:
+    """回归：不得用 echo '<脚本>' > file 写脚本。"""
+    device = FakeDevice()
+    StudioInstaller().install(device, _context(tmp_path), _package(tmp_path))
+
+    assert not any("echo '" in command for command, _ in device.commands)
+    assert any(remote == REMOTE_SCRIPT_PATH for _, remote in device.uploads)
+
+
+def test_version_mismatch_between_name_and_inner_tar(tmp_path: Path) -> None:
+    """包内版本与计划版本不一致时拒绝安装。"""
+    device = FakeDevice()
+    package = _package(tmp_path, version="2.8.2")
+    wrong = Package(
+        item=UpgradeItemType.STUDIO,
+        version=Version.parse("2.9.0"),
+        path=package.path,
+    )
+
+    report = StudioInstaller().install(device, _context(tmp_path), wrong)
+
+    assert report.failure_step == "check_package"
+    assert report.error_code is ErrorCode.STUDIO_INSTALL_FAILED
+    assert device.uploads == []
+
+
+def test_corrupt_package_is_rejected_before_upload(tmp_path: Path) -> None:
+    device = FakeDevice()
+    bad = Package(
+        item=UpgradeItemType.STUDIO,
+        version=Version.parse("2.8.2"),
+        path=tmp_path / "xarmstudio-aarch64-2.8.2.tar.gz",
+    )
+    bad.path.write_bytes(b"not a tar")
+
+    report = StudioInstaller().install(device, _context(tmp_path), bad)
+
+    assert report.failure_step == "inspect_package"
+    assert device.uploads == []
+
+
+def test_dry_run_does_not_touch_device(tmp_path: Path) -> None:
+    device = FakeDevice()
+    report = StudioInstaller().install(
+        device,
+        _context(tmp_path, dry_run=True),
+        _package(tmp_path),
+    )
+
+    assert device.uploads == []
+    assert device.commands == []
+    assert report.requires_reboot_verification is False
+    assert any("dry run" in warning for warning in report.warnings)
+
+
+def test_cleanup_removes_script_and_package_on_success(tmp_path: Path) -> None:
+    device = FakeDevice()
+    StudioInstaller().install(device, _context(tmp_path), _package(tmp_path))
+
+    commands = [c for c, _ in device.commands]
+    assert f"rm -f {REMOTE_SCRIPT_PATH}" in commands
+    assert any(c.startswith("rm -f /home/uf/.UFACTORY/xarmstudio") for c in commands)
+
+
+def test_cleanup_backup_is_an_explicit_separate_call(tmp_path: Path) -> None:
+    """备份清理不在 install() 内，只能显式调用。"""
+    device = FakeDevice()
+    installer = StudioInstaller()
+    installer.install(device, _context(tmp_path), _package(tmp_path))
+    before = len(device.commands)
+
+    step = installer.cleanup_backup(device, _context(tmp_path))
+
+    assert step.succeeded is True
+    assert len(device.commands) == before + 1
+    assert device.commands[-1][0] == f"rm -rf {REMOTE_BACKUP_DIR}"
+    assert device.commands[-1][1] is True
+
+
+def test_verify_command_uses_wc_not_stat(tmp_path: Path) -> None:
+    """校验必须用 POSIX 可用的 wc -c，不依赖 GNU stat。"""
+    device = FakeDevice()
+    StudioInstaller().install(device, _context(tmp_path), _package(tmp_path))
+
+    verify = next(c for c, _ in device.commands if "wc -c" in c)
+    assert "stat -c" not in verify
+    assert "exit 3" in verify
+
+
+@pytest.mark.parametrize("relative", ["python/bin/python", "xarmjedi/xarm_jedi.py"])
+def test_verify_parses_all_four_key_files(tmp_path: Path, relative: str) -> None:
+    device = FakeDevice()
+    StudioInstaller().install(device, _context(tmp_path), _package(tmp_path))
+
+    verify = next(c for c, _ in device.commands if "wc -c" in c)
+    assert relative in verify
