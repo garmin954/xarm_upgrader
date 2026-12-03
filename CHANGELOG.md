@@ -1,5 +1,63 @@
 # CHANGELOG
 
+## v1.20 — 2026-12-03
+
+主题：新增只读设备版本诊断脚本。
+
+### 变更
+
+- 新增 `scripts/read_device_versions.py`：连接一台控制器，读取固件版本、逐轴关节驱动、末端驱动、电源/安全、SN/轴数/机型，并同时打印解析值与原始返回值。
+- 安全边界：只调用只读接口，不使能、不运动、不写参数、不调用 `clean_error()`、不改驱动、不重启；每项独立捕获异常，单项失败不影响其余项。
+- `XArmAPI` 显式使用 `enable_report=True` / `report_type='rich'`，因为 `axis`、`device_type` 依赖富上报。
+- 退出码：全部成功 `0`，任一项失败 `1`，参数/依赖/连接错误 `2`。
+- `devices/sdk/adapter.py` 拆出 `read_servo_version(axis)`，供逐轴报错使用；`read_servo_versions()` 复用该方法。
+- README 增加「只读诊断」用法说明。
+
+### 更新文件
+
+- `scripts/read_device_versions.py`（新增）
+- `src/xarm_upgrader/devices/sdk/adapter.py`
+- `tests/unit/test_read_device_versions_script.py`（新增，5 例）
+- `README.md`、`CHANGELOG.md`
+
+### 测试
+
+`python scripts/check.py` → `159 passed`，ruff/format/mypy 全部通过；`--help` 可运行。
+
+### 未验证
+
+脚本未连接真实设备；`axis`/`device_type` 在富上报下的实际可用性、急停状态下的返回码仍需实机确认。
+
+## v1.19 — 2026-12-03
+
+主题：Phase 1.5 第 3 项 —— xArm SDK 只读适配器。
+
+### 变更
+
+- 新增 `devices/sdk/adapter.py`：`XArmSdkAdapter` 把 SDK 原始返回值转换为领域模型，业务层不再接触 tuple/list。
+  - 固件版本：`version_number` 三元组 → `Version`；
+  - 关节驱动：按 `axis` 逐轴调用 `get_servo_version(i)`，返回有序 `AxisVersion` 元组；
+  - 末端：`get_tgpio_version()`；
+  - 电源/安全：`get_power_board_version()` 前三位为电源、后三位为安全；
+  - 身份：`sn`、`control_box_sn`、`axis`、`device_type` 属性。
+- 严格校验：`code != 0`、`*.*.*`、结构异常、非整数、空 SN、非正轴数均抛 `DeviceReadError`；不调用 `clean_error()`，不跳过失败轴，不按 SN 推断轴数。
+- `SdkLike` 协议使适配器可用假对象单测，不依赖真实 SDK。
+
+### 更新文件
+
+- `src/xarm_upgrader/devices/sdk/adapter.py`（新增）
+- `src/xarm_upgrader/devices/sdk/__init__.py`
+- `tests/unit/test_sdk_adapter.py`（新增，13 例）
+- `docs/TASKS.md`、`CHANGELOG.md`
+
+### 测试
+
+`python scripts/check.py` → `154 passed`，ruff/format/mypy 全部通过。
+
+### 未验证
+
+未连接真实设备；`version_number` 的运行时取值、急停状态下各接口的 `code`、以及 `get_servo_version` 逐轴调用的实际耗时仍需实机确认。XS1305 实机仍未采样。
+
 ## v1.18 — 2026-12-03
 
 主题：Phase 1.5 第 2 项 —— 同步远程命令执行器。

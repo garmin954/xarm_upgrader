@@ -38,6 +38,17 @@ python upgrade.py --ip-file ips.txt
 
 真实固件/Studio/驱动包放在 `packages/`，生产烧写工具归档放在 `tools/`；两者不纳入版本库（体积大且为厂商制品），请按 [配置规范](docs/CONFIGURATION.md) 在本地放置；`--check` 会报告缺失路径。
 
+## 只读诊断
+
+升级前可用诊断脚本读取一台控制器的身份与版本，用于核对 SDK 返回结构：
+
+```bash
+python scripts/read_device_versions.py --ip 192.168.1.76
+python scripts/read_device_versions.py --ip 192.168.1.76 --json
+```
+
+脚本只调用只读接口：不使能、不运动、不写参数、不调用 `clean_error()`、不改驱动、不重启控制器。每项独立捕获异常，单项失败不影响其余项；全部成功退出码 `0`，任一项失败 `1`，参数或依赖错误 `2`。
+
 ## 文档索引
 
 - [架构设计](docs/ARCHITECTURE.md)

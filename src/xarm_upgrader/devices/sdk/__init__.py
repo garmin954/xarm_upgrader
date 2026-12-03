@@ -1,7 +1,5 @@
-"""xArm SDK adapter boundary.
+"""xArm SDK 适配边界。"""
 
-Phase 1 deliberately contains no SDK calls: SDK return shapes must be captured
-from a real DG1000 + XS1305 before mapping code is written. Each device will
-get its own ``XArmAPI(ip)`` instance, explicitly connected, with no module-level
-singleton.
-"""
+from xarm_upgrader.devices.sdk.adapter import SdkLike, XArmSdkAdapter
+
+__all__ = ["SdkLike", "XArmSdkAdapter"]
