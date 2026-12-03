@@ -115,7 +115,7 @@ def find_unique_package(
         parsed = parse_package_filename(item, path.name)
         if parsed is None or not matches_target(parsed, target, architecture=architecture):
             continue
-        _validate_readable_package(path)
+        validate_readable_package(path)
         candidates.append(path)
     if not candidates:
         raise PackageResolutionError(
@@ -154,12 +154,13 @@ def iter_package_candidates(
         parsed = parse_package_filename(item, path.name)
         if parsed is None or not matches_target(parsed, target, architecture=architecture):
             continue
-        _validate_readable_package(path)
+        validate_readable_package(path)
         candidates.append(path)
     return tuple(sorted(candidates, key=lambda path: path.as_posix()))
 
 
-def _validate_readable_package(path: Path) -> None:
+def validate_readable_package(path: Path) -> None:
+    """确认包是非空、可读的普通文件。"""
     try:
         size = path.stat().st_size
     except OSError as exc:

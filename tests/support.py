@@ -28,7 +28,7 @@ PACKAGE_FILES = (
     "packages/firmware/xarmcontroller-aarch64-2.8.2.tar.gz",
     "packages/studio/xarmstudio-aarch64-2.8.2.tar.gz",
     "packages/driver/servo/xarm1305/ServoGD32F425App_V5.0.19_debug_20261103.bin",
-    "packages/driver/end_io/xarm1350/xArmEndIOApp_V3.1.7_debug_20260811.bin",
+    "packages/driver/end_io/xarm1305/xArmEndIOApp_V3.1.7_debug_20260811.bin",
     "packages/driver/safe/mini_controller/xArmSafeApp_V5.6.15_debug_20260506.bin",
     "packages/driver/power/mini_controller/xArmPwrApp_V5.6.11_debug_20250703.bin",
     "tools/arm_tool.tar.gz",

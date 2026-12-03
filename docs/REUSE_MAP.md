@@ -184,11 +184,13 @@ BIN 重命名后上传到 /home/uf/joint_lite6_flash_tool/：
 
 可提取的规则：
 
-- 文件名 → 版本：`file.split('_')[1][1:]`，即 `XxxApp_V1.2.3_xxx.bin` → `1.2.3`。
+- 文件名 → 版本：`file.split('_')[1][1:]`，即 `XxxApp_V1.2.3_xxx.bin` → `1.2.3`。新项目用严格正则（`_V{major.minor.patch}_`）替代字符串切分。
 - 前缀常量（`config.py:158-185`）：关节 `ServoGD32F4`、末端 `xArmEndIOApp`、电源 `xArmPwrApp`、安全 `xArmSafeApp`。
-- 目录：机械臂侧（关节、末端）取 `driver_firmware/robot/xArm1305_850`（SN 第 3-6 位 ≥ 1305，`robot_test_cmd.py:825-827`）；控制器侧（安全、电源）取 `driver_firmware/controller/Lite6_Mini_Controller`（`871-873`）。与需求附录 B 的 `xarm1305` / `mini_controller` 目录一致。
-- major 规则：关节、末端、电源、安全均要求目标包 major == 当前版本 major（`551,575,600,628`）；电源/安全读不到版本时按控制盒 SN 推断 major（`594-625`）。
+- 目录：机械臂侧（关节、末端）取 `driver_firmware/robot/xArm1305_850`（SN 第 3-6 位 ≥ 1305，`robot_test_cmd.py:825-827`）；控制器侧（安全、电源）取 `driver_firmware/controller/Lite6_Mini_Controller`（`871-873`）。与需求附录 B 的 `xarm1305` / `mini_controller` 目录一致。新项目映射为 `packages/driver/{servo,end_io}/xarm1305` 与 `packages/driver/{safe,power}/mini_controller`。
+- major 规则：关节、末端、电源、安全均要求目标包 major == 当前版本 major（`551,575,600,628`）；电源/安全读不到版本时按控制盒 SN 推断 major（`594-625`）→ **新项目禁止**，版本读不到即阻断。
 - 同类型多文件取最高版本（`540,563`）→ **新项目禁止**，改为"必须唯一匹配，否则阻断"。
+
+**移植结果（2026-12-03）**：`src/xarm_upgrader/upgrades/drivers/package_rules.py` + `tests/unit/test_driver_package_rules.py`（33 例）。未移植 `distutils.StrictVersion`、`GLOBAL`、按 SN 猜 major。
 
 ## 8. 串口协议参考实现（备份目录，仅 x86）
 
@@ -233,5 +235,6 @@ BIN 重命名后上传到 /home/uf/joint_lite6_flash_tool/：
 - [ ] 实机采样 DG1000：`xarm.version_number`、`get_servo_version(8)`、`get_tgpio_version()`、`arm.get_power_board_version()`、`xarm.sn`、`xarm.control_box_sn`、`xarm.axis`、`xarm.device_type`（`uname -m` 已确认 `aarch64`；其余待采样）。
 - [x] 移植代码中无 `GLOBAL`、`gen.coroutine`、`yield upload`、`report_que`、硬编码密码、`known_hosts` 删除（2026-12-03 对 `upgrades/drivers/` 与 `upgrades/studio/` 复查通过）。
 - [x] `install_offline` 回滚逗号、`_exec_cmds` 返回值、`json.loads(encoding=)`、`_check_size` 大小比对已修（2026-12-03，见 `upgrades/studio/installer.py` 与 `tests/unit/test_studio_installer.py`）。
+- [x] 驱动包选择去掉"取最高版本"与"按 SN 猜 major"，改为精确版本唯一匹配 + 版本不可读即阻断（2026-12-03，见 `upgrades/drivers/package_rules.py` 与 `tests/unit/test_driver_package_rules.py`）。
 - [ ] 所有远程命令带超时；脚本经 SFTP 上传而非 `echo`。
 - [ ] 单元测试覆盖：SN/轴数映射、版本解析、包唯一匹配、固定顺序、退出码。

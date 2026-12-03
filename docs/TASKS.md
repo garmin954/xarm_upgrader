@@ -77,7 +77,16 @@
   - **`io_version`**：只有含 9 号板时才必需；不可解析（含 `*.*.*`）直接阻断，且**省略参数**而不是填默认值。生产 `flash.py` 在缺参时默认 `'1.0.0'`，新项目不继承该猜测。
   - 新增 `domain/policies/boot.py`：按解析后的 major 判定 Boot ID（1→1，2/3→9），未知 major 阻断。修复旧代码两个边界错误：`'*.*.*'` 误判为新版、`'10.x'` 误判为旧版。
   - 新增 `tests/unit/test_flash_tool.py`（36 例，含真实 `arm_tool.tar.gz` 成员校验）与 `tests/unit/test_boot_policy.py`（9 例）。**未在真机执行**。
-- [ ] `drivers/package_rules.py`：移植文件名→版本、前缀常量、目录选择、major 规则；**去掉"取最高版本"**，改为唯一匹配。
+- [x] `drivers/package_rules.py`：移植文件名→版本、前缀常量、目录选择、major 规则；**去掉"取最高版本"**，改为唯一匹配。
+  - 2026-12-03 完成：新增 `upgrades/drivers/package_rules.py`。移植 `select_board_file`（`robot_test_cmd.py:511-648`）、`check_version`（`650-745`）、前缀常量（`config.py:158-185`）与目录选择（`825-834`、`871-873`，见 `REUSE_MAP.md §7.3`）。
+  - 前缀常量：关节 `ServoGD32F4`、末端 `xArmEndIOApp`、电源 `xArmPwrApp`、安全 `xArmSafeApp`；目录 `driver/servo/xarm1305`、`driver/end_io/xarm1305`、`driver/safe/mini_controller`、`driver/power/mini_controller`（`docs/CONFIGURATION.md §3`）。
+  - **四处有意偏离生产**：① 旧代码同类型多文件**取最高版本**（`540`、`563`）→ 改为精确版本唯一匹配，零个/多个候选抛 `PackageResolutionError`；② 旧代码电源/安全版本读不到时**按控制盒 SN 推断 major**（`594-625`）→ 改为阻断（版本未知不得凭 SN 猜测）；③ 候选必须**以固定前缀开头**（旧代码只按 `startswith` 分支、不反过来校验）；④ 用项目 `Version` 取代 `distutils.StrictVersion`。
+  - major 校验：目标包 major 必须等于**每一个**当前版本（关节逐轴，对应 `551`、`575`、`600`、`628`）；当前版本不可解析（含 `*.*.*`）或缺失一律阻断。
+  - 设备侧校验：仅 aarch64；控制器必须是 DG1000 且 SN 非占位；机械臂侧额外要求 SN 推导机型与设备快照一致（`arm_model_from_sn`）、代际在初版 1305 范围内。
+  - 返回的 `Package` 带 `sha256` 与 `size_bytes`（SHA256 仅用于报告留痕，不作内容校验）。
+  - 顺带把 `upgrades/package_rules.py` 的 `_validate_readable_package` 公开为 `validate_readable_package`，供驱动规则复用；并把 `tests/support.py` 与 `test_package_rules.py` 中 `end_io/xarm1350` 笔误改为文档规定的 `xarm1305`。
+  - 新增 `tests/unit/test_driver_package_rules.py`（32 例）。用仓库真实样本跑通四类选包（关节 5.0.19 / 末端 3.1.7 / 安全 5.6.15 / 电源 5.6.11）。
+  - **注意**：本仓库 `packages/driver/power/mini_controller/xArmPwrApp_V5.6.11_debug_20250703.bin`（62,272 B，SHA256 `2ab45a8a...`）与生产工具目录同名文件（62,280 B，SHA256 `5c202c5d...`）**不一致**；其余三类与生产完全一致。差异原因未确认，交付前须换用生产原件。见 `docs/protocol-confirmation.md §8.6`。
 - [ ] `serial/crc16.py`：复用 `crc_modbus`。
 - [ ] `reboot_service.py`：`sudo reboot` + 等待重连。
 - [ ] 单元测试：旧项目已知缺陷（回滚拼成单命令、`json.loads(encoding=)`、无超时）各有回归用例。

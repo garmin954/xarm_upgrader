@@ -16,6 +16,7 @@ from xarm_upgrader.domain.exceptions import (
 )
 from xarm_upgrader.domain.models.upgrade import UpgradePlan
 from xarm_upgrader.domain.ports import DeviceSession
+from xarm_upgrader.upgrades.drivers.package_rules import driver_package_directory
 from xarm_upgrader.upgrades.package_rules import (
     iter_package_candidates,
     package_directory,
@@ -58,7 +59,13 @@ class PreflightService:
 
         for item in config.common.enabled_items:
             target = config.versions.target_for(item)
-            directory = package_directory(package_root, item)
+            # 驱动板使用带代际/机型子目录的路径（如 driver/servo/xarm1305），
+            # 与选包规则保持一致；否则会把别的代际目录里的 BIN 算进候选。
+            directory = (
+                driver_package_directory(package_root, item)
+                if item in _DRIVER_ITEMS
+                else package_directory(package_root, item)
+            )
             _ensure_directory(directory, f"{item.value} package directory")
             candidates = iter_package_candidates(directory, item, target)
             if not candidates:

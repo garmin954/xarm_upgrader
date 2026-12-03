@@ -1,5 +1,58 @@
 # CHANGELOG
 
+## v1.27 — 2026-12-03
+
+主题：Phase 1.5 第 9 项 —— 驱动板 BIN 包选择规则。
+
+### 变更
+
+- 新增 `upgrades/drivers/package_rules.py`：移植 `select_board_file`（`robot_test_cmd.py:511-648`）、
+  `check_version`（`650-745`）、板卡前缀常量（`config.py:158-185`）与目录选择（`825-834`、`871-873`）。
+- 新增 `tests/unit/test_driver_package_rules.py`（33 例）。
+- `upgrades/package_rules.py`：把 `_validate_readable_package` 公开为 `validate_readable_package`。
+- `application/preflight_service.py`：本地资源预检对驱动模块改用带代际子目录的路径，
+  与选包规则保持一致。
+- `packages/driver/end_io/xarm1350` → `xarm1305`（文档规定名；仅样本目录与测试夹具修正）。
+
+### 关键实现决定
+
+- **精确版本唯一匹配**：旧代码同类型多文件自动取最高版本（`540`、`563`）→ 改为零个/多个候选
+  都抛 `PackageResolutionError`。
+- **版本不可读即阻断**：旧代码在电源/安全版本读不到时按控制盒 SN 推断 major（`594-625`）→
+  改为阻断，不用未验证信息决定写操作。
+- **前缀校验**：候选文件必须以该板卡固定前缀开头；只比较 basename。
+- **major 校验逐轴**：关节要求目标包 major 等于**每一个**轴的当前 major（对应 `551/575/600/628`）。
+- **设备侧校验**：仅 aarch64；控制器必须 DG1000 且 SN 非占位；机械臂侧要求 SN 推导机型与设备
+  快照一致且代际在 1305 范围内。
+- **不移植**：`distutils.StrictVersion`、`GLOBAL`、按 SN 猜 major。
+- 返回的 `Package` 带 `sha256` 与 `size_bytes`（SHA256 仅报告留痕，不作内容校验）。
+
+### 发现的问题
+
+本仓库 `packages/driver/power/mini_controller/xArmPwrApp_V5.6.11_debug_20250703.bin`
+（62,272 B / `2ab45a8a...`）与已安装生产工具同名原件（62,280 B / `5c202c5d...`）**不一致**；
+其余三类（关节、末端、安全）哈希完全一致。差异原因未确认，交付前须换用生产原件。
+详见 `docs/protocol-confirmation.md §8.6`。
+
+### 更新文件
+
+- `src/xarm_upgrader/upgrades/drivers/package_rules.py`（新增）
+- `src/xarm_upgrader/upgrades/drivers/__init__.py`
+- `src/xarm_upgrader/upgrades/package_rules.py`
+- `src/xarm_upgrader/application/preflight_service.py`
+- `tests/unit/test_driver_package_rules.py`（新增）
+- `tests/support.py`、`tests/unit/test_package_rules.py`
+- `docs/TASKS.md`、`docs/REUSE_MAP.md`、`docs/protocol-confirmation.md`、`CHANGELOG.md`
+
+### 测试
+
+`python scripts/check.py` → `356 passed`，ruff/format/mypy 全部通过。
+
+### 未验证
+
+未连接设备，未执行任何写操作。选包规则只依据文件名与本地文件元数据；包内容（板卡型号、
+兼容性）仍需 manifest 或包内元数据校验（Phase 2 `PackageResolver`）。
+
 ## v1.26 — 2026-12-03
 
 主题：Phase 1.5 第 8 项 —— 控制器端烧写工具调用封装。

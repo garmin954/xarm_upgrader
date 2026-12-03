@@ -138,7 +138,7 @@ def test_empty_package_is_a_resource_error(tmp_path: Path) -> None:
 
 
 def test_recursive_candidates_find_real_end_io_layout(tmp_path: Path) -> None:
-    nested = tmp_path / "driver" / "end_io" / "xarm1350"
+    nested = tmp_path / "driver" / "end_io" / "xarm1305"
     nested.mkdir(parents=True)
     package = nested / "xArmEndIOApp_V3.1.7_debug_20260811.bin"
     package.write_bytes(b"x")
