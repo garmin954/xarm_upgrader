@@ -1,5 +1,76 @@
 # CHANGELOG
 
+## v1.24 — 2026-12-03
+
+主题：固件安装脚本的真机前保守验证（离线沙箱预演 + dry-run 开关）。
+
+### 变更
+
+- 新增 `scripts/rehearse_install_script.py`：在本地临时沙箱内预演 `INSTALL_SCRIPT`，**不连接设备、不发起网络请求、不写任何生产路径**。
+  - 生产脚本里的三处绝对路径（`/home/uf/install_firmware.log`、`/tmp/xarmcontroller`、`tar -C /tmp`）按固定字面量替换为沙箱路径，其余逻辑逐字保留。
+  - 替换前先做白名单检查：脚本出现未覆盖的新绝对路径即报错，避免预演写到沙箱外。
+  - 预演用 `bash <script> <pkg> <target> <axis> <type>` 启动，Windows 下经 `cygpath -u` 转 MSYS 路径（否则 GNU tar 会把 `C:/...` 当成远程主机）。
+  - 输出退出码、包是否被删除、目标目录文件、运行文件是否存在、日志尾部。
+- `FirmwareInstaller.install()` 支持 `context.dry_run`：只做身份与本地包校验，不上传、不执行命令、不要求重启复检，并在 `warnings` 中标注 dry run。
+- 新增 `tests/unit/test_rehearse_install_script.py`（9 例）与 2 例 dry-run 单元测试。
+
+### 预演结果（本机 Windows + Git Bash，未连接设备）
+
+```text
+exit_code: 0
+target_files: runtime.txt, xArmX3-controler, xarm6-type6-controller
+run_file_exists: True
+log_tail: controller_is_exists: 1 / update ... / copy xarmcontroller run file
+```
+
+缺控制器二进制的包预演为 `exit_code: 1`、`controller is not in pack, exit`，目标目录未被写入。
+
+### 更新文件
+
+- `scripts/rehearse_install_script.py`（新增）
+- `src/xarm_upgrader/upgrades/firmware/installer.py`
+- `tests/unit/test_rehearse_install_script.py`（新增 9 例）
+- `tests/unit/test_firmware_installer.py`（+2 例）
+- `docs/TASKS.md`、`CHANGELOG.md`
+
+### 测试
+
+`python scripts/check.py` → `238 passed`，ruff/format/mypy 全部通过。
+
+### 未验证
+
+预演只证明脚本**逻辑**在当前 Git Bash / GNU tar 下可跑通。真机侧仍未执行：控制器上的 `/bin/sh` 行为、`sudo` 权限、`chmod a+x` 实际生效、`/home/uf/xArm` 现有软链/硬链状态、`xArmX3-controler` 是软链还是副本，均需维护窗口实机确认。
+
+## v1.23 — 2026-12-03
+
+主题：Phase 1.5 第 6 项 —— 固件安装器移植。
+
+### 变更
+
+- 新增 `upgrades/firmware/installer.py` 的 `FirmwareInstaller`，移植自旧项目 `firmware.py:66-153`（安装脚本）与 `262-348`（上传/执行流程）。
+- 远端约定：包上传为 `/home/uf/xArm/tmp-xArmController`；脚本 `/home/uf/install_firmware.sh`；执行 `<script> <pkg> <target> <axis> <type>`；运行文件 `xArmX3-controler`。
+- **修复旧缺陷**：脚本经 SFTP 上传，不再用 `echo '<脚本>' > file`（含单引号会损坏）。
+- `axis` / `device_type` 强制来自 `DeviceInfo`，缺失或非正数立即拒绝，不回退配置默认值。
+- 每步检查退出码；失败写入 `failure_step` 与 `error_code`，并尽力清理远端脚本。
+- 新增错误码 `FIRMWARE_INSTALL_FAILED`。
+- 不在此重启控制器；`requires_reboot_verification=True` 交由编排层处理。
+- `FirmwareUpgrader` 保持 `BaseUpgrader` 接口不变，设备会话由 Phase 2/5 编排层注入。
+
+### 更新文件
+
+- `src/xarm_upgrader/upgrades/firmware/installer.py`、`__init__.py`
+- `src/xarm_upgrader/domain/enums/errors.py`
+- `tests/unit/test_firmware_installer.py`（新增 12 例）
+- `docs/TASKS.md`、`CHANGELOG.md`
+
+### 测试
+
+`python scripts/check.py` → `229 passed`，ruff/format/mypy 全部通过。
+
+### 未验证
+
+安装脚本未在真机上执行；远端路径、`tar -xhf` 行为、`chmod a+x $2/xarm*-controller` 通配、以及 `xArmX3-controler` 软链/复制的实际结果需实机确认。本次仅静态移植，未连接设备写入。
+
 ## v1.22 — 2026-12-03
 
 主题：新增「优先参考 xarm_new_product_tool 逻辑」规则；Studio 版本改为 WebSocket 读取。

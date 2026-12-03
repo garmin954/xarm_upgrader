@@ -1,16 +1,312 @@
-"""Firmware module placeholder.
+"""控制器固件安装。
 
-Verified source facts for Phase 1.5 porting live in docs/MODULES.md §2. No
-installation logic is implemented here yet.
+移植自 ``xarm_new_product_tool`` 的 ``install_script``（``firmware.py:66-153``）
+与 ``update_firmware``（``firmware.py:262-348``），按本项目规则改造：
+
+* 脚本经 SFTP 上传后执行，不用 ``echo '<脚本>' > file``（旧做法在脚本含
+  单引号时会损坏）；
+* ``axis`` / ``device_type`` 必须来自设备实时读取，不回退到配置默认值；
+* 每一步检查退出码，失败立即停止并记录失败步骤；
+* 不在这里重启控制器，重启由编排层统一执行。
+
+已验证的远端约定：
+
+* 包上传为 ``/home/uf/xArm/tmp-xArmController``；
+* 脚本参数：``<pkg> <target_dir> <axis> <device_type>``；
+* 目标目录 ``/home/uf/xArm``，运行文件 ``xArmX3-controler``（拼写如此）；
+* 包内必须含 ``xarm{axis}-type{type}-controller``、``xarm{axis}-controller``
+  或 ``xArmController`` 之一，否则脚本以 1 退出。
 """
 
 from __future__ import annotations
 
+import contextlib
+import tempfile
+from datetime import datetime, timezone
+from pathlib import Path
+
+from xarm_upgrader.domain.enums.errors import ErrorCode
 from xarm_upgrader.domain.enums.modules import UpgradeItemType
-from xarm_upgrader.upgrades.base import NotPortedUpgrader
+from xarm_upgrader.domain.exceptions import RemoteCommandError, TransferError
+from xarm_upgrader.domain.models.packages import Package
+from xarm_upgrader.domain.models.upgrade import InstallReport, InstallStep, UpgradeContext
+from xarm_upgrader.domain.ports import DeviceSession
+
+REMOTE_WORK_DIR = "/home/uf/xArm"
+REMOTE_PACKAGE_NAME = "tmp-xArmController"
+REMOTE_SCRIPT_PATH = "/home/uf/install_firmware.sh"
+REMOTE_LOG_PATH = "/home/uf/install_firmware.log"
+RUN_FILE_NAME = "xArmX3-controler"
+
+#: 安装脚本正文。参数：$1 包路径，$2 目标目录，$3 轴数，$4 机型编号。
+INSTALL_SCRIPT = """#!/bin/bash
+function install() {
+    set +e
+    echo "start install" >> /home/uf/install_firmware.log
+    rm -rf /tmp/xarmcontroller
+    set -e
+    tar -xhf $1 -C /tmp
+    set +e
+    rm -f $1
+    set -e
+    controller_is_exists=0
+    unpack_path=/tmp/xarmcontroller
+    for ele in `ls $unpack_path`
+    do
+        if [ "$ele" = "xarm$3-type$4-controller" ] \
+            || [ "$ele" = "xarm$3-controller" ] \
+            || [ "$ele" = "xArmController" ]; then
+            controller_is_exists=1
+        fi
+    done
+    if [ $controller_is_exists -ne 1 ]; then
+        echo "controller is not in pack, exit" >> /home/uf/install_firmware.log
+        rm -rf $unpack_path
+        exit 1
+    fi
+    echo "controller_is_exists: $controller_is_exists" >> /home/uf/install_firmware.log
+    set +e
+    rm -f $2/xarm$3-type$4-controller
+    rm -f $2/xarm$3-controller
+    rm -f $2/xArmController
+    set -e
+    for ele in `ls $unpack_path`
+    do
+        source=$unpack_path"/"$ele
+        target=$2"/"$ele
+        if [ -e $target ]; then
+            echo "$ele is exist, delete" >> /home/uf/install_firmware.log
+            rm -rf $target
+        fi
+        echo "update $ele" >> /home/uf/install_firmware.log
+        mv $source $target
+    done
+    set +e
+    rm -rf $unpack_path
+    chmod a+x $2/xarm*-controller
+    set -e
+    controller=$2"/"xarm$3-type$4-controller
+    if [ ! -e $controller ]; then
+        controller=$2"/"xarm$3-controller
+    fi
+    if [ ! -e $controller ]; then
+        controller=$2"/"xArmController
+    fi
+    echo "controller: $controller" >> /home/uf/install_firmware.log
+    run_file=$2"/xArmX3-controler"
+    if [ -e $controller ]; then
+        if [ -e $run_file ]; then
+            if [ -h $run_file ]; then
+                rm -f $run_file
+                echo "create xarmcontroller syslink" >> /home/uf/install_firmware.log
+                ln -s $controller $run_file
+            else
+                rm -f $run_file
+                echo "copy xarmcontroller run file" >> /home/uf/install_firmware.log
+                cp -f $controller $run_file
+            fi
+        else
+            echo "copy xarmcontroller run file" >> /home/uf/install_firmware.log
+            cp -f $controller $run_file
+        fi
+    else
+        echo "install failed, $controller is not exist" >> /home/uf/install_firmware.log
+        exit 1
+    fi
+    set +e
+}
+source_path=$1
+target_path=$2
+xarm_axis=$3
+xarm_type=$4
+echo "source_path=$source_path" > /home/uf/install_firmware.log
+echo "target_path=$target_path" >> /home/uf/install_firmware.log
+echo "xarm_axis=$xarm_axis" >> /home/uf/install_firmware.log
+echo "xarm_type=$xarm_type" >> /home/uf/install_firmware.log
+install $source_path $target_path $xarm_axis $xarm_type
+"""
 
 
-class FirmwareUpgrader(NotPortedUpgrader):
-    """Installs the xArm controller firmware package."""
+class FirmwareInstaller:
+    """在控制器上安装固件包；不负责重启或复检。"""
 
-    item = UpgradeItemType.FIRMWARE
+    def install(
+        self,
+        device: DeviceSession,
+        context: UpgradeContext,
+        package: Package,
+    ) -> InstallReport:
+        """上传并安装一个固件包。
+
+        ``context.device.axis_count`` 与 ``context.device.device_type`` 必须
+        已由设备实时读取并校验；缺失时直接失败，不使用配置默认值。
+
+        ``context.dry_run`` 为真时只做本地包校验，不建立任何远端写入。
+        """
+        started = datetime.now(timezone.utc)
+        steps: list[InstallStep] = []
+        package_path = Path(package.path)
+
+        if context.device.device_type is None:
+            return _failed(
+                started,
+                package_path,
+                steps,
+                step="validate_identity",
+                reason="device_type was not read from the device; refusing to guess",
+            )
+        if context.device.axis_count <= 0:
+            return _failed(
+                started,
+                package_path,
+                steps,
+                step="validate_identity",
+                reason="axis_count is invalid; refusing to install",
+            )
+        if not package_path.is_file():
+            return _failed(
+                started,
+                package_path,
+                steps,
+                step="check_package",
+                reason=f"package does not exist: {package_path}",
+            )
+        steps.append(InstallStep(name="check_package", message=str(package_path)))
+
+        if context.dry_run:
+            return InstallReport(
+                item=UpgradeItemType.FIRMWARE,
+                started_at=started,
+                finished_at=datetime.now(timezone.utc),
+                package_path=package_path,
+                package_sha256=package.sha256,
+                steps=tuple(steps),
+                version_before=context.versions.firmware,
+                warnings=("dry run: no upload or install command was executed",),
+            )
+
+        try:
+            steps.append(self._upload_package(device, context, package_path))
+            steps.append(self._upload_script(device, context))
+            steps.append(self._run_install(device, context))
+        except (TransferError, RemoteCommandError) as exc:
+            return _failed(
+                started,
+                package_path,
+                steps,
+                step=exc.stage or "install",
+                reason=str(exc),
+                error_code=exc.code,
+            )
+        finally:
+            self._cleanup_script(device, context)
+
+        return InstallReport(
+            item=UpgradeItemType.FIRMWARE,
+            started_at=started,
+            finished_at=datetime.now(timezone.utc),
+            package_path=package_path,
+            package_sha256=package.sha256,
+            steps=tuple(steps),
+            version_before=context.versions.firmware,
+            requires_reboot_verification=True,
+            warnings=("firmware version is confirmed only after the controller reboots",),
+        )
+
+    def _upload_package(
+        self,
+        device: DeviceSession,
+        context: UpgradeContext,
+        package_path: Path,
+    ) -> InstallStep:
+        """把包上传为远端固定文件名。"""
+        device.upload_file(
+            package_path,
+            f"{REMOTE_WORK_DIR}/{REMOTE_PACKAGE_NAME}",
+            timeout_s=context.transfer_timeout_s,
+        )
+        return InstallStep(name="upload_package", message=str(package_path))
+
+    def _upload_script(self, device: DeviceSession, context: UpgradeContext) -> InstallStep:
+        """经 SFTP 上传安装脚本并赋予执行权限。
+
+        不使用旧项目的 ``echo '<脚本>' > file``：脚本含单引号时会被破坏。
+        """
+        with tempfile.TemporaryDirectory(prefix="xarm-fw-") as tmp_dir:
+            local_script = Path(tmp_dir) / "install_firmware.sh"
+            local_script.write_text(INSTALL_SCRIPT, encoding="utf-8")
+            device.upload_file(
+                local_script,
+                REMOTE_SCRIPT_PATH,
+                timeout_s=context.transfer_timeout_s,
+            )
+        result = device.execute_command(
+            f"chmod a+x {REMOTE_SCRIPT_PATH}",
+            timeout_s=context.command_timeout_s,
+        )
+        if not result.succeeded:
+            raise RemoteCommandError(
+                f"chmod on install script failed: {result.stderr.strip()}",
+                stage="upload_script",
+            )
+        return InstallStep(name="upload_script", message=REMOTE_SCRIPT_PATH)
+
+    def _run_install(self, device: DeviceSession, context: UpgradeContext) -> InstallStep:
+        """执行安装脚本；非零退出码视为失败。"""
+        command = (
+            f"{REMOTE_SCRIPT_PATH} {REMOTE_WORK_DIR}/{REMOTE_PACKAGE_NAME} "
+            f"{REMOTE_WORK_DIR} {context.device.axis_count} {context.device.device_type}"
+        )
+        result = device.execute_command(command, timeout_s=context.command_timeout_s)
+        if not result.succeeded:
+            raise RemoteCommandError(
+                f"install script failed with exit status {result.exit_status}: "
+                f"{result.stderr.strip()[:400]}",
+                stage="run_install",
+            )
+        return InstallStep(
+            name="run_install",
+            exit_status=result.exit_status,
+            message=REMOTE_LOG_PATH,
+        )
+
+    def _cleanup_script(self, device: DeviceSession, context: UpgradeContext) -> None:
+        """尽力删除远端脚本；失败不覆盖安装结果。"""
+        with contextlib.suppress(RemoteCommandError):
+            device.execute_command(
+                f"rm -f {REMOTE_SCRIPT_PATH}",
+                timeout_s=context.command_timeout_s,
+            )
+
+
+def _failed(
+    started: datetime,
+    package_path: Path,
+    steps: list[InstallStep],
+    *,
+    step: str,
+    reason: str,
+    error_code: ErrorCode = ErrorCode.FIRMWARE_INSTALL_FAILED,
+) -> InstallReport:
+    """构造失败报告；失败步骤写入 ``failure_step``。"""
+    return InstallReport(
+        item=UpgradeItemType.FIRMWARE,
+        started_at=started,
+        finished_at=datetime.now(timezone.utc),
+        package_path=package_path,
+        steps=tuple(steps),
+        requires_reboot_verification=False,
+        failure_step=step,
+        error_code=error_code,
+        reason=reason,
+    )
+
+
+__all__ = [
+    "INSTALL_SCRIPT",
+    "REMOTE_LOG_PATH",
+    "REMOTE_PACKAGE_NAME",
+    "REMOTE_SCRIPT_PATH",
+    "REMOTE_WORK_DIR",
+    "FirmwareInstaller",
+]
