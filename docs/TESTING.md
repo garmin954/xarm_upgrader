@@ -49,6 +49,11 @@ H8 失败回滚用 `python scripts/hardware_studio_rollback.py --preview-only`
 `--confirm-version <目标> --allow-rollback-test`。脚本把远端的
 `install_studio.sh` 建成目录，使备份后的脚本上传失败并触发生产回滚；不会
 自动重启，测试后需人工重启并跑 strict smoke。
+H12 全部跳过路径用 `python scripts/hardware_all_skipped.py`（默认读取
+`.h12_config.ini`、默认 IP `192.168.1.76`）。六项目标必须等于当前版本；
+脚本先用只读预检确认计划全部 `SKIPPED`，再用只读会话代理运行生产批次，
+要求 `NO_UPGRADE_REQUIRED`、退出码 `0`、`boot_id` 不变、锁文件不存在，
+并确认 `acquire_upgrade_lock` / `upload_file` / `reboot` 均未被调用。
 
 至少覆盖：
 - XS1305 + DG1000 目标验收组合。

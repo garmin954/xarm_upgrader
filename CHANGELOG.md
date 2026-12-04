@@ -1,5 +1,31 @@
 # CHANGELOG
 
+## v1.47 — 2026-12-04
+
+主题：H12 全部跳过路径脚本与真机验证。
+
+### 变更
+
+- 新增 `scripts/hardware_all_skipped.py`：验证生产编排在六项均已达目标时的
+  全部跳过路径。
+  - 先用生产 `PreflightService` 构建计划，强制要求全部启用模块均为
+    `SKIPPED`、目标与配置一致、`requires_reboot=false`；任一不满足返回 `2`，
+    不调用生产批次；
+  - 用与 `api._build_batch_manager()` 相同的组件运行批次，并把真实会话包进
+    只读代理：`acquire_upgrade_lock` / `upload_file` / `reboot` 被调用即记录
+    并抛错，保证即使计划在预检后变化也不会写设备；
+  - 批次前后读取内核 `boot_id` 与锁文件，要求 `boot_id` 不变、锁不存在；
+  - `--preview-only` 只做预检与批次前环境读取。
+- 新增 `tests/unit/test_hardware_all_skipped.py`（19 例）：覆盖计划契约、
+  只读代理、批次结果、重启/锁残留/写入口拦截、异常路径与 CLI 接线。
+- 新增 `.h12_config.ini`：六项全部启用，目标等于当前版本。
+- 2026-12-04 真机验证通过：`192.168.1.76` 计划六项全部 `SKIPPED`，生产批次
+  返回 `NO_UPGRADE_REQUIRED`，六个模块均 `SKIPPED`，退出码 `0`；
+  `boot_id` 前后一致、锁文件前后均不存在、只读代理 `blocked` 为空，
+  `writes_performed=false`。
+- `docs/HARDWARE_TESTS.md` 新增 §3.8、§10，H12 状态改为 `[x]`；
+  `docs/TESTING.md`、`docs/TASKS.md` 补充脚本用法。
+
 ## v1.46 — 2026-12-04
 
 主题：H8 Studio 失败回滚注入脚本与真机验证。

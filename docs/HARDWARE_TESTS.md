@@ -29,8 +29,11 @@ L0 只读项可在上述 1–4 之外的普通调试环境执行，但**不得**
 | 2026-12-04 复采（192.168.1.76） | SN `XS130510D43A04`、XS1305、DG1000（`DG100022050L01`）、固件 `2.8.2`、axis=7、device_type=7；六类版本全部可读且已达目标 | 该 IP 已由 XS1303 换为 XS1305 |
 | H6 设备锁（2026-12-04） | `/run` 加锁/释放、HELD/FOREIGN/STALE/UNREADABLE 阻断、`/tmp` 暂存清理全部通过 | XS1305 + DG1000 |
 | H7 固件安装（2026-12-04） | 2.8.2 → 2.7.1 安装、脚本退出码 0、重启后 SDK 报告 2.7.1、六类版本可读（人工使能后） | XS1305 + DG1000 |
+| H12 全部跳过（2026-12-04） | 计划六项全 `SKIPPED`、`NO_UPGRADE_REQUIRED`、`boot_id` 不变、锁不存在、零写操作 | XS1305 + DG1000 |
 
-**结论：XS1305 的只读路径已通过 L0；仍不能证明任何写路径可用。**
+**结论：XS1305 的只读路径已通过 L0；H6–H9、H12 已验证设备锁、固件/Studio
+写路径与全部跳过路径；驱动烧写与失败恢复仍未验证，H11 自动复检仍受重启后
+使能窗口影响。**
 
 ---
 
@@ -62,7 +65,7 @@ H6 会对 `/run` 写锁文件，必须在维护窗口执行。
 | H9 | [x] | 复检通过后清理 `software-bak` | `upgrades/studio/installer.py:603` | 备份被删除；清理失败只报警告 |
 | H10 | [x] | 单次整机重启 + 重连等待 | `session.py:481`、`session.py:532` | 只重启一次；`reboot_wait_s` 内恢复；未恢复记 `FAILED` |
 | H11 | [~] | 重启后六类版本复检 | `application/verification_service.py:29` | 安装项等于目标；跳过项未变；禁用项只记录 |
-| H12 | [ ] | 全部跳过路径 | `application/upgrade_orchestrator.py:69` | `NO_UPGRADE_REQUIRED`，不获取锁、不重启 |
+| H12 | [x] | 全部跳过路径 | `application/upgrade_orchestrator.py:69`、`scripts/hardware_all_skipped.py`（§10） | `NO_UPGRADE_REQUIRED`，不获取锁、不重启 |
 | H13 | [ ] | Ctrl+C 四个安全边界 | `cli.py`、`application/cancellation_service.py` | 烧写不被强杀；当前模块结束后停止；不重启；记 `STOPPED` |
 | H14 | [ ] | 多 IP 串行 + 单台失败继续 | `application/batch_manager.py` | 时间线不重叠；下一台重新建会话、重新读版本 |
 | H15 | [ ] | 重跑：重连、重识别、重读版本、重生成计划 | `api.py` | 达到目标的模块跳过；不按旧状态续烧 |
@@ -79,6 +82,11 @@ H8 已固化为 `scripts/hardware_studio_upgrade.py`（§8）。2026-12-04 用
 `hardware_smoke.py --strict` 复检通过，Studio `2.8.0`、firmware `2.8.2`、
 servo 7×`5.0.19`、end_io `3.1.7`、safe `5.6.15`、pwr `5.6.11`。
 H9 已执行：`cleanup_backup()` 返回成功，`software-bak` 已删除。详见 §3.5、§3.6。
+
+H12 已用 `scripts/hardware_all_skipped.py` 在 `192.168.1.76` 验证：六项配置
+目标均等于当前版本，计划全部 `SKIPPED`、`requires_reboot=false`；生产批次
+返回 `NO_UPGRADE_REQUIRED`，退出码 `0`。批次前后 `boot_id` 不变、锁文件
+不存在，只读会话代理没有拦截到任何写入口。详见 §3.8、§10。
 
 ---
 
@@ -123,7 +131,7 @@ H9 已执行：`cleanup_backup()` 返回成功，`software-bak` 已删除。详�
 
 | 编号 | 状态 | 项目 | 说明 |
 |---|---|---|---|
-| H39 | [ ] | XS1305 + DG1000 目标组合 | XS1305 已通过 L0、H6、H7、H8、H9（Studio 2.8.2→2.8.0，2026-12-04）；驱动烧写等写路径与全矩阵仍未验证 |
+| H39 | [ ] | XS1305 + DG1000 目标组合 | XS1305 已通过 L0、H6、H7、H8、H9、H12（2026-12-04）；驱动烧写等写路径与全矩阵仍未验证 |
 | H40 | [ ] | 末端板 V1.x 与新版各一块 | H19 的前置 |
 | H41 | [ ] | x86 路径 | 明确不在初版范围，不验证 |
 | H42 | [ ] | 新/老固件代际差异 | 覆盖密码、Studio、端口差异 |
@@ -313,6 +321,33 @@ H9 已执行：`cleanup_backup()` 返回成功，`software-bak` 已删除。详�
       safe 5.6.15、pwr 5.6.11）；失败回滚测试闭环
 ```
 
+### 3.8 2026-12-04 H12 全部跳过路径（六项均已达目标）
+
+```text
+日期 / 执行人：2026-12-04 / 项目负责人
+设备：XS1305（SN XS130510D43A04）+ DG1000（SN DG100022050L01）
+环境：192.168.1.76 / 普通调试环境（只读）/ 六项全部启用
+配置：.h12_config.ini；目标与当前版本一致
+      firmware 2.8.2 / studio 2.8.0 / servo 5.0.19 /
+      end_io 3.1.7 / safe 5.6.15 / pwr 5.6.11
+执行项：H12 全部跳过路径
+命令或操作：python scripts/hardware_all_skipped.py --json
+结果：通过；生产批次返回 NO_UPGRADE_REQUIRED，退出码 0
+证据：
+- 预检计划：六项全部 SKIPPED，requires_reboot=false，package 均为 null
+- 生产批次：设备状态 NO_UPGRADE_REQUIRED；六个模块均为 SKIPPED；
+  batch.succeeded=true、cancelled=false
+- boot_id 前后一致（60b18881-ed09-4fe0-9dd0-b7fa6e1ee1c3），未重启
+- 锁文件批次前后均不存在；只读会话代理的 blocked 列表为空
+  （acquire_upgrade_lock / upload_file / reboot 均未被调用）
+- writes_performed=false；未上传、未安装、未复检
+偏差与风险：
+- 本次六项均为同版本，验证的是“无需升级”分支；READY 路径见 H7/H8
+- 只读代理阻断写入口，但版本读取仍通过真实 SSH/SDK/WebSocket 完成
+- 批次与预检各建立一次独立会话；三次连接均成功
+后续动作：无；H12 闭环
+```
+
 ## 4. 判定原则
 
 - 任一写操作前，设备身份、SN、机型、控制器型号、架构、版本和包校验必须全部完成；
@@ -497,3 +532,37 @@ python scripts/hardware_studio_rollback.py \
 
 退出码：`0` 回滚验证通过（或预览通过）；`1` 未按预期失败、回滚未恢复原文件、
 清理失败或执行异常；`2` 参数、配置、预检或计划契约错误（未创建注入目录）。
+
+## 10. H12 全部跳过路径联调脚本
+
+`scripts/hardware_all_skipped.py` 把 H12 固化为只读脚本。它先用生产
+`PreflightService` 构建计划，强制要求六项全部 `SKIPPED`；随后用与
+`api._build_batch_manager()` 相同的生产组件运行批次，并把真实会话包进
+只读代理：`acquire_upgrade_lock` / `upload_file` / `reboot` 一旦被调用就
+记录并抛错，因此即使计划在预检之后发生变化，也不会进入写路径。
+
+脚本默认读取 `.h12_config.ini`（六项全部启用、目标等于当前版本），默认
+IP `192.168.1.76`。
+
+```bash
+# 1. 只读预检：六项必须全部 SKIPPED，锁文件必须不存在
+python scripts/hardware_all_skipped.py --preview-only
+
+# 2. 执行全部跳过路径（只读；计划非全跳过时拒绝运行）
+python scripts/hardware_all_skipped.py
+
+# 3. 机器可读输出
+python scripts/hardware_all_skipped.py --json
+```
+
+安全前置：
+
+- 计划必须覆盖全部启用模块、目标与配置一致、状态全部 `SKIPPED`、
+  `requires_reboot=false`；任一不满足返回 `2`，不调用生产批次；
+- 批次开始前锁文件必须不存在，否则返回 `2`；
+- 生产批次使用只读会话代理，写入口被阻断并记入报告；
+- 批次前后各读一次内核 `boot_id` 与锁状态；`boot_id` 变化或锁残留判失败；
+- 脚本不使能、不运动、不重启、不清理设备文件。
+
+退出码：`0` 全部跳过路径符合预期；`1` 批次结果、环境或只读代理校验失败；
+`2` 参数、配置、计划契约或预检错误（未调用生产批次）。
