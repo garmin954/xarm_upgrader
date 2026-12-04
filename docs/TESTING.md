@@ -31,7 +31,9 @@
 
 执行表见 `docs/HARDWARE_TESTS.md`（H1–H42）。只读联调可用
 `python scripts/hardware_smoke.py --ip <IP>`；脚本不获取设备锁、不上传、
-不执行命令、不重启。
+不执行命令、不重启。H6 设备锁联调用
+`python scripts/hardware_lock_smoke.py --ip <IP> --allow-lock-write`，
+必须在维护窗口执行；脚本会先确认初始锁为 `ABSENT`，且只清理自己写入的锁。
 
 至少覆盖：
 - XS1305 + DG1000 目标验收组合。

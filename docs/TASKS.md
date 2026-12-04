@@ -18,17 +18,19 @@
 - [x] **归档 `.ko` 兼容性确认**：归档内 `drivers/amba-pl011_official.ko` 的 `vermagic=5.10.92-rt60-v8-v1.0.1+`，与 DG1000 的 `5.10.110-rt65-v8-v1.0.2+` 不一致；不得复制到 DG1000。生产工具使用的是镜像预置模块。
 - [x] 实机采样 DG1000 + XS1305：`xarm.version_number`、`get_servo_version(8)`、`get_tgpio_version()`、`arm.get_power_board_version()`、`xarm.sn`、`xarm.control_box_sn`、`xarm.axis`、`xarm.device_type`、`uname -m`、18330 探测结果，写入 `docs/protocol-confirmation.md`。
   - [x] 2026-12-02 部分采样（SDK 只读）：实机完整 SN `XS130308B22L06`（前缀 **XS1303，不是 XS1305**）；`version_number=(2,7,110)`、`axis=7`、`device_type=7`；急停 IO 触发（err=2），`get_servo_version(8)`/`get_tgpio_version()` 返回 code 10 `*.*.*`（无效）；电源/安全 `5.6.11`/`5.6.15`；18330 发送 `UFACTORY` 返回 128 bytes。详见 `protocol-confirmation.md §8.4`。
-- [x] **确认 `XF/XI/XS1305` 轴数映射**：SDK `1.18.11` `xarm/x3/xarm.py:1840` 定义 `axis_map = {5:'F', 6:'I', 7:'S'}`，`:1844` 要求标准 xArm SN 满足 `sn[0]=='X' and sn[1]==axis_map[self.axis]`。结论：`XF1305`=5 轴、`XI1305`=6 轴、`XS1305`=7 轴；`1305` 是系列/代际代号，不是轴数。2026-12-02 XS1303 实机 `XS` 前缀 + `xarm.axis=7` 一致。运行时轴数仍以 SDK `xarm.axis` 为准，SN 映射只作交叉校验，不一致即阻断；旧代码的 `sn[1]=='X' → 6` 分支不移植。**XS1305 实机仍未采样，不得标记为已验证机型。** 详见 `protocol-confirmation.md §8.5`。
-  - 2026-12-04 XS1305 + DG1000 L0 只读联调通过（H1 新固件分支、H2、H3、H4、H5，含真实包 `build_plan`）；同日 192.168.1.51（UF850 + AC8500，非目标机型）验证 H1 老固件密码分支可连接，身份/版本按规则阻断。SN 与控制板 SN 待执行者补录。**仍无任何写路径验证**，不得标记为完整支持。见 `docs/HARDWARE_TESTS.md §3.1–3.2`。
+- [x] **确认 `XF/XI/XS1305` 轴数映射**：SDK `1.18.11` `xarm/x3/xarm.py:1840` 定义 `axis_map = {5:'F', 6:'I', 7:'S'}`，`:1844` 要求标准 xArm SN 满足 `sn[0]=='X' and sn[1]==axis_map[self.axis]`。结论：`XF1305`=5 轴、`XI1305`=6 轴、`XS1305`=7 轴；`1305` 是系列/代际代号，不是轴数。2026-12-02 XS1303 实机 `XS` 前缀 + `xarm.axis=7` 一致。运行时轴数仍以 SDK `xarm.axis` 为准，SN 映射只作交叉校验，不一致即阻断；旧代码的 `sn[1]=='X' → 6` 分支不移植。**12-02 时尚无 XS1305 采样；2026-12-04 已采样，见下。** 详见 `protocol-confirmation.md §8.5`。
+  - 2026-12-04 XS1305 + DG1000 L0 只读联调通过（H1 新固件分支、H2、H3、H4、H5，含真实包 `build_plan`）；同日 192.168.1.51（UF850 + AC8500，非目标机型）验证 H1 老固件密码分支可连接，身份/版本按规则阻断。XS1305 SN `XS130510D43A04`、DG1000 SN `DG100022050L01`。**仍无任何写路径验证**，不得标记为完整支持。见 `docs/HARDWARE_TESTS.md §3.1–3.2`。
+    - 2026-12-04 复采更正：`192.168.1.76` 现为 XS1305（SN `XS130510D43A04`）+ DG1000（SN `DG100022050L01`），固件 `2.8.2`，七轴，六类版本均已达目标；12-02 记录的 XS1303（SN `XS130308B22L06`）已不在该 IP。XS1303 本次未接入网络，其代际阻断由单元测试覆盖。
+    - 2026-12-04 H6 设备锁真机通过：初始 ABSENT、acquire/release、`/tmp` 暂存清理、HELD/FOREIGN/STALE/UNREADABLE 全部按预期阻断且不自动删除残留。已固化为 `scripts/hardware_lock_smoke.py`（需 `--allow-lock-write`），并在 `192.168.1.76` 复跑通过。见 `docs/HARDWARE_TESTS.md §3.3`。
 - [x] **确认末端板 V1.x / 新版 Boot ID 判定依据（代码）**：`joint_update2.py:167` 的规则为 `io_version[0] == '1'` → `AA 01`，否则 `AA 09`。生产配置 `config.py:77-80` 证明 1.x = 旧 tgpio、2.x/3.x = 新版（1300/Lite6/850），判定依据与代码分支一致。旧代码按首字符判断，`'*.*.*'` 会误选 Boot ID 9、`10.x` 会误判为 1；新项目必须按解析后的 major 判断（1→1，2/3→9，其余阻断）。详见 `protocol-confirmation.md §5.2`。
-- [ ] **实机验证末端板 Boot 进入行为**：需一块已知 V1.x 末端板和一块已知新版末端板，在维护窗口、急停释放、授权使能、恢复流程确认后，分别验证 `AA 01` / `AA 09` 确实进入 Boot。当前 `192.168.1.76` 为 XS1303、急停 IO 触发（err=2），`get_tgpio_version()` 返回 `(10, '*.*.*')`，无法判定；未执行 Boot/串口/烧写/驱动切换。
+- [ ] **实机验证末端板 Boot 进入行为**：需一块已知 V1.x 末端板和一块已知新版末端板，在维护窗口、急停释放、授权使能、恢复流程确认后，分别验证 `AA 01` / `AA 09` 确实进入 Boot。2026-12-02 时 `192.168.1.76` 为 XS1303、急停 IO 触发（err=2），`get_tgpio_version()` 返回 `(10, '*.*.*')`；2026-12-04 该 IP 已换为 XS1305，六类版本可读，但 Boot 行为仍未验证。未执行 Boot/串口/烧写/驱动切换。
 - [x] **向需求方回写两处修正**：固件版本改用 `xarm.version_number`；安全/电源版本改用 `arm.get_power_board_version()` 前 3 位/后 3 位，`get_tgpio_version()` 仅用于 End IO。回写文档见 `docs/REQUIREMENTS_CORRECTIONS.md`（含生产代码行号、SDK 返回结构、实机样本和验收用例）。**待需求方确认后合并回需求/验收文档。**
 - [x] **确认客户对跳过退出码和烧写重试策略的最终约定**（2026-12-02 已确认）：正常同版本跳过和 `NO_UPGRADE_REQUIRED` 返回 `0`，不重启，不设独立跳过退出码；失败/阻断/停止返回 `1`。生产 wrapper 的 5 次调用和软/硬复位重试不移植；`flash_retry` 固定为 `0`，配置加载器和 `UpgradeContext` 拒绝非 `0`。见 `UPGRADE_FLOW.md §7`、`DRIVER_FLASH.md §7`、`MODULES.md §6` 第 17/18 项。
 - [x] **确认多 IP 批次失败隔离约定**（2026-12-02 已确认）：单台设备失败只停止该设备，关闭会话后继续下一台；下一台重新创建会话、重新识别并读取版本，不复用失败状态；批次汇总仍返回非零退出码不影响继续执行。Ctrl+C 例外，不启动后续 IP。见 `UPGRADE_FLOW.md §5`、`MODULES.md §6` 第 19 项。
 
 交付：`docs/protocol-confirmation.md`、协议样本、`flash.py` 阅读记录和剩余待确认项清单。
 
-**真机核验执行表：`docs/HARDWARE_TESTS.md`**（H1–H42，按只读 / 写操作 / 驱动烧写 / 故障注入 / 型号矩阵分级）。只读联调脚本 `scripts/hardware_smoke.py` 覆盖 H1–H5，不获取设备锁、不写设备。
+**真机核验执行表：`docs/HARDWARE_TESTS.md`**（H1–H42，按只读 / 写操作 / 驱动烧写 / 故障注入 / 型号矩阵分级）。只读联调脚本 `scripts/hardware_smoke.py` 覆盖 H1–H5，不获取设备锁、不写设备；H6 锁联调脚本 `scripts/hardware_lock_smoke.py`，需 `--allow-lock-write` 且只在维护窗口执行。
 
 ## Phase 1：工程骨架
 

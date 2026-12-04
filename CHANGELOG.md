@@ -1,5 +1,21 @@
 # CHANGELOG
 
+## v1.42 — 2026-12-04
+
+主题：H6 设备锁联调脚本固化。
+
+### 变更
+
+- 新增 `scripts/hardware_lock_smoke.py`：验证 `/run/xarm_upgrade.lock` 的
+  加锁/释放、`/tmp` 暂存、HELD/FOREIGN/STALE/UNREADABLE 阻断与
+  "残留锁不自动删除"。必须显式传 `--allow-lock-write`；初始锁不是
+  `ABSENT` 时立即停止，只清理脚本自己写入的锁。
+- 新增 `tests/unit/test_hardware_lock_smoke.py`（8 例）：用内存假设备覆盖
+  全部锁状态、初始锁保护、清理计数与 CLI 授权前置。
+- `docs/HARDWARE_TESTS.md`：新增 §6 脚本用法；§3.3 记录脚本真机复跑结果
+  （19 项通过）。
+- `docs/TESTING.md`、`docs/TASKS.md` 同步。
+
 ## v1.41 — 2026-12-04
 
 主题：升级门禁收紧为 XS1305 + DG1000。
