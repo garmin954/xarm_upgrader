@@ -1,5 +1,30 @@
 # CHANGELOG
 
+## v1.46 — 2026-12-04
+
+主题：H8 Studio 失败回滚注入脚本与真机验证。
+
+### 变更
+
+- 新增 `scripts/hardware_studio_rollback.py`：用可恢复的故障注入验证
+  `StudioInstaller` 的失败回滚分支。
+  - 把 `/home/uf/install_studio.sh` 预先建成目录，使生产安装器在
+    `backup_software` 之后的 `upload_script` 步骤失败，触发 `_rollback()`；
+  - `--preview-only` 只读检查计划 `READY`、`software-bak` 与注入路径不存在；
+  - 实际注入必须同时提供 `--allow-rollback-test` 与 `--confirm-version`；
+  - 失败后不自动重启、不自动恢复、不删除 `software-bak`；注入目录只用
+    `rmdir` 清理。
+- 新增 `tests/unit/test_hardware_studio_rollback.py`（16 例）：覆盖预检拒绝、
+  注入顺序、失败阶段匹配、回滚判定、清理、异常路径、CLI 授权与版本确认。
+- 新增 `.h8_rollback_config.ini`：只启用 studio、目标 `2.8.2`。
+- `docs/HARDWARE_TESTS.md` 新增 §3.7、§9；`docs/TESTING.md`、
+  `docs/TASKS.md` 补充脚本用法。
+- 2026-12-04 真机验证通过：注入后批次返回 `TRANSFER_FAILED`，生产回滚恢复
+  `software`，关键文件大小与基线完全一致，`software-bak` 不存在，注入目录与
+  上传包已清理，失败路径未重启。人工重启并授权使能后，`hardware_smoke.py
+  --strict` 通过：Studio `2.8.0`、firmware `2.8.2`、servo 7×`5.0.19`、
+  end_io `3.1.7`、safe `5.6.15`、pwr `5.6.11`。
+
 ## v1.45 — 2026-12-04
 
 主题：H8 Studio 安装联调脚本固化。

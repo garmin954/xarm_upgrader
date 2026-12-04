@@ -259,7 +259,7 @@ H9 已执行：`cleanup_backup()` 返回成功，`software-bak` 已删除。详�
 偏差与风险：
 - 自动复检失败只因机械臂未使能（servo status=3、code 10），不是 Studio 安装失败；
   人工使能后 strict smoke 已补齐复检
-- 失败回滚路径未在本轮真机触发（安装成功）；回滚命令由单元/集成测试覆盖
+- 失败回滚路径已由 §3.7 的注入测试单独验证；本次正常安装未触发回滚
 - software-bak 在复检通过后由 H9 清理；清理前它是唯一回滚点
 - 本次重启同时应用了 12:23 已落盘但尚未重启的固件 2.8.2；安装前运行版本仍是 2.7.1
 后续动作：H9 已执行，见 §3.6；Studio 2.8.0 与其它模块均保持可读
@@ -284,6 +284,33 @@ H9 已执行：`cleanup_backup()` 返回成功，`software-bak` 已删除。详�
   备份；人工使能并确认 Studio 2.8.0 后，再单独调用生产 cleanup_backup() 完成 H9
 - 删除备份后不再保留 Studio 2.8.2 回滚点；如需回滚必须重新提供 2.8.2 包
 后续动作：无
+```
+
+### 3.7 2026-12-04 H8 失败回滚注入（Studio 2.8.0 → 2.8.2 预期失败）
+
+```text
+日期 / 执行人：2026-12-04 / 项目负责人
+设备：XS1305（SN XS130510D43A04）+ DG1000（SN DG100022050L01）
+环境：192.168.1.76 / 维护窗口 / 只启用 studio / 当前 2.8.0、目标 2.8.2
+执行项：H8 失败回滚分支
+命令或操作：python scripts/hardware_studio_rollback.py --confirm-version 2.8.2 --allow-rollback-test --json
+结果：通过；注入点 upload_script，生产 install() 自动回滚
+证据：
+- 预检：计划 READY、software-bak 不存在、install_studio.sh 不存在
+- 注入：mkdir /home/uf/install_studio.sh（目录）
+- 批次 FAILED、error_code=TRANSFER_FAILED，message 含
+  "upload of install_studio.sh ... failed"，确认失败发生在备份之后
+- 回滚：software 目录存在；关键文件大小与基线完全一致
+  （python 11120、xarmcore 106831136、xarmdaemon 19247688、xarm_jedi 18795）
+- software-bak 不存在；注入目录已被 rmdir；上传的 2.8.2 包已清理
+- 失败路径未重启控制器；Studio 进程被 stop_studio 停止
+偏差与风险：
+- 本次为故意注入的失败，设备最终状态是 FAILED 而非 SUCCESS
+- 回滚只恢复文件，不重启 Studio 服务；必须人工重启控制器后再做 strict smoke
+- 未测试“回滚本身失败”（H32）；该场景会把设备留在半安装状态，需 L3 与平台恢复流程
+后续动作：人工重启并完成急停释放/授权使能后，`hardware_smoke.py --strict` 通过
+      （Studio 2.8.0、firmware 2.8.2、servo 7×5.0.19、end_io 3.1.7、
+      safe 5.6.15、pwr 5.6.11）；失败回滚测试闭环
 ```
 
 ## 4. 判定原则
@@ -429,8 +456,44 @@ end_io `3.1.7`、safe `5.6.15`、pwr `5.6.11`），Studio 计划 `SKIPPED`，退
 零写操作。随后以实际安装参数（`--confirm-version 2.8.2 --allow-studio-write`）
 复跑：主流程走到计划校验后记录 `write-skipped`，退出 `0`、
 `writes_performed=false`，说明已达标设备不会被重新安装。上述三步验证了
-授权前置、只读预览与跳过门槛；真实安装见上方实装记录和 §3.5。失败回滚路径
-与 H9 备份清理尚未实际触发（本次安装成功，备份按设计保留）。
+授权前置、只读预览与跳过门槛；真实安装见上方实装记录和 §3.5，H9 备份清理
+见 §3.6，失败回滚分支由 §3.7 的注入测试单独验证。
 
 退出码：`0` 预览成功、无需升级或安装成功；`1` 设备/预检/安装/复检失败；
 `2` 参数、配置、依赖或计划契约错误（未执行 Studio 写操作）。
+
+## 9. H8 失败回滚注入脚本
+
+`scripts/hardware_studio_rollback.py` 用可恢复的故障注入验证 Studio 安装器的
+失败回滚分支。它把 `/home/uf/install_studio.sh` 预先建成目录，使生产安装器在
+`backup_software` 之后、`run_install` 之前的 `upload_script` 步骤失败，从而
+触发 `rm -rf software` → `mv software-bak software` → `chown`。
+
+脚本默认读取 `.h8_rollback_config.ini`（只启用 studio、目标 `2.8.2`），默认
+IP `192.168.1.76`。
+
+```bash
+# 1. 只读预检：计划必须 READY，software-bak 与 install_studio.sh 必须不存在
+python scripts/hardware_studio_rollback.py --preview-only
+
+# 2. 实际注入并验证回滚
+python scripts/hardware_studio_rollback.py \
+    --confirm-version 2.8.2 --allow-rollback-test
+
+# 3. 机器可读输出
+python scripts/hardware_studio_rollback.py \
+    --confirm-version 2.8.2 --allow-rollback-test --json
+```
+
+安全前置：
+
+- 实际执行必须同时提供 `--allow-rollback-test` 与 `--confirm-version`；
+  缺少任一参数时返回 `2`，不连接设备；
+- 预检要求计划为 `READY`、`software-bak` 不存在、`install_studio.sh` 不存在；
+- 只在内存中启用 studio；不修改配置文件；
+- 失败后不自动重启、不自动恢复、不删除 `software-bak`；回滚失败时备份保留；
+- 注入目录只用 `rmdir` 清理，不使用 `rm -rf`；
+- 测试会停止 Studio 进程；完成后必须人工重启控制器，再跑只读 smoke。
+
+退出码：`0` 回滚验证通过（或预览通过）；`1` 未按预期失败、回滚未恢复原文件、
+清理失败或执行异常；`2` 参数、配置、预检或计划契约错误（未创建注入目录）。
