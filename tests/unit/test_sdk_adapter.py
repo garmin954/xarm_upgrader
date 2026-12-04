@@ -46,6 +46,7 @@ class FakeSdk:
         }
         self._tgpio: Any = (0, "3.1.7")
         self._power_board: Any = (0, [5, 6, 11, 5, 6, 15])
+        self._motor_enable_states: Any = (0, 0, 0, -1, -1, -1, -1, -1)
         for key, value in overrides.items():
             setattr(self, f"_{key}", value)
         # 模拟版本串解析后的属性值：只有机型
@@ -72,6 +73,10 @@ class FakeSdk:
     @property
     def device_type(self) -> Any:
         return self._device_type
+
+    @property
+    def motor_enable_states(self) -> Any:
+        return self._motor_enable_states
 
     @property
     def arm(self) -> FakeArm:
@@ -153,6 +158,20 @@ def test_servo_error_code_raises() -> None:
 
     with pytest.raises(DeviceReadError):
         XArmSdkAdapter(sdk).read_servo_versions()
+
+
+def test_servo_code_10_explains_the_disabled_state() -> None:
+    """code 10 在真机上是急停/未使能状态；错误信息必须给出可执行提示。"""
+    sdk = FakeSdk()
+    sdk._servo[1] = (10, "*.*.*")
+
+    with pytest.raises(DeviceReadError) as caught:
+        XArmSdkAdapter(sdk).read_servo_versions()
+
+    message = str(caught.value)
+    assert "code 10" in message
+    assert "emergency stop" in message
+    assert "motion enable off" in message
 
 
 def test_servo_absent_sentinel_raises() -> None:
@@ -270,3 +289,35 @@ def test_unexpected_servo_structure_raises() -> None:
     """SDK 返回结构异常时抛 DeviceReadError，而不是 AttributeError。"""
     with pytest.raises(DeviceReadError):
         XArmSdkAdapter(FakeSdk(servo={1: "5.0.19"})).read_servo_versions()
+
+
+def test_motor_enable_states_cover_axes_one_to_n() -> None:
+    """只取轴 1..N；第 8 位的保留值与 -1 不应影响前 N 轴。"""
+    sdk = FakeSdk(motor_enable_states=(1, 0, 1, -1, -1, -1, -1, -1))
+
+    states = XArmSdkAdapter(sdk).read_motor_enable_states()
+
+    assert states == (True, False, True)
+
+
+def test_motor_enable_unknown_value_raises() -> None:
+    """``-1`` 表示上报未到达，不能猜成断使能。"""
+    sdk = FakeSdk(motor_enable_states=(0, -1, 0, -1, -1, -1, -1, -1))
+
+    with pytest.raises(DeviceReadError):
+        XArmSdkAdapter(sdk).read_motor_enable_states()
+
+
+def test_motor_enable_short_sequence_raises() -> None:
+    """状态序列必须覆盖全部轴。"""
+    sdk = FakeSdk(motor_enable_states=(0, 0))
+
+    with pytest.raises(DeviceReadError):
+        XArmSdkAdapter(sdk).read_motor_enable_states()
+
+
+def test_motor_enable_accepts_booleans() -> None:
+    """SDK 某些版本可能返回 bool；同样按使能状态处理。"""
+    sdk = FakeSdk(motor_enable_states=(False, True, False, -1, -1, -1, -1, -1))
+
+    assert XArmSdkAdapter(sdk).read_motor_enable_states() == (False, True, False)

@@ -49,6 +49,9 @@ class SdkLike(Protocol):
     @property
     def device_type(self) -> Any: ...
 
+    @property
+    def motor_enable_states(self) -> Any: ...
+
     def get_servo_version(self, servo_id: int) -> Any: ...
 
     def get_tgpio_version(self) -> Any: ...
@@ -165,6 +168,35 @@ class XArmSdkAdapter:
         """读取实际轴数；运行时以该值为准，不按 SN 推断。"""
         return _require_int(self._sdk.axis, what="axis")
 
+    def read_motor_enable_states(self) -> tuple[bool, ...]:
+        """读取轴 1..N 的电机使能状态；``True`` 表示使能。
+
+        SDK 的 ``motor_enable_states`` 来自 rich 状态上报，取值
+        ``0``=断使能、``1``=使能；``-1`` 表示上报尚未到达，不能猜成
+        断使能。驱动烧写前必须全为 ``False``，否则拒绝烧写。
+        """
+        axis_count = self.read_axis_count()
+        values = getattr(self._sdk, "motor_enable_states", None)
+        if not isinstance(values, (list, tuple)) or len(values) < axis_count:
+            raise DeviceReadError(
+                f"motor_enable_states is not a {axis_count}-element sequence: {values!r}",
+                stage="sdk",
+            )
+        states: list[bool] = []
+        for axis in range(1, axis_count + 1):
+            value = values[axis - 1]
+            if isinstance(value, bool):
+                states.append(value)
+            elif isinstance(value, int) and value in (0, 1):
+                states.append(bool(value))
+            else:
+                raise DeviceReadError(
+                    f"motor_enable_states[{axis}] is {value!r}; expected 0 or 1 "
+                    "(the rich status report must have arrived)",
+                    stage="sdk",
+                )
+        return tuple(states)
+
     def read_device_type(self) -> int:
         """读取机型编号，用于固件包内二进制名。"""
         return _require_int(self._sdk.device_type, what="device_type")
@@ -175,10 +207,20 @@ class XArmSdkAdapter:
         供诊断脚本逐轴报错使用；正式升级流程仍走 ``read_servo_versions()``，
         任一轴失败即整体失败。
         """
-        payload = _require_code(
-            self._sdk.get_servo_version(axis),
-            what=f"get_servo_version({axis})",
-        )
+        result = self._sdk.get_servo_version(axis)
+        code = result[0] if isinstance(result, (tuple, list)) and result else None
+        if code == 10:
+            # UxbusState.INVALID=10：真机在急停/未使能状态下读关节版本会返回
+            # code 10。直接给操作者可执行的提示，避免误判成烧写失败。
+            raise DeviceReadError(
+                f"get_servo_version({axis}) failed with code 10; the controller "
+                "cannot read servo versions in this state (emergency stop or not "
+                "enabled). Enable the arm, then disable it from the controller/"
+                "Studio (motion enable off) without pressing the emergency stop, "
+                "and retry",
+                stage="sdk",
+            )
+        payload = _require_code(result, what=f"get_servo_version({axis})")
         return AxisVersion(
             axis=axis,
             version=_version_from_string(payload, what=f"servo axis {axis}"),

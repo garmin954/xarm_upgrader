@@ -405,6 +405,14 @@ class Dg1000DeviceSession:
         """读取六类版本；Studio 失败只记 warning。"""
         return self._read_versions().versions
 
+    def read_motor_enable_states(self) -> tuple[bool, ...]:
+        """读取轴 1..N 的电机使能状态；``True`` 表示使能。
+
+        数据来自 SDK 的 rich 状态上报。驱动板烧写前必须确认全部断使能，
+        否则生产上会烧写失败；读取失败按错误返回，不能默认成断使能。
+        """
+        return self._require_adapter().read_motor_enable_states()
+
     def read_strict_versions(self) -> DeviceVersions:
         """读取六类版本，任何一项（含 Studio）失败都抛异常。
 

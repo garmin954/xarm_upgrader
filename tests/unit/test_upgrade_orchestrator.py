@@ -488,6 +488,12 @@ def test_verification_read_error_fails(config_file: Path) -> None:
     )
 
     assert result.state is DeviceState.FAILED
+    # 复检抛异常时仍必须保留已执行的模块结果，否则无法判断烧写是否完成。
+    assert [module.item for module in result.modules] == [
+        UpgradeItemType.FIRMWARE,
+        UpgradeItemType.SAFE,
+    ]
+    assert all(module.state is ModuleState.INSTALLED for module in result.modules)
 
 
 # ---------------------------------------------------------------------------

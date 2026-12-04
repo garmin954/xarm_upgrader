@@ -54,6 +54,24 @@ H12 全部跳过路径用 `python scripts/hardware_all_skipped.py`（默认读�
 脚本先用只读预检确认计划全部 `SKIPPED`，再用只读会话代理运行生产批次，
 要求 `NO_UPGRADE_REQUIRED`、退出码 `0`、`boot_id` 不变、锁文件不存在，
 并确认 `acquire_upgrade_lock` / `upload_file` / `reboot` 均未被调用。
+H18 Servo 单轴烧写用 `python scripts/hardware_servo_single_axis.py
+--preview-only --axis 1` 先做只读预览（默认读取 `.h18_config.ini`、默认 IP
+`192.168.1.76`、目标 `5.0.18`）。实际烧写必须同时提供 `--axis`、
+`--confirm-version 5.0.18`、`--allow-servo-write` 与
+`--ack-platform-recovery`；脚本只用生产 `ControllerFlashTool` 烧 1 轴。
+烧写器在上传前读取关节使能状态，任一轴仍使能即拒绝（不写设备）；需要在
+控制器/Studio 中做**可读的断使能**（state 0、motion enable off），不要按
+急停，急停会让 `get_servo_version` 返回 code 10。
+成功后重启一次并复检所选轴，其它轴必须保持原版本；失败即停、不继续烧
+剩余关节、不自动重启，由操作员手动重启控制器恢复驱动/服务，仍不行再硬重启。
+H18 全轴升级用 `python scripts/hardware_servo_full_upgrade.py --preview-only`
+预览（同一 `.h18_config.ini`）；实际执行必须再加 `--confirm-version 5.0.18`、
+`--allow-full-axis-write` 与 `--ack-platform-recovery`。脚本复用生产
+`run_upgrade()`，模块为 `READY` 时按 `1..axis_count` 烧写全部关节，不做
+同版本跳过；烧写前同样强制校验断使能（可读状态，state 0；不要按急停）。
+成功后才重启一次并复检全部轴，
+失败即停且不继续烧剩余轴。预览显示 `motor-enable-states`，用于授权前
+确认机械臂是否已断使能。
 
 至少覆盖：
 - XS1305 + DG1000 目标验收组合。
@@ -62,6 +80,7 @@ H12 全部跳过路径用 `python scripts/hardware_all_skipped.py`（默认读�
 - 末端板 V1.x / 新版 Boot ID 兼容。
 - ARM 与 x86 架构（若两者均纳入交付）。
 - 升级、降级、同版本跳过。
+- 驱动板烧写前断使能校验：任一轴使能时拒绝且不写设备。
 - 控制器重启后六类版本复检。
 - 失败恢复与人工恢复流程。
 

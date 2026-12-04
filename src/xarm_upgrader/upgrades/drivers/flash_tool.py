@@ -38,6 +38,7 @@ from xarm_upgrader.domain.exceptions import (
     RemoteCommandError,
     ResourceValidationError,
     TransferError,
+    UpgradeError,
     VersionPolicyError,
 )
 from xarm_upgrader.domain.models.commands import RemoteCommandResult
@@ -201,6 +202,10 @@ class ControllerFlashTool:
                 ),
             )
 
+        disabled = self._check_motors_disabled(device, context)
+        if disabled is not None:
+            return disabled
+
         io_text = self._resolve_io_version(boards, io_version)
         if isinstance(io_text, _InvalidIoVersion):
             return FlashSession(
@@ -248,6 +253,60 @@ class ControllerFlashTool:
             error_code=None if all(r.succeeded for r in results) else results[-1].error_code,
             reason=None if all(r.succeeded for r in results) else results[-1].reason,
         )
+
+    def _check_motors_disabled(
+        self,
+        device: DeviceSession,
+        context: UpgradeContext,
+    ) -> FlashSession | None:
+        """烧写前置条件：全部关节必须处于断使能状态。
+
+        生产工具（``xarm_new_product_tool`` 关节烧写页）要求先断使能；真机
+        已确认机械臂仍使能时烧写会以 ``ALL_SUCCEED_FLAG:F`` 失败。这里在
+        上传任何文件之前阻断，避免把控制器留在"驱动已切换、服务已停止"
+        的失败现场。
+
+        使能状态读不到时同样阻断——不能把"未知"当成"断使能"。
+        """
+        try:
+            states = device.read_motor_enable_states()
+        except UpgradeError as exc:
+            return FlashSession(
+                boards=(),
+                failure_step="check_motor_enable",
+                error_code=exc.code,
+                reason=f"cannot verify that the arm is disabled: {exc}",
+            )
+
+        axis_count = context.device.axis_count
+        if len(states) < axis_count:
+            return FlashSession(
+                boards=(),
+                failure_step="check_motor_enable",
+                error_code=ErrorCode.DEVICE_READ_FAILED,
+                reason=(
+                    f"motor enable states cover {len(states)} axes but the device "
+                    f"reports {axis_count}; refusing to flash"
+                ),
+            )
+
+        enabled = [axis for axis, state in enumerate(states[:axis_count], start=1) if state]
+        if enabled:
+            return FlashSession(
+                boards=(),
+                failure_step="check_motor_enable",
+                error_code=ErrorCode.DEVICE_NOT_DISABLED,
+                reason=(
+                    f"joint motors are enabled on axes {enabled}; the production "
+                    "procedure requires the arm to be disabled before flashing. "
+                    "Disable the arm from the controller/Studio (motion enable off) "
+                    "while keeping the controller in its normal state; do not press "
+                    "the emergency stop, because the controller cannot read servo "
+                    "versions in that state and the next preflight fails with code "
+                    "10. Verify the arm is still disabled, then retry"
+                ),
+            )
+        return None
 
     def _upload_tool(self, device: DeviceSession, context: UpgradeContext) -> InstallStep:
         """上传并本地校验烧写工具归档。"""

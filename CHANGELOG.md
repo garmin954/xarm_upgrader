@@ -1,5 +1,150 @@
 # CHANGELOG
 
+## v1.53 — 2026-12-04
+
+主题：H18 Servo 全轴 7 轴真机烧写通过；断使能状态约束与复检报告修复。
+
+### 验证结果
+
+- 目标 `5.0.19`（测试前基线），可读断使能状态（Studio 断使能、state 0）：
+  生产 `run_upgrade()` 完成 7 轴 `5.0.18 → 5.0.19`，控制器重启；批次耗时
+  192.07s。重启后自动复检因机械臂尚未使能返回 code 10
+  （`DEVICE_READ_FAILED`），不是烧写失败；操作员在 Studio 使能后只读复检
+  7 轴全部 `5.0.19`。
+- 反例：机械臂使能时以目标 5.0.19 执行实际全轴命令，1.5s 内返回
+  `DEVICE_NOT_DISABLED`，未上传、未烧写、未重启。
+
+### 修复
+
+- 编排层复检抛异常时保留已执行的模块结果（此前报告为 `modules=[]`，
+  无法判断烧写是否完成）。
+- SDK 适配器对 `get_servo_version` code 10 增加提示：急停/未使能状态下
+  版本不可读；应在控制器/Studio 中断使能（state 0），不要按急停。
+- 文档与脚本说明更新：生产工具的“按急停再松开”会在本工具的预检阶段
+  导致 code 10；本工具需要可读的断使能状态。
+- 新增回归测试：复检异常保留模块结果、code 10 提示、门禁提示文案。
+
+### 未完成
+
+- 自动复检的重启等待/使能窗口仍需优化（H11）：当前需操作员在重启窗口内
+  及时使能，否则批次判 FAILED 但烧写已完成。
+
+## v1.52 — 2026-12-04
+
+主题：Servo 烧写前置断使能校验；移除同版本跳过。
+
+### 背景
+
+H18 全轴两次运行都在第一个选中的轴返回 `ALL_SUCCEED_FLAG:F`（约 19s）。
+第一次误判为 axis 1 已是 `5.0.18` 又被重烧；第二次已跳过 axis 1，axis 2
+的 `5.0.19 → 5.0.18` 正常降级仍然失败，排除该假设。项目负责人确认根因是
+**机械臂仍处于使能状态**；生产工具明确要求烧写前断使能（按急停再松开）。
+
+### 变更
+
+- 移除 `ServoUpgrader.board_ids()` 的同版本轴跳过：模块 `READY` 时按
+  `1..axis_count` 烧写全部轴；全部轴达标时由预检判 `SKIPPED`，不进入安装。
+- `ControllerFlashTool.flash()` 在上传任何文件前读取 SDK rich 上报的
+  `motor_enable_states`；任一轴使能、为 `-1`（上报未到）或读取失败都拒绝
+  烧写（`DEVICE_NOT_DISABLED` / `DEVICE_READ_FAILED`），不上传、不切换驱动。
+- `DeviceSession`、SDK 适配器与 `Dg1000DeviceSession` 增加只读方法
+  `read_motor_enable_states()`（0=断使能，1=使能）。
+- 单轴/全轴 H18 脚本预览增加 `motor-enable-states` 只读探针，授权前显示
+  哪些轴仍使能；全轴脚本不再计算 `axes_already_at_target`。
+- 新增回归测试：使能时阻断（不上传）、状态未知/覆盖不足阻断、SDK 适配器
+  `0/1/-1` 语义、预览探针；移除同版本跳过测试。
+- 文档更新：`docs/MODULES.md`、`docs/DRIVER_FLASH.md §8`、
+  `docs/HARDWARE_TESTS.md §3.11–§3.13/§11/§12`、`docs/TESTING.md`、
+  `docs/TASKS.md`。
+
+### 验证
+
+- 实机只读预览：`motor-enable-states` 字段可用，当前 `enabled_axes=[]`；
+  设备 7 轴已全部 `5.0.18`（非本工具全轴路径产生），计划 `SKIPPED`、零写操作。
+- 实机反例：机械臂使能时以目标 `5.0.19` 执行实际全轴命令，1.5s 内返回
+  `DEVICE_NOT_DISABLED`（明确列出轴 1..7），未上传、未烧写、未重启。
+- 本工具全轴写路径仍未端到端验证，H18 保持 `[~]`；需选择不同的同 major
+  目标才能让本工具进入写阶段。
+
+## v1.50 — 2026-12-04
+
+主题：H18 Servo 全轴升级测试脚本。
+
+### 变更
+
+- 新增 `scripts/hardware_servo_full_upgrade.py`：直接复用生产
+  `run_upgrade()`，只启用 servo，按 `ServoUpgrader` 的 `1..axis_count`
+  逐轴烧写全部关节。
+  - `--preview-only`：本地资源、身份、版本、计划与轴清单；
+  - 实际烧写必须同时提供 `--confirm-version`、`--allow-full-axis-write`
+    与 `--ack-platform-recovery`；缺少任一参数返回 `2`，不连接设备；
+  - 预览显示 `axes_to_flash` 与 `axes_already_at_target`，并明确生产路径
+    会重新烧写已达标轴；
+  - 失败后生产编排停止当前设备，不重试、不继续烧剩余轴、不自动重启；
+    操作员手动重启控制器恢复驱动/服务，仍不行再硬重启（H23）；
+  - 成功后最多重启一次并复检全部轴。
+- 新增 `tests/unit/test_hardware_servo_full_upgrade.py`（20 例）：覆盖计划
+  契约、轴数校验、授权前置、生产批次接线、失败/取消与 CLI。
+- 2026-12-04 真机只读预览通过：计划 `servo READY`、目标 `5.0.18`、
+  `axes_to_flash=[1..7]`、`axes_already_at_target=[1]`、零写操作。
+- **全轴实际烧写未执行**；H18 保持 `[~]`。
+- `docs/HARDWARE_TESTS.md` 新增 §3.11、§12；`docs/TESTING.md`、
+  `docs/TASKS.md` 补充脚本用法。
+
+## v1.49 — 2026-12-04
+
+主题：H18 Servo 单轴真机烧写通过（axis 1，5.0.19 → 5.0.18）。
+
+### 验证结果
+
+- 命令：
+  `python scripts/hardware_servo_single_axis.py --axis 1
+  --confirm-version 5.0.18 --allow-servo-write --ack-platform-recovery --json`
+- 计划 `servo READY 5.0.19 → 5.0.18`，包唯一解析；设备锁获取成功。
+- `flash`：board 1 退出码 0、`ALL_SUCCEED_FLAG:T`、Ymodem
+  “Transmission successful”、`Programming Completed Successfully!`。
+- 重启：`attempted=true`、`ready=true`、等待 57.7s。
+- 首次复检 `get_servo_version(1)` 返回 code 10（机械臂未使能），脚本退出 1；
+  烧写与重启本身成功。
+- 操作员授权使能后 strict smoke 通过：axis 1=`5.0.18`，axis 2..7=`5.0.19`；
+  firmware `2.8.2`、studio `2.8.0`、end_io `3.1.7`、safe `5.6.15`、
+  pwr `5.6.11`。
+- 未触发 H23 恢复流程。设备处于混合 servo 版本；完整 7 轴烧写未执行，
+  H18 记 `[~]`。
+- `docs/HARDWARE_TESTS.md` 新增 §3.10 并更新 H18/H23、§11；
+  `docs/TASKS.md` 记录单轴结果。
+
+## v1.48 — 2026-12-04
+
+主题：H18 Servo 单轴烧写脚本与只读预览（实际烧写待 H23）。
+
+### 变更
+
+- 新增 `scripts/hardware_servo_single_axis.py`：用生产 `ControllerFlashTool`
+  只烧写 1 个关节，作为完整 7 轴路径之前的缩小爆炸半径测试；生产
+  `ServoUpgrader` 不变。
+  - `--preview-only`：本地资源、身份、版本、计划与所选轴校验；不加锁、
+    不上传、不烧写、不重启；
+  - 实际烧写必须同时提供 `--axis`、`--confirm-version`、
+    `--allow-servo-write` 与 `--ack-platform-recovery`；缺少任一参数返回
+    `2`，不连接设备；
+  - 成功后按生产语义重启一次并复检所选轴，其它轴必须保持原版本；
+  - 失败后不重试、不恢复驱动/服务、不重启；`--ack-platform-recovery`
+    要求操作员确认 H23 书面恢复步骤已到位；
+  - 成功后设备处于混合 servo 版本，需尽快执行完整 7 轴升级或把该轴烧回。
+- 新增 `tests/unit/test_hardware_servo_single_axis.py`（24 例）：覆盖计划
+  契约、轴范围、授权前置、单板烧写、失败停止、重启失败、复检与 CLI 接线。
+- 新增 `.h18_config.ini`：只启用 servo，目标 `5.0.18`（当前 `5.0.19`）。
+- 2026-12-04 真机只读预览通过：本地资源通过，计划 `servo READY
+  5.0.19 → 5.0.18`，唯一包 `ServoGD32F425App_V5.0.18_debug_20261028.bin`
+  （122092 bytes），七轴版本可读，目标轴 1，零写操作。
+- **H18 实际烧写未执行**。H23 恢复流程已于同日确认：失败即停、不继续烧
+  剩余关节；操作员手动重启控制器恢复驱动/服务；仍不行再硬重启。脚本的
+  `--ack-platform-recovery` 与该失败处理文案已同步更新。
+- `docs/HARDWARE_TESTS.md` 新增 §3.9、§11，H23 由 `[!]` 改为 `[ ]`（流程
+  已确认、失败场景未触发）；`docs/TESTING.md`、`docs/TASKS.md` 补充脚本
+  用法与恢复流程。
+
 ## v1.47 — 2026-12-04
 
 主题：H12 全部跳过路径脚本与真机验证。

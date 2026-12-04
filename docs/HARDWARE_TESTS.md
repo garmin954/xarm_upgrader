@@ -10,7 +10,7 @@
 1. 维护窗口已批准；
 2. 机械臂处于安全姿态，急停**已释放**，但升级期间不得使能运动；
 3. 现场无其它工具或人员操作同一控制器；
-4. 平台/硬件团队已给出**失败恢复步骤**（至少覆盖：驱动已切换、控制器服务已停止的现场）；
+4. 失败恢复流程已确认：失败即停，操作员手动重启控制器恢复驱动/服务，仍不行再硬重启（`docs/DRIVER_FLASH.md §9.2`）；
 5. 已记录设备型号、SN、控制器 SN、当前六类版本；
 6. 已明确本次是升级、降级还是同版本跳过。
 
@@ -30,10 +30,12 @@ L0 只读项可在上述 1–4 之外的普通调试环境执行，但**不得**
 | H6 设备锁（2026-12-04） | `/run` 加锁/释放、HELD/FOREIGN/STALE/UNREADABLE 阻断、`/tmp` 暂存清理全部通过 | XS1305 + DG1000 |
 | H7 固件安装（2026-12-04） | 2.8.2 → 2.7.1 安装、脚本退出码 0、重启后 SDK 报告 2.7.1、六类版本可读（人工使能后） | XS1305 + DG1000 |
 | H12 全部跳过（2026-12-04） | 计划六项全 `SKIPPED`、`NO_UPGRADE_REQUIRED`、`boot_id` 不变、锁不存在、零写操作 | XS1305 + DG1000 |
+| H18 单轴烧写（2026-12-04） | axis 1 `5.0.19 → 5.0.18` 通过；axis 2..7 保持 `5.0.19`；设备为混合 servo 版本 | XS1305 + DG1000 |
+| H18 全轴烧写（2026-12-04） | 7 轴 `5.0.18 → 5.0.19` 全部烧写成功，控制器重启；自动复检因使能时机失败（code 10），人工复检 7 轴全部 `5.0.19` | XS1305 + DG1000 |
 
 **结论：XS1305 的只读路径已通过 L0；H6–H9、H12 已验证设备锁、固件/Studio
-写路径与全部跳过路径；驱动烧写与失败恢复仍未验证，H11 自动复检仍受重启后
-使能窗口影响。**
+写路径与全部跳过路径；H18 单轴与全轴 7 轴 Servo 烧写均已通过；自动复检仍受
+重启后使能窗口影响（H11）。其它驱动板与失败恢复仍未验证。**
 
 ---
 
@@ -94,16 +96,29 @@ H12 已用 `scripts/hardware_all_skipped.py` 在 `192.168.1.76` 验证：六项�
 
 | 编号 | 状态 | 验证内容 | 代码位置 | 通过判据 |
 |---|---|---|---|---|
-| H18 | [ ] | Servo 逐轴烧写（1..N），同一时间一轴 | `upgrades/drivers/servo/upgrader.py`、`upgrades/drivers/flash_tool.py:163` | 每轴各执行一次；轴号与日志一致；失败即停 |
+| H18 | [x] | Servo 逐轴烧写（1..N），同一时间一轴 | `upgrades/drivers/servo/upgrader.py`、`upgrades/drivers/flash_tool.py:163`、`scripts/hardware_servo_single_axis.py`（§11）、`scripts/hardware_servo_full_upgrade.py`（§12） | 每轴各执行一次；轴号与日志一致；失败即停；**烧写前必须断使能**。单轴 axis 1 `5.0.19→5.0.18` 通过；断使能门禁反例实机通过（§3.15）；全轴以目标 `5.0.19` 完成 7 轴烧写并重启，人工复检 7 轴全部 `5.0.19`（§3.16）。自动复检因使能时机失败，属 H11 范畴 |
 | H19 | [ ] | End IO 板号 9：Boot ID 1 与 9 | `flash_tool.py`、`DRIVER_FLASH.md §5` | V1.x → `AA 01`；2.x/3.x → `AA 09`；都能进入 Boot |
 | H20 | [ ] | Safe 板 10 / PWR 板 11 | `upgrades/drivers/safe`、`pwr` | 成功标记 `ALL_SUCCEED_FLAG:T`；复检版本正确 |
 | H21 | [ ] | 真实输出解析（stdout/stderr、`SINGLE_SUCCEED_FLAG`） | `upgrades/drivers/flash_tool.py` | 退出码 0 但标记 F 仍判失败 |
 | H22 | [ ] | 驱动切换：kill → `rmmod` → `insmod` → `chmod` | 归档内 `flash.py`（客户端只调用） | `.ko` 成功加载；服务按预期停止/恢复 |
-| H23 | [!] | 烧写失败后的现场与人工恢复 | `flash_tool.py` | **阻塞：平台恢复流程未提供** |
+| H23 | [ ] | 烧写失败后的现场与人工恢复 | `flash_tool.py`、`docs/DRIVER_FLASH.md §9.2` | 2026-12-04 已确认流程：失败即停、不烧剩余关节；操作员手动重启控制器恢复驱动/服务；仍不行则硬重启，最后汇总失败板卡。**流程已确认，失败场景未实际触发** |
 | H24 | [ ] | `flash_retry=0`：失败不自动重试 | `flash_tool.py` | 失败板只调用一次 |
 | H25 | [ ] | 板号 8/12 不在范围 | `flash_tool.py` | 请求被拒绝且不执行命令 |
 
-**H23 未解除前，不做任何可能走到驱动烧写失败路径的测试。**
+H23 的失败恢复流程已于 2026-12-04 确认（失败即停、操作员手动重启控制器、
+仍不行再硬重启），不再阻塞写路径；但**不主动注入烧写失败**，失败场景本身
+仍未真机触发。
+
+H18 的前置工作已完成：新增 `scripts/hardware_servo_single_axis.py`（§11）
+与 `scripts/hardware_servo_full_upgrade.py`（§12）。2026-12-04 单轴 axis 1
+烧写通过（§3.10）；全轴两次运行都在第一个选中的轴失败（§3.12、§3.13）。
+项目负责人确认根因是**机械臂仍处于使能状态**；生产工具推荐“按急停再松开”，
+但本工具在预检阶段要重新读版本，需要的是**可读的断使能状态**：在控制器/
+Studio 中断使能、保持 state 0，不要按急停（急停 state 4 会让
+`get_servo_version` 返回 code 10）。`ControllerFlashTool` 已在上传任何文件前
+读取 SDK rich 上报的电机使能状态，任一轴使能、状态未知或读取失败都拒绝
+烧写；同版本轴跳过逻辑已移除。§3.15 反例确认使能时门禁拒绝且零写入；
+§3.16 以目标 `5.0.19` 完成 7 轴全轴烧写并重启，人工复检 7 轴全部 `5.0.19`。
 
 ---
 
@@ -142,7 +157,8 @@ H12 已用 `scripts/hardware_all_skipped.py` 在 `192.168.1.76` 验证：六项�
 
 | 阻塞 | 影响 |
 |---|---|
-| 平台恢复流程未提供 | H23、H33，以及任何失败路径的驱动烧写测试 |
+| 失败场景未实际触发 | H23；驱动烧写失败后的恢复步骤已确认但未演练 |
+| 驱动烧写未验证 | H18–H25；H23 流程已确认，但尚未执行单轴/整机烧写 |
 | XS1305 完成 L0、H6–H9 | H39 与其余升级写路径 |
 | 无 V1.x 末端板 | H19、H40 |
 
@@ -346,6 +362,235 @@ H12 已用 `scripts/hardware_all_skipped.py` 在 `192.168.1.76` 验证：六项�
 - 只读代理阻断写入口，但版本读取仍通过真实 SSH/SDK/WebSocket 完成
 - 批次与预检各建立一次独立会话；三次连接均成功
 后续动作：无；H12 闭环
+```
+
+### 3.9 2026-12-04 H18 Servo 单轴烧写预览（未烧写）
+
+```text
+日期 / 执行人：2026-12-04 / 项目负责人
+设备：XS1305（SN XS130510D43A04）+ DG1000（SN DG100022050L01）
+环境：192.168.1.76 / 维护窗口已就绪 / 只启用 servo
+配置：.h18_config.ini；目标 5.0.18（当前 7 轴均 5.0.19）
+执行项：H18 单轴烧写只读预览
+命令或操作：python scripts/hardware_servo_single_axis.py --preview-only --axis 1 --json
+结果：预览通过；零写操作
+证据：
+- 本地资源检查通过（servo 包与 tools/arm_tool.tar.gz 可读）
+- 计划：servo READY，5.0.19 → 5.0.18，requires_reboot=true
+- 唯一包：ServoGD32F425App_V5.0.18_debug_20261028.bin
+  （SHA256 4c8ee7a9…d01a61，122092 bytes）
+- 七轴版本均可读，均为 5.0.19；所选轴 1 与目标不同
+- 未获取设备锁、未上传、未烧写、未重启
+偏差与风险：
+- 仅为预览；H18 实际烧写未执行，状态保持 [ ]
+- H23 恢复流程已确认：失败即停、不烧剩余关节；操作员手动重启控制器恢复
+  驱动/服务；仍不行再硬重启
+- 生产路径会烧写全部 7 轴；单轴脚本只烧所选轴，成功后会形成混合版本
+后续动作：操作员显式授权后，用 --axis 1 --confirm-version 5.0.18
+      --allow-servo-write --ack-platform-recovery 执行单轴烧写；
+      重启窗口内需完成急停释放与授权使能
+```
+
+### 3.10 2026-12-04 H18 Servo 单轴烧写（axis 1，5.0.19 → 5.0.18）
+
+```text
+日期 / 执行人：2026-12-04 / 项目负责人
+设备：XS1305（SN XS130510D43A04）+ DG1000（SN DG100022050L01）
+环境：192.168.1.76 / 维护窗口 / 只启用 servo / 目标 5.0.18
+执行项：H18 单轴烧写（生产 ControllerFlashTool，只烧 1 轴）
+命令或操作：
+  python scripts/hardware_servo_single_axis.py --axis 1 \
+      --confirm-version 5.0.18 --allow-servo-write \
+      --ack-platform-recovery --json
+结果：烧写成功；重启后复检 axis 1=5.0.18，其余轴保持 5.0.19
+证据：
+- 计划：servo READY 5.0.19 → 5.0.18，包唯一解析
+  （ServoGD32F425App_V5.0.18_debug_20261028.bin，122092 bytes）
+- 设备锁获取成功；只上传/烧写 axis 1
+- flash：board 1 exit_status=0、flag=T
+  YMODEM "Transmission successful (ACK received)"
+  "Programming Completed Successfully!"
+- 重启：attempted=true、ready=true、等待 57.7s
+- 首次复检：get_servo_version(1) code 10（机械臂未使能），脚本退出 1；
+  烧写与重启本身成功
+- 操作员授权使能后 strict smoke 通过：
+  axis 1=5.0.18；axis 2..7=5.0.19；
+  firmware 2.8.2 / studio 2.8.0 / end_io 3.1.7 /
+  safe 5.6.15 / pwr 5.6.11
+偏差与风险：
+- 单轴测试后设备处于混合 servo 版本（1 轴 5.0.18，6 轴 5.0.19）
+- 首次复检失败是使能状态导致，不是烧写失败；脚本因此退出 1
+- 未触发 H23 恢复流程（烧写没有失败）
+- 完整 7 轴逐轴烧写仍未执行；H18 记 [~]
+后续动作：决定执行完整 7 轴升级到 5.0.18，或把 axis 1 烧回 5.0.19；
+      不要在混合版本下长期运行
+```
+
+### 3.11 2026-12-04 H18 全轴升级脚本只读预览（未烧写）
+
+```text
+日期 / 执行人：2026-12-04 / 项目负责人
+设备：XS1305（SN XS130510D43A04）+ DG1000（SN DG100022050L01）
+环境：192.168.1.76 / 单轴测试后（axis 1=5.0.18，axis 2..7=5.0.19）
+执行项：H18 全轴脚本只读预览
+命令或操作：python scripts/hardware_servo_full_upgrade.py --preview-only --json
+结果：预览通过；零写操作
+证据：
+- 计划：servo READY，目标 5.0.18，requires_reboot=true
+- 包唯一解析：ServoGD32F425App_V5.0.18_debug_20261028.bin
+- 预览列出 axes_to_flash=[1..7]（当时尚无断使能探针）
+- 未获取设备锁、未上传、未烧写、未重启
+偏差与风险：
+- 全轴实际烧写未执行；执行前需确认混合版本收尾策略
+- 当时预览未显示机械臂使能状态；后续版本已增加只读探针
+  motor-enable-states，并在烧写器上传前强制校验断使能
+后续动作：操作员显式授权后执行
+      --confirm-version 5.0.18 --allow-full-axis-write
+      --ack-platform-recovery
+```
+
+### 3.12 2026-12-04 H18 全轴第一次运行失败（机械臂仍使能）
+
+```text
+日期 / 执行人：2026-12-04 / 项目负责人
+设备：XS1305（SN XS130510D43A04）+ DG1000（SN DG100022050L01）
+环境：192.168.1.76 / 单轴测试后（axis 1=5.0.18，axis 2..7=5.0.19）
+执行项：H18 全轴烧写（第一次）
+命令或操作：
+  python scripts/hardware_servo_full_upgrade.py \
+      --confirm-version 5.0.18 --allow-full-axis-write \
+      --ack-platform-recovery --json
+结果：FAILED；ALL_SUCCEED_FLAG:F；批次耗时 19.1s
+证据：
+- 预检：servo READY，计划按当时行为包含 axis 1..7
+- 批次在第一个失败板卡处停止，后续轴未执行
+- 设备进入“驱动已切换、xArmX3-controler / UserProgramServer 已停止”状态
+- 批次结果未保留逐板输出，无法从日志直接确认失败轴号
+初步误判（已纠正）：
+- 最初把失败归因于 axis 1 已处 5.0.18 又被重烧
+- 据此增加逐轴版本比对并跳过同版本轴；该改动已撤销（见 §3.13）
+原因（项目负责人 2026-12-04 确认）：
+- 机械臂在烧写时仍处于使能状态；生产工具明确要求断使能后再烧写
+- 首次单轴 axis 1 成功时机械臂是断使能的；此后为复检使能，未再断使能
+恢复（已执行）：
+- 按 H23 流程手动重启控制器，关节驱动与服务恢复
+风险：
+- 失败现场未保留逐板输出；后续应为 flash_tool 增加逐板日志
+后续动作：断使能后重跑全轴（见 §3.13）
+```
+
+### 3.13 2026-12-04 H18 全轴第二次失败与断使能门禁
+
+```text
+日期 / 执行人：2026-12-04 / 项目负责人
+设备：XS1305（SN XS130510D43A04）+ DG1000（SN DG100022050L01）
+环境：192.168.1.76 / axis 1=5.0.18，axis 2..7=5.0.19
+执行项：H18 全轴烧写（第二次；当时仍保留同版本跳过）
+命令或操作：
+  python scripts/hardware_servo_full_upgrade.py \
+      --confirm-version 5.0.18 --allow-full-axis-write \
+      --ack-platform-recovery --json
+结果：FAILED；ALL_SUCCEED_FLAG:F；批次耗时 19.15s
+证据：
+- 预览：axis 1 已跳过，axes_to_flash=[2..7]
+- 第一块板 axis 2（5.0.19 → 5.0.18，正常降级）立即失败；未继续 axis 3..7
+- 与第一次同为约 19s 的失败模式，排除“同版本重烧”是唯一原因
+- 设备再次进入驱动已切换、服务停止状态；生产编排未自动重启
+结论（项目负责人确认）：
+- 反复失败是机械臂未断使能导致；生产工具要求“按急停再松开”断使能
+修复（v1.52）：
+- 移除 ServoUpgrader 的同版本轴跳过：READY 时烧写 1..axis_count
+- ControllerFlashTool 在上传任何文件前读取 SDK rich 上报的
+  motor_enable_states；任一轴为 1（使能）、为 -1（上报未到）或读取失败
+  都拒绝烧写（DEVICE_NOT_DISABLED / DEVICE_READ_FAILED），不上传文件
+- 单轴与全轴脚本预览增加 motor-enable-states 只读探针
+恢复（已执行）：
+- 控制器已恢复：§3.14 的只读预览可连接并读取六类版本
+后续动作：先跑只读预览确认 motor-enable-states 全部 disabled，再授权全轴
+风险：
+- motor_enable_states 依赖 SDK rich 上报，需在真机预览中确认字段可用
+```
+
+### 3.14 2026-12-04 断使能门禁真机只读验证
+
+```text
+日期 / 执行人：2026-12-04 / 项目负责人
+设备：XS1305（SN XS130510D43A04）+ DG1000（SN DG100022050L01）
+环境：192.168.1.76 / v1.52 断使能门禁
+执行项：H18 全轴脚本只读预览（验证 motor_enable_states）
+命令或操作：python scripts/hardware_servo_full_upgrade.py --preview-only --json
+结果：预览通过；计划 SKIPPED；零写操作
+证据：
+- 控制器可连接，六类版本可读：
+  firmware 2.8.2 / studio 2.8.0 / end_io 3.1.7 /
+  safe 5.6.15 / pwr 5.6.11
+- servo：7 轴全部 5.0.18
+- motor-enable-states：enabled_axes=[]，all_disabled=true
+- 计划：servo SKIPPED，requires_reboot=false（全部轴已达标）
+- 未获取设备锁、未上传、未烧写、未重启
+偏差与风险：
+- 7 轴达到 5.0.18 不是本工具全轴路径的结果：本工具两次全轴运行都在第一块
+  板失败；当前状态由现场其它烧写产生，具体来源需操作员确认
+- 本工具的全轴写路径仍未端到端验证；固定目标 5.0.18 且全部轴已达标，
+  预览不会进入写阶段
+- motor_enable_states 字段已在实机确认可用（本次为全部断使能）
+后续动作：选择 5.0.19 目标进行门禁反例与全轴升级（见 §3.15、§3.16）
+```
+
+### 3.15 2026-12-04 断使能门禁反例真机验证（使能时拒绝）
+
+```text
+日期 / 执行人：2026-12-04 / 项目负责人
+设备：XS1305（SN XS130510D43A04）+ DG1000（SN DG100022050L01）
+环境：192.168.1.76 / 机械臂处于使能状态 / 目标 5.0.19
+执行项：H18 全轴实际命令的断使能反例
+命令或操作：
+  python scripts/hardware_servo_full_upgrade.py \
+      --config .h18_upgrade_config.ini --confirm-version 5.0.19 \
+      --allow-full-axis-write --ack-platform-recovery --json
+结果：批次 FAILED；DEVICE_NOT_DISABLED；耗时 1.5s；未上传、未烧写、未重启
+证据：
+- 预览：servo READY 5.0.18 → 5.0.19，axes_to_flash=[1..7]
+- motor-enable-states：enabled_axes=[1,2,3,4,5,6,7]，all_disabled=false
+- 批次错误：joint motors are enabled on axes [1..7]；生产要求先断使能
+  （stage: check_motor_enable）
+- 门禁在 ControllerFlashTool 上传前触发；未切换驱动、未重启
+- writes_performed=true 仅表示调用了生产批次并写入/释放设备锁，无固件写
+偏差与风险：
+- 这是一次预期的失败注入；控制器与服务保持正常
+后续动作：应当使用“可读的断使能状态”（Studio/控制器断使能，state 0），
+      不要按急停——急停会让 get_servo_version 返回 code 10，工具无法预检
+      （见 §3.16）。重新预览确认 enabled_axes=[] 后再执行全轴升级到 5.0.19
+```
+
+### 3.16 2026-12-04 H18 全轴升级真机通过（5.0.18 → 5.0.19）
+
+```text
+日期 / 执行人：2026-12-04 / 项目负责人
+设备：XS1305（SN XS130510D43A04）+ DG1000（SN DG100022050L01）
+环境：192.168.1.76 / 目标 5.0.19 / 可读断使能（Studio 断使能，state 0）
+执行项：H18 全轴 Servo 升级（生产 run_upgrade）
+命令或操作：
+  python scripts/hardware_servo_full_upgrade.py \
+      --config .h18_upgrade_config.ini --confirm-version 5.0.19 \
+      --allow-full-axis-write --ack-platform-recovery --json
+结果：7 轴全部烧写成功；控制器重启；自动复检因使能时机失败，人工复检通过
+证据：
+- 预检：servo READY，7 轴 5.0.18 → 5.0.19；motor-enable-states 全 disabled
+- 批次耗时 192.07s；日志显示 SDK socket 在 17:57:55 因重启断开
+- 批次最终 FAILED：get_servo_version(1) code 10（stage: sdk），
+  发生在重启后的复检阶段；modules 列表因旧报告缺陷为空
+- 操作员在 Studio 使能后，只读预览确认 7 轴全部 5.0.19；
+  firmware 2.8.2 / studio 2.8.0 / end_io 3.1.7 /
+  safe 5.6.15 / pwr 5.6.11
+偏差与风险：
+- 自动复检失败是使能时机问题，不是烧写失败；必须在重启窗口内及时使能
+- 急停断使能（state 4）会让 get_servo_version 返回 code 10；
+  工具需要的是“可读的断使能状态”（state 0、motion enable off）
+修复：
+- 编排层复检抛异常时保留已执行模块结果（不再 modules=[]）
+- 适配器对 code 10 给出急停/未使能的可执行提示
+后续动作：自动复检的重启等待/使能窗口需要另行优化（H11）
 ```
 
 ## 4. 判定原则
@@ -566,3 +811,106 @@ python scripts/hardware_all_skipped.py --json
 
 退出码：`0` 全部跳过路径符合预期；`1` 批次结果、环境或只读代理校验失败；
 `2` 参数、配置、计划契约或预检错误（未调用生产批次）。
+
+## 11. H18 Servo 单轴烧写联调脚本
+
+`scripts/hardware_servo_single_axis.py` 用生产 `ControllerFlashTool` 只烧写
+一个关节，用于在完整 7 轴路径之前验证 Boot 进入、Ymodem、驱动切换与
+`ALL_SUCCEED_FLAG` 解析。生产 `ServoUpgrader` 不变，仍烧写 1..axis_count。
+
+脚本默认读取 `.h18_config.ini`（只启用 servo、目标 `5.0.18`，当前
+`5.0.19`），默认 IP `192.168.1.76`、默认轴 1。
+
+```bash
+# 1. 只读预览：本地资源、身份、版本、计划与所选轴校验
+python scripts/hardware_servo_single_axis.py --preview-only --axis 1
+
+# 2. 实际单轴烧写（H23 恢复流程已确认；需操作员显式授权）
+python scripts/hardware_servo_single_axis.py --axis 1 \
+    --confirm-version 5.0.18 --allow-servo-write --ack-platform-recovery
+
+# 3. 机器可读输出
+python scripts/hardware_servo_single_axis.py --axis 1 \
+    --confirm-version 5.0.18 --allow-servo-write --ack-platform-recovery --json
+```
+
+安全前置：
+
+- 实际烧写必须同时提供 `--axis`、`--confirm-version`、`--allow-servo-write`
+  与 `--ack-platform-recovery`；缺少任一参数返回 `2`，不连接设备；
+- `--ack-platform-recovery` 是人工确认：已具备 H23 恢复条件——失败后由
+  操作员手动重启控制器，控制器启动会自动恢复关节驱动与服务；仍不行再
+  硬重启；它不是自动校验；
+- 烧写前必须断使能：生产 `ControllerFlashTool` 会读取 SDK rich 上报的每个
+  关节使能状态；任一轴使能、状态未知或读取失败都拒绝烧写，且不上传任何
+  文件。预览的 `motor-enable-states` 显示 `enabled_axes` 非空时，请在控制器/
+  Studio 中断使能并保持正常可读状态；**不要按急停**，急停会让
+  `get_servo_version` 返回 code 10；
+- 计划必须只有 servo、目标与配置一致、所选轴当前版本与目标不同；
+- 实际流程：获取设备锁 → 单板 `ControllerFlashTool.flash()` →
+  成功后按生产语义重启一次 → 复检所选轴版本，其它轴必须保持原版本；
+- 烧写失败后不重试、不继续烧剩余关节、不自动重启；操作员手动重启控制器
+  恢复驱动/服务，仍不行再硬重启；
+- 成功后设备处于混合 servo 版本，应尽快执行完整 7 轴升级或把该轴烧回。
+
+退出码：`0` 预览通过、无需烧写或单轴烧写并复检通过；`1` 设备/预检/烧写/
+重启/复检失败；`2` 参数、配置、资源或计划契约错误（未执行烧写）。
+
+2026-12-04 单轴实装记录：`--axis 1 --confirm-version 5.0.18` 执行成功，
+`ALL_SUCCEED_FLAG:T`、Ymodem 完成、退出码 0、重启 57.7s 恢复。首次复检因
+机械臂未使能返回 code 10，脚本退出 1；操作员授权使能后 strict smoke 通过：
+axis 1=`5.0.18`，axis 2..7=`5.0.19`，其余模块未变。详见 §3.10。
+
+## 12. H18 Servo 全轴烧写联调脚本
+
+`scripts/hardware_servo_full_upgrade.py` 直接复用生产 `run_upgrade()`，
+只启用 servo，按 `ServoUpgrader` 的 `1..axis_count` 顺序逐轴烧写；任一轴
+失败立即停止，全部成功后最多重启一次并复检全部轴。它不复制锁、安装、
+重启或复检逻辑。当模块判定为 `READY` 时，生产路径烧写**全部轴**，不做
+同版本跳过；烧写前会强制校验机械臂断使能。
+
+脚本默认读取 `.h18_config.ini`（只启用 servo、目标 `5.0.18`），默认 IP
+`192.168.1.76`。
+
+```bash
+# 1. 只读预览：本地资源、身份、版本、计划与轴清单
+python scripts/hardware_servo_full_upgrade.py --preview-only
+
+# 2. 实际全轴烧写（需操作员显式授权）
+python scripts/hardware_servo_full_upgrade.py \
+    --confirm-version 5.0.18 --allow-full-axis-write --ack-platform-recovery
+
+# 3. 机器可读输出
+python scripts/hardware_servo_full_upgrade.py \
+    --confirm-version 5.0.18 --allow-full-axis-write \
+    --ack-platform-recovery --json
+```
+
+安全前置：
+
+- 实际烧写必须同时提供 `--confirm-version`、`--allow-full-axis-write` 与
+  `--ack-platform-recovery`；缺少任一参数返回 `2`，不连接设备；
+- 烧写前必须断使能：`ControllerFlashTool` 在上传前读取每个关节的使能
+  状态；任一轴使能、状态未知或读取失败都拒绝烧写且不上传文件。预览的
+  `motor-enable-states` 显示 `enabled_axes` 非空时，请在控制器/Studio 中
+  断使能并保持正常可读状态；**不要按急停**，急停会让 `get_servo_version`
+  返回 code 10；
+- 预览必须确认计划只有 servo、目标一致、轴数覆盖设备 `axis_count`，并
+  显示 `axes_to_flash`（固定 1..N）与 `motor-enable-states`；
+- 失败后生产编排停止当前设备，不重试、不继续烧剩余轴、不自动重启；
+  操作员手动重启控制器恢复驱动/服务，仍不行再硬重启（H23）；
+- 重启窗口内需要完成急停释放与**授权使能**（Studio Enable），否则复检会因
+  读版本失败（code 10）而 `FAILED`；工具不会自动使能或运动。
+
+退出码：`0` 预览成功、无需升级或全轴安装并复检成功；`1` 设备/预检/烧写/
+重启/复检失败；`2` 参数、配置、资源或计划契约错误（未执行烧写）。
+
+2026-12-04 两次全轴运行均在第一个选中的轴失败（`ALL_SUCCEED_FLAG:F`，
+约 19s）。项目负责人确认根因是机械臂仍处于使能状态，而非同版本重烧：
+第二次运行已跳过 axis 1，axis 2 的正常降级仍然失败。生产工具推荐用
+“按急停再松开”断使能，但本工具在预检阶段要重新读版本，因此需要**可读的
+断使能状态**（在控制器/Studio 中断使能、保持 state 0；急停 state 4 会让
+`get_servo_version` 返回 code 10）。修复见 v1.52 与 §3.13：移除同版本跳过，
+`ControllerFlashTool` 在上传前强制校验断使能。§3.15 反例确认使能时门禁
+拒绝且零写入；§3.16 以目标 `5.0.19` 完成全轴升级：7 轴全部烧写成功，
+控制器重启，自动复检因使能时机失败、人工复检 7 轴全部 `5.0.19`。

@@ -134,7 +134,9 @@ class UpgradeOrchestrator:
         try:
             verified = self._verification.verify(session, plan)
         except UpgradeError as exc:
-            return self._results.failed_device(ip, exc, started_at=started)
+            # 复检失败时仍要保留已执行的模块结果；否则报告里只剩一个设备级
+            # 错误，无法判断烧写是否已经完成（2026-12-04 H18 实际踩坑）。
+            return self._results.failed_device(ip, exc, modules=modules, started_at=started)
 
         mismatched = [module for module in verified if module.state is ModuleState.FAILED]
         if mismatched:

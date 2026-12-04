@@ -56,8 +56,16 @@ class BaseUpgrader(ABC):
 - 包名模式：`ServoGD32F4*_V{version}_*.bin`；目录 `driver/servo/xarm1305/`。
 - 当前版本：`ret, versions = xarm.get_servo_version(8)`，返回长度 8 的列表，缺失轴为 `'*.*.*'`；实际轴数取 `xarm.axis`（`robot_test_cmd.py:361-372`）。
 - 板号 1-7，逐轴烧写；远端文件名 `uf_servo_app.bin`。
-- 机械臂必须断使能；不满足时阻断。
+- 机械臂必须断使能；`ControllerFlashTool` 在上传任何文件前读取 SDK rich
+  上报的 `motor_enable_states`（0=断使能，1=使能）。任一轴使能、为 `-1`
+  （上报未到）或读取失败都拒绝烧写（`DEVICE_NOT_DISABLED` /
+  `DEVICE_READ_FAILED`）。2026-12-04 真机确认：仍使能时烧写返回
+  `ALL_SUCCEED_FLAG:F`。断使能必须是**可读状态**（state 0，在控制器/
+  Studio 中 motion enable off）；急停 state 4 会让 `get_servo_version`
+  返回 code 10，预检无法读取版本。
 - 版本从文件名 `split('_')[1][1:]` 提取。
+- 模块为 `READY` 时烧写全部轴 1..N，不做同版本跳过；全部轴都等于目标
+  版本时由预检判为 `SKIPPED`，不进入安装阶段。
 
 ### End IO
 

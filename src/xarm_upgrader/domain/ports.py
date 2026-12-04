@@ -31,6 +31,14 @@ class DeviceSession(Protocol):
 
     def read_versions(self) -> DeviceVersions: ...
 
+    def read_motor_enable_states(self) -> tuple[bool, ...]:
+        """读取各关节电机的使能状态；``True`` 表示使能。
+
+        返回顺序固定为轴 1..N。驱动板烧写会停止控制器服务并切换串口驱动，
+        生产要求烧写前机械臂处于**断使能**状态；烧写器用本方法做前置校验。
+        """
+        ...
+
     def read_strict_versions(self) -> DeviceVersions:
         """读取全部版本；任何一项（含 Studio）失败都抛异常。
 

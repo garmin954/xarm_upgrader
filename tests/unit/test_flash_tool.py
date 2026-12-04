@@ -12,8 +12,9 @@ from pathlib import Path
 import pytest
 
 from xarm_upgrader.domain.enums.device import Architecture, ArmModel, ControllerModel
+from xarm_upgrader.domain.enums.errors import ErrorCode
 from xarm_upgrader.domain.enums.modules import UpgradeItemType
-from xarm_upgrader.domain.exceptions import TransferError
+from xarm_upgrader.domain.exceptions import DeviceReadError, TransferError
 from xarm_upgrader.domain.models.commands import RemoteCommandResult
 from xarm_upgrader.domain.models.device import DeviceInfo, DeviceVersions
 from xarm_upgrader.domain.models.packages import Package
@@ -42,8 +43,16 @@ class FakeDevice:
         self.uploads: list[tuple[Path, str]] = []
         self.commands: list[str] = []
         self.fail_upload = False
+        #: 轴 1..N 的使能状态；默认全部断使能（满足烧写前置条件）。
+        self.motor_enable_states: tuple[bool | int, ...] = (False,) * 6
+        self.fail_motor_enable_read = False
         #: 命令片段 -> 返回结果；先匹配先返回。
         self.responses: list[tuple[str, RemoteCommandResult]] = []
+
+    def read_motor_enable_states(self) -> tuple[bool, ...]:
+        if self.fail_motor_enable_read:
+            raise DeviceReadError("motor enable states unavailable", stage="sdk")
+        return tuple(bool(state) for state in self.motor_enable_states)
 
     def upload_file(self, local_path: Path, remote_path: str, *, timeout_s: float) -> None:
         del timeout_s
@@ -336,6 +345,50 @@ def test_empty_board_list_is_rejected(tmp_path: Path) -> None:
 
     assert session.succeeded is False
     assert session.failure_step == "check_boards"
+
+
+def test_enabled_motor_blocks_flash_before_any_upload(tmp_path: Path) -> None:
+    """机械臂未断使能时拒绝烧写，且不上传、不执行任何命令。"""
+    device = FakeDevice()
+    device.motor_enable_states = (False, True, False, False, False, False)
+    tool = _tool(tmp_path)
+
+    session = tool.flash(device, _context(tmp_path), [_board(1, tmp_path)])
+
+    assert session.succeeded is False
+    assert session.failure_step == "check_motor_enable"
+    assert session.error_code is ErrorCode.DEVICE_NOT_DISABLED
+    assert "axes [2]" in (session.reason or "")
+    assert "do not press the emergency stop" in (session.reason or "")
+    assert device.uploads == []
+    assert device.commands == []
+
+
+def test_unknown_motor_enable_state_blocks_flash(tmp_path: Path) -> None:
+    """使能状态读不到时阻断，不能把未知当成断使能。"""
+    device = FakeDevice()
+    device.fail_motor_enable_read = True
+    tool = _tool(tmp_path)
+
+    session = tool.flash(device, _context(tmp_path), [_board(1, tmp_path)])
+
+    assert session.succeeded is False
+    assert session.failure_step == "check_motor_enable"
+    assert session.error_code is ErrorCode.DEVICE_READ_FAILED
+    assert device.uploads == []
+
+
+def test_motor_enable_state_must_cover_every_axis(tmp_path: Path) -> None:
+    device = FakeDevice()
+    device.motor_enable_states = (False, False)
+    tool = _tool(tmp_path)
+
+    session = tool.flash(device, _context(tmp_path), [_board(1, tmp_path)])
+
+    assert session.succeeded is False
+    assert session.failure_step == "check_motor_enable"
+    assert "cover 2 axes" in (session.reason or "")
+    assert device.uploads == []
 
 
 def test_remote_bin_names_match_production(tmp_path: Path) -> None:
