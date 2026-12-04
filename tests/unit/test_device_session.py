@@ -17,7 +17,6 @@
 from __future__ import annotations
 
 import dataclasses
-import os
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -37,9 +36,12 @@ from xarm_upgrader.domain.exceptions import ConnectionError as DeviceConnectionE
 from xarm_upgrader.domain.models.commands import RemoteCommandResult
 from xarm_upgrader.domain.models.device import DeviceInfo, DeviceVersions
 from xarm_upgrader.domain.models.version import Version
+from xarm_upgrader.infrastructure.ssh.credentials import (
+    LEGACY_FIRMWARE_PASSWORD,
+    NEW_FIRMWARE_PASSWORD,
+)
 
 IP = "192.168.1.76"
-PASSWORD = "secret-from-env"
 
 
 def _sdk_factory(sdk: Any = None) -> Any:
@@ -156,8 +158,6 @@ def _options(**overrides: Any) -> SessionOptions:
     values: dict[str, Any] = {
         "ssh_port": 22,
         "username": "uf",
-        "password_env": "XARM_SSH_PASSWORD",
-        "password_env_legacy": "XARM_SSH_PASSWORD_LEGACY",
         "command_timeout_s": 60.0,
         "transfer_timeout_s": 60.0,
         "lock_path": "/run/xarm_upgrade.lock",
@@ -213,7 +213,6 @@ class Harness:
             identity_reader=self._read_identity,
             version_reader=self._read_versions,
             studio_reader=self._read_studio,
-            environ={"XARM_SSH_PASSWORD": PASSWORD, "XARM_SSH_PASSWORD_LEGACY": "legacy"},
             new_firmware_probe=lambda: True,
         )
 
@@ -246,7 +245,7 @@ def test_connect_uses_the_new_firmware_password_when_18330_answers() -> None:
     harness.session.connect(timeout_s=10)
 
     assert harness.transport.connected is True
-    assert harness.transport.password_seen == PASSWORD
+    assert harness.transport.password_seen == NEW_FIRMWARE_PASSWORD
 
 
 def test_connect_uses_the_legacy_password_when_18330_is_silent() -> None:
@@ -259,31 +258,23 @@ def test_connect_uses_the_legacy_password_when_18330_is_silent() -> None:
         identity_reader=harness._read_identity,
         version_reader=harness._read_versions,
         studio_reader=harness._read_studio,
-        environ={"XARM_SSH_PASSWORD": PASSWORD, "XARM_SSH_PASSWORD_LEGACY": "legacy"},
         new_firmware_probe=lambda: False,
     )
     session.connect(timeout_s=10)
 
-    assert harness.transport.password_seen == "legacy"
+    assert harness.transport.password_seen == LEGACY_FIRMWARE_PASSWORD
 
 
-def test_connect_fails_without_the_password_variable() -> None:
+def test_connect_ignores_password_environment_variables(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """密码是固定值；环境里出现同名变量也不得改变选择。"""
+    monkeypatch.setenv("XARM_SSH_PASSWORD", "from-environment")
     harness = Harness()
-    session = Dg1000DeviceSession(
-        ip=IP,
-        options=_options(),
-        transport_factory=lambda: harness.transport,
-        sdk_factory=_sdk_factory(harness.sdk),
-        identity_reader=harness._read_identity,
-        version_reader=harness._read_versions,
-        studio_reader=harness._read_studio,
-        environ={},
-        new_firmware_probe=lambda: True,
-    )
-    with pytest.raises(ConfigurationError) as caught:
-        session.connect(timeout_s=10)
-    assert "XARM_SSH_PASSWORD" in str(caught.value)
-    assert PASSWORD not in str(caught.value)
+
+    harness.session.connect(timeout_s=10)
+
+    assert harness.transport.password_seen == NEW_FIRMWARE_PASSWORD
 
 
 def test_connect_rejects_non_positive_timeout() -> None:
@@ -371,7 +362,6 @@ def test_read_identity_rejects_an_architecture_change() -> None:
         identity_reader=_wrong_architecture,
         version_reader=harness._read_versions,
         studio_reader=harness._read_studio,
-        environ={"XARM_SSH_PASSWORD": PASSWORD},
         new_firmware_probe=lambda: True,
     )
     session.connect(timeout_s=10)
@@ -634,7 +624,8 @@ def test_close_releases_the_lock_and_clears_state() -> None:
 def test_password_is_never_exposed_on_the_session() -> None:
     harness = Harness()
     harness.session.connect(timeout_s=10)
-    assert PASSWORD not in repr(harness.session)
+    assert NEW_FIRMWARE_PASSWORD not in repr(harness.session)
+    assert LEGACY_FIRMWARE_PASSWORD not in repr(harness.session)
     harness.session.close()
 
 
@@ -652,22 +643,9 @@ def test_session_options_validate_required_fields() -> None:
         _options(lock_pid=0)
 
 
-def test_options_default_environ_is_process_env(monkeypatch: pytest.MonkeyPatch) -> None:
-    """未注入 environ 时读取进程环境，而不是内置任何默认密码。"""
-    monkeypatch.setenv("XARM_SSH_PASSWORD", "from-process-env")
-    transport = FakeTransport(outputs={"uname -m": "aarch64\n"})
-    session = Dg1000DeviceSession(
-        ip=IP,
-        options=_options(),
-        transport_factory=lambda: transport,
-        sdk_factory=_sdk_factory(),
-        identity_reader=Harness._read_identity,  # type: ignore[arg-type]
-        studio_reader=lambda: Version.parse("2.8.2"),
-        new_firmware_probe=lambda: True,
-    )
-    session.connect(timeout_s=10)
-    assert transport.password_seen == "from-process-env"
+def test_options_do_not_carry_credentials() -> None:
+    """会话选项只有端口/用户名；密码不在选项里。"""
+    options = _options()
 
-
-def test_default_environ_reads_os_environ() -> None:
-    assert "PATH" in os.environ
+    assert not hasattr(options, "password")
+    assert not hasattr(options, "password_env")

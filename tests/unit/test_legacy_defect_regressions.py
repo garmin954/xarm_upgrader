@@ -329,19 +329,24 @@ def test_unknown_host_keys_are_rejected_by_default() -> None:
 
 
 # ---------------------------------------------------------------------------
-# 6. 硬编码密码 / 凭证
+# 6. 凭据：2026-12-04 项目负责人明确要求改为硬编码固定密码
 # ---------------------------------------------------------------------------
+#
+# 原规则（AGENTS.md 第 12/17 条）禁止任何硬编码密码。当前版本按负责人
+# 决策改为把两代固件的固定密码集中在 credentials.py；本组测试相应收缩为
+# "密码只能出现在那一个模块"，其余防线保持不变。
+
+_CREDENTIALS_MODULE = "infrastructure/ssh/credentials.py"
+_ALLOWED_PASSWORD_NAMES = frozenset({"NEW_FIRMWARE_PASSWORD", "LEGACY_FIRMWARE_PASSWORD"})
 
 
-def test_no_literal_password_is_assigned_or_passed(
+def test_password_literals_are_confined_to_the_credentials_module(
     sources: list[tuple[str, str, ast.Module]],
 ) -> None:
-    """代码中不得出现字面量密码。
+    """只有 ``credentials.py`` 的固定常量可以持有密码字面量。
 
-    检查两类写法：
-    - ``password = "..."`` 之类的赋值；
-    - ``connect(..., password="...")`` 之类的关键字实参。
-    密码只能来自环境变量（``credentials.resolve_password``）。
+    ``password=`` 关键字实参在任何文件里都不允许——密码不能绕过
+    ``resolve_password()`` 直接传给传输层。
     """
     offenders: list[str] = []
     for name, _text, tree in sources:
@@ -351,12 +356,13 @@ def test_no_literal_password_is_assigned_or_passed(
                 and isinstance(node.value, ast.Constant)
                 and isinstance(node.value.value, str)
                 and node.value.value
-                and any(
-                    isinstance(target, ast.Name) and "password" in target.id.lower()
-                    for target in node.targets
-                )
             ):
-                offenders.append(f"{name}:{node.lineno} assignment")
+                for target in node.targets:
+                    if not (isinstance(target, ast.Name) and "password" in target.id.lower()):
+                        continue
+                    allowed = name == _CREDENTIALS_MODULE and target.id in _ALLOWED_PASSWORD_NAMES
+                    if not allowed:
+                        offenders.append(f"{name}:{node.lineno} assignment {target.id}")
             if isinstance(node, ast.Call):
                 for keyword in node.keywords:
                     if (
@@ -367,25 +373,37 @@ def test_no_literal_password_is_assigned_or_passed(
                         and keyword.value.value
                     ):
                         offenders.append(f"{name}:{node.lineno} keyword")
-    assert not offenders, f"hardcoded password literal: {offenders}"
+    assert not offenders, f"hardcoded password literal outside credentials.py: {offenders}"
 
 
-def test_credentials_come_from_environment() -> None:
-    """行为层：密码只从环境变量读取，缺失时抛配置错误。"""
-    from xarm_upgrader.config.models import SshConfig
-    from xarm_upgrader.domain.exceptions import ConfigurationError
-    from xarm_upgrader.infrastructure.ssh.credentials import resolve_password
+def test_password_values_appear_only_in_the_credentials_module(
+    sources: list[tuple[str, str, ast.Module]],
+) -> None:
+    """固定密码的字符串值不得被复制到其它源码文件。"""
+    from xarm_upgrader.infrastructure.ssh import credentials
 
-    ssh = SshConfig()
-    assert (
-        resolve_password(ssh, new_firmware=True, environ={"XARM_SSH_PASSWORD": "from-env"})
-        == "from-env"
+    secrets = (
+        credentials.NEW_FIRMWARE_PASSWORD,
+        credentials.LEGACY_FIRMWARE_PASSWORD,
     )
-    with pytest.raises(ConfigurationError) as caught:
-        resolve_password(ssh, new_firmware=True, environ={})
-    # 错误消息只含变量名，不含任何密码内容
-    assert "XARM_SSH_PASSWORD" in str(caught.value)
-    assert "from-env" not in str(caught.value)
+    for name, text, _tree in sources:
+        if name == _CREDENTIALS_MODULE:
+            continue
+        for secret in secrets:
+            assert secret not in text, f"{name} duplicates a fixed password"
+
+
+def test_credentials_are_fixed_constants() -> None:
+    """行为层：密码只由固件代际决定，不再读取环境变量。"""
+    from xarm_upgrader.infrastructure.ssh.credentials import (
+        LEGACY_FIRMWARE_PASSWORD,
+        NEW_FIRMWARE_PASSWORD,
+        resolve_password,
+    )
+
+    assert resolve_password(new_firmware=True) == NEW_FIRMWARE_PASSWORD
+    assert resolve_password(new_firmware=False) == LEGACY_FIRMWARE_PASSWORD
+    assert NEW_FIRMWARE_PASSWORD != LEGACY_FIRMWARE_PASSWORD
 
 
 # ---------------------------------------------------------------------------

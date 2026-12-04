@@ -3,11 +3,9 @@
 from __future__ import annotations
 
 import socket
-from collections.abc import Iterator
 
 import pytest
 
-from xarm_upgrader.config.models import SshConfig
 from xarm_upgrader.domain.exceptions import ConfigurationError
 from xarm_upgrader.infrastructure.ssh import credentials
 
@@ -78,55 +76,30 @@ def test_probe_requires_positive_timeout() -> None:
         credentials.is_new_firmware("192.168.1.76", timeout_s=0)
 
 
-def test_select_password_env_by_generation() -> None:
-    ssh = SshConfig(
-        password_env="NEW_ENV",
-        password_env_legacy="OLD_ENV",
-    )
-
-    assert credentials.select_password_env(ssh, new_firmware=True) == "NEW_ENV"
-    assert credentials.select_password_env(ssh, new_firmware=False) == "OLD_ENV"
+def test_select_password_by_generation() -> None:
+    assert credentials.select_password(new_firmware=True) == credentials.NEW_FIRMWARE_PASSWORD
+    assert credentials.select_password(new_firmware=False) == credentials.LEGACY_FIRMWARE_PASSWORD
 
 
-def test_resolve_password_reads_matching_env() -> None:
-    ssh = SshConfig(password_env="NEW_ENV", password_env_legacy="OLD_ENV")
-    environ = {"NEW_ENV": "new-secret", "OLD_ENV": "old-secret"}
-
-    assert credentials.resolve_password(ssh, new_firmware=True, environ=environ) == "new-secret"
-    assert credentials.resolve_password(ssh, new_firmware=False, environ=environ) == "old-secret"
+def test_resolve_password_returns_the_fixed_password() -> None:
+    """密码是固定值，不再读取环境变量。"""
+    assert credentials.resolve_password(new_firmware=True) == credentials.NEW_FIRMWARE_PASSWORD
+    assert credentials.resolve_password(new_firmware=False) == credentials.LEGACY_FIRMWARE_PASSWORD
 
 
-def test_resolve_password_reports_missing_env_without_leaking() -> None:
-    """缺少变量时错误只提变量名，不泄露任何密码内容。"""
-    ssh = SshConfig(password_env="NEW_ENV", password_env_legacy="OLD_ENV")
+def test_passwords_are_non_empty_and_distinct() -> None:
+    new = credentials.NEW_FIRMWARE_PASSWORD
+    legacy = credentials.LEGACY_FIRMWARE_PASSWORD
 
-    with pytest.raises(ConfigurationError) as caught:
-        credentials.resolve_password(ssh, new_firmware=True, environ={})
-
-    message = str(caught.value)
-    assert "NEW_ENV" in message
-    assert "new firmware" in message
-    assert "secret" not in message
+    assert new
+    assert legacy
+    assert new != legacy, "两代固件的密码必须不同，避免混用凭据"
 
 
-def test_resolve_password_never_returns_empty_string() -> None:
-    ssh = SshConfig(password_env="NEW_ENV", password_env_legacy="OLD_ENV")
+def test_resolve_password_ignores_the_process_environment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """即使环境里有同名变量，也不得改变固定密码。"""
+    monkeypatch.setenv("XARM_SSH_PASSWORD", "from-environment")
 
-    with pytest.raises(ConfigurationError):
-        credentials.resolve_password(
-            ssh,
-            new_firmware=False,
-            environ={"OLD_ENV": ""},
-        )
-
-
-@pytest.fixture(autouse=True)
-def _reset() -> Iterator[None]:
-    yield
-
-
-def test_default_env_names_are_distinct() -> None:
-    """默认配置下两个环境变量名必须不同，避免混用凭据。"""
-    ssh = SshConfig()
-
-    assert ssh.password_env != ssh.password_env_legacy
+    assert credentials.resolve_password(new_firmware=True) == credentials.NEW_FIRMWARE_PASSWORD

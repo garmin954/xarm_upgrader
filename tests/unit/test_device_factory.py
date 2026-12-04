@@ -31,7 +31,6 @@ def _factory(**overrides: Any) -> Dg1000DeviceFactory:
         "sdk_factory": lambda ip: object(),
         "client_id": "host-a@tester",
         "task_id_factory": lambda: "task-fixed",
-        "environ": {},
     }
     values.update(overrides)
     return Dg1000DeviceFactory(**values)  # type: ignore[arg-type]
@@ -54,7 +53,6 @@ def test_factory_propagates_ssh_and_timeout_settings(app_config: AppConfig) -> N
 
     assert options.ssh_port == app_config.ssh.port
     assert options.username == app_config.ssh.username
-    assert options.password_env == app_config.ssh.password_env
     assert options.command_timeout_s == app_config.common.command_timeout_s
     assert options.transfer_timeout_s == app_config.common.command_timeout_s
 
@@ -91,15 +89,11 @@ def test_pending_factory_still_refuses_explicitly(app_config: AppConfig) -> None
         PendingDeviceFactory().open(IP, config=app_config)
 
 
-def test_factory_does_not_read_environment_for_the_password(
-    app_config: AppConfig,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """工厂只传环境变量名；密码值在 connect() 时才从环境读取。"""
-    monkeypatch.delenv("XARM_SSH_PASSWORD", raising=False)
+def test_factory_never_carries_a_password(app_config: AppConfig) -> None:
+    """工厂只传端口与用户名；密码在 connect() 时由凭据模块选择。"""
     session = _factory().open(IP, config=app_config)
-    # 构造成功说明没有在工厂阶段解析密码
-    assert session._options.password_env == "XARM_SSH_PASSWORD"
+    assert not hasattr(session._options, "password")
+    assert "password" not in repr(session).lower()
 
 
 def test_session_repr_never_contains_the_password(app_config: AppConfig) -> None:
@@ -134,8 +128,6 @@ flash_tool_dir = tools
 [ssh]
 port = 2222
 username = operator
-password_env = CUSTOM_PW
-password_env_legacy = CUSTOM_PW_OLD
 
 [Versions]
 firmware_xarm = 2.8.2
@@ -147,5 +139,4 @@ firmware_xarm = 2.8.2
 
     assert session._options.ssh_port == 2222
     assert session._options.username == "operator"
-    assert session._options.password_env == "CUSTOM_PW"
     assert session._options.command_timeout_s == 33

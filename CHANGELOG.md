@@ -1,5 +1,62 @@
 # CHANGELOG
 
+## v1.40 — 2026-12-04
+
+主题：SSH 密码改为固定值，不再读取环境变量。
+
+> **这是项目负责人的明确决策，有意覆盖 AGENTS.md 第 12 条（不得记录凭证）
+> 与第 17 条（不得移植硬编码密码）。密码现在存在于源码中；对外分发前应先
+> 轮换。边界说明见 `docs/CONFIGURATION.md`。**
+
+### 变更
+
+- `infrastructure/ssh/credentials.py`：`NEW_FIRMWARE_PASSWORD` /
+  `LEGACY_FIRMWARE_PASSWORD` 固定值；`resolve_password(*, new_firmware)` 不再
+  接受 `SshConfig` 或 `environ`；`select_password_env` 改为 `select_password`。
+- `config/models.py`：`SshConfig` 只保留 `port`、`username`。
+- `config/loader.py`：`[ssh]` 只接受 `port`、`username`；`password_env*` 不再
+  被接受；配置仍拒绝 `password` / `secret` / `token` 等键。
+- `devices/dg1000/session.py`、`devices/device_factory.py`：删除 `environ`
+  传递链；`SessionOptions` 不再携带密码相关字段。
+- 守卫调整：`test_legacy_defect_regressions.py` 现在要求密码字面量**只能**
+  出现在 `credentials.py` 的两个 `*_PASSWORD` 常量里；其它源码出现密码值或
+  `password=` 关键字实参仍然失败。
+- 文档：`docs/CONFIGURATION.md`、`docs/TASKS.md`、`docs/REUSE_MAP.md`、
+  `docs/HARDWARE_TESTS.md` 同步。
+
+### 保留的防线
+
+- 密码不进 INI；加载器继续拒绝密码类配置键。
+- 传输层、异常、日志和 `repr(session)` 继续脱敏。
+- 生产源码扫描确认固定密码值只出现在 `credentials.py`。
+
+## v1.39 — 2026-12-04
+
+主题：真机核验执行表与只读联调脚本。
+
+### 变更
+
+- 新增 `docs/HARDWARE_TESTS.md`：H1–H42 真机核验项，按 L0 只读 / L1 写操作 /
+  L2 驱动烧写 / L3 故障注入 / L4 型号矩阵分级，含前置条件、通过判据、
+  阻塞项与逐次记录模板。
+- 新增 `scripts/hardware_smoke.py`：真机只读联调（H1–H5）。只调用
+  `connect` / `read_architecture` / `read_identity` / `read_versions` /
+  `read_strict_versions`，可选 `--plan` 用真实包构建计划。
+- 新增 `tests/unit/test_hardware_smoke.py`（9 例）。
+- `docs/TESTING.md`、`docs/TASKS.md` 增加指向。
+
+### 只读的边界是代码保证的
+
+脚本不调用 `acquire_upgrade_lock`（加锁会在 `/run` 写文件）、不调用
+`upload_file`、`execute_command`、`reboot`、`wait_until_ready`。测试里的
+假会话把全部写接口实现成 `AssertionError`，脚本一旦触碰写路径，测试立即失败。
+
+### 退出码区分
+
+必需项（连接、架构、身份、宽松版本读取）失败返回 `1`；缺 paramiko / xarm
+SDK 等依赖返回 `2`；`--strict` 时 Studio 严格读取失败也计入 `1`。默认把
+Studio 严格读取作为诊断项——它可能只是 Studio 服务未就绪，不应掩盖其余读取结果。
+
 ## v1.38 — 2026-12-04
 
 主题：Phase 5 剩余项 —— 单设备生命周期、批次串行、复检、取消与汇总。

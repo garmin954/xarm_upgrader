@@ -29,6 +29,10 @@
 
 ### 硬件测试
 
+执行表见 `docs/HARDWARE_TESTS.md`（H1–H42）。只读联调可用
+`python scripts/hardware_smoke.py --ip <IP>`；脚本不获取设备锁、不上传、
+不执行命令、不重启。
+
 至少覆盖：
 - XS1305 + DG1000 目标验收组合。
 - 每种驱动板实际硬件版本。

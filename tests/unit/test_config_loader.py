@@ -28,7 +28,6 @@ def test_valid_config_loads_expected_values(config_file: Path, tmp_path: Path) -
     assert config.versions.target_for(UpgradeItemType.SERVO).raw == "5.0.19"
     assert config.ssh.port == 22
     assert config.ssh.username == "uf"
-    assert config.ssh.password_env == "XARM_SSH_PASSWORD"
 
 
 def test_unknown_common_key_rejected(tmp_path: Path) -> None:
@@ -101,12 +100,19 @@ def test_ssh_password_must_not_be_in_ini(tmp_path: Path) -> None:
 
 
 def test_ssh_optional_values_override_defaults(tmp_path: Path) -> None:
-    text = BASE_CONFIG + "\n[ssh]\nport = 2222\nusername = operator\npassword_env = OTHER\n"
+    text = BASE_CONFIG + "\n[ssh]\nport = 2222\nusername = operator\n"
     path = _write(tmp_path, text)
     config = load_config(path)
     assert config.ssh.port == 2222
     assert config.ssh.username == "operator"
-    assert config.ssh.password_env == "OTHER"
+
+
+def test_ssh_password_env_keys_are_no_longer_accepted(tmp_path: Path) -> None:
+    """密码固定在 credentials.py；配置里连变量名都不再接受。"""
+    text = BASE_CONFIG + "\n[ssh]\npassword_env = SOME_ENV\n"
+    path = _write(tmp_path, text)
+    with pytest.raises(ConfigurationError):
+        load_config(path)
 
 
 def test_unknown_version_key_rejected(tmp_path: Path) -> None:

@@ -78,21 +78,17 @@ class Dg1000DeviceFactory:
         sdk_factory: Callable[[str], object] = default_sdk_factory,
         client_id: str | None = None,
         task_id_factory: Callable[[], str] | None = None,
-        environ: dict[str, str] | None = None,
     ) -> None:
         self._transport_factory = transport_factory or _default_transport_factory
         self._sdk_factory = sdk_factory
         self._client_id = client_id
         self._task_id_factory = task_id_factory or (lambda: uuid.uuid4().hex)
-        self._environ = environ
 
     def open(self, ip: str, *, config: AppConfig) -> DeviceSession:
         """构造一个未连接的会话；每次调用都是全新实例。"""
         options = SessionOptions(
             ssh_port=config.ssh.port,
             username=config.ssh.username,
-            password_env=config.ssh.password_env,
-            password_env_legacy=config.ssh.password_env_legacy,
             command_timeout_s=config.common.command_timeout_s,
             transfer_timeout_s=config.common.command_timeout_s,
             client_id=self._client_id or default_client_id(),
@@ -104,7 +100,6 @@ class Dg1000DeviceFactory:
             options=options,
             transport_factory=self._transport_factory,  # type: ignore[arg-type]
             sdk_factory=self._sdk_factory,  # type: ignore[arg-type]
-            environ=self._environ,
         )
 
 

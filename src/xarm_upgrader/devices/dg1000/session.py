@@ -23,7 +23,7 @@ from __future__ import annotations
 import contextlib
 import os
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
@@ -78,12 +78,14 @@ class SdkFactory(Protocol):
 
 @dataclass(frozen=True, slots=True)
 class SessionOptions:
-    """会话的全部可配置项；不含密码值，只含密码所在的环境变量名。"""
+    """会话的全部可配置项。
+
+    密码不在这里：两代固件的固定密码由 ``credentials.resolve_password``
+    按 18330 探测结果选择。
+    """
 
     ssh_port: int = 22
     username: str = "uf"
-    password_env: str = "XARM_SSH_PASSWORD"
-    password_env_legacy: str = "XARM_SSH_PASSWORD_LEGACY"
     command_timeout_s: float = 60.0
     transfer_timeout_s: float = 60.0
     lock_path: str = DEFAULT_LOCK_PATH
@@ -188,7 +190,6 @@ class Dg1000DeviceSession:
         identity_reader: Callable[[XArmSdkAdapter, Architecture], DeviceInfo] | None = None,
         version_reader: Callable[..., VersionReadResult] | None = None,
         studio_reader: Callable[[], Version] | None = None,
-        environ: Mapping[str, str] | None = None,
         new_firmware_probe: Callable[[], bool] | None = None,
         clock: Callable[[], float] = time.monotonic,
         sleep: Callable[[float], None] = time.sleep,
@@ -208,7 +209,6 @@ class Dg1000DeviceSession:
         self._studio_reader = studio_reader or (
             lambda: read_studio_version(ip, timeout_s=options.command_timeout_s)
         )
-        self._environ = environ
         self._probe_new_firmware = new_firmware_probe or (
             lambda: is_new_firmware(ip, timeout_s=min(3.0, options.command_timeout_s))
         )
@@ -261,11 +261,7 @@ class Dg1000DeviceSession:
             )
         self.close()
 
-        password = resolve_password(
-            _ssh_config(self._options),
-            new_firmware=self._probe_new_firmware(),
-            environ=self._environ,
-        )
+        password = resolve_password(new_firmware=self._probe_new_firmware())
         transport = self._transport_factory()
         try:
             transport.connect(
@@ -588,11 +584,7 @@ class Dg1000DeviceSession:
 
     def _probe_ssh(self) -> bool:
         """用一次性 SSH 会话执行 ``true``；不复用失效的旧连接。"""
-        password = resolve_password(
-            _ssh_config(self._options),
-            new_firmware=self._probe_new_firmware(),
-            environ=self._environ,
-        )
+        password = resolve_password(new_firmware=self._probe_new_firmware())
         transport = self._transport_factory()
         try:
             transport.connect(
@@ -677,18 +669,6 @@ def _default_version_reader(
     studio_reader: Callable[[], Version] | None = None,
 ) -> VersionReadResult:
     return Dg1000VersionReader(adapter).read(studio_reader=studio_reader)
-
-
-def _ssh_config(options: SessionOptions) -> Any:
-    """把会话选项转成凭据模块需要的 ``SshConfig`` 形状。"""
-    from xarm_upgrader.config.models import SshConfig
-
-    return SshConfig(
-        port=options.ssh_port,
-        username=options.username,
-        password_env=options.password_env,
-        password_env_legacy=options.password_env_legacy,
-    )
 
 
 def _close_quietly(target: Any) -> None:

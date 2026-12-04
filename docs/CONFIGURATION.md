@@ -30,30 +30,37 @@ pwr_mini = 5.6.11
 
 `retry` 仅用于连接、查询和经确认可安全重试的非破坏性操作。驱动烧写由 `flash_retry` 单独控制，**初版固定为 `0`，加载器对任何非 `0` 值直接报 `ConfigurationError`**；该值不受 `retry` 影响，也不存在软复位/硬复位重试模式。详见 `DRIVER_FLASH.md §7`。
 
-SSH 凭据不写入 INI。建议增加：
+SSH 凭据不写入 INI。配置只保留端口与用户名：
 
 ```ini
 [ssh]
 port = 22
 username = uf
-password_env = XARM_SSH_PASSWORD
-password_env_legacy = XARM_SSH_PASSWORD_LEGACY
 ```
 
-不同固件代际的控制器 SSH 密码不同，因此需要两个环境变量：
+### 密码策略（2026-12-04 负责人决策）
 
-| 场景 | 判定依据 | 使用变量 |
+两代固件的 SSH 密码固定在 `src/xarm_upgrader/infrastructure/ssh/credentials.py`，
+**不再读取环境变量**：
+
+| 场景 | 判定依据 | 密码来源 |
 |---|---|---|
-| 新固件 | 18330 端口发送 `UFACTORY` 后返回非空 | `password_env` |
-| 出厂默认 / 老固件 | 18330 无响应或连接失败 | `password_env_legacy` |
+| 新固件 | 18330 端口发送 `UFACTORY` 后返回非空 | `NEW_FIRMWARE_PASSWORD` |
+| 出厂默认 / 老固件 | 18330 无响应或连接失败 | `LEGACY_FIRMWARE_PASSWORD` |
 
-- 配置里只出现**环境变量名**，密码值由操作员在 shell 环境中设置。
-- 运行时只读探测 18330 决定使用哪一套，探测不发送密码、不做认证。
-- 缺少对应变量时报 `ConfigurationError`，消息只含变量名，不含任何密码内容。
-- 两个变量名必须不同，否则加载器报错。
-- 旧项目 `ssh.py:121` 的硬编码密码不得复制进代码、配置或文档。
+说明与边界：
 
-密码从环境变量读取（或 `getpass` 交互输入），缺失时报 `ConfigurationError`；日志与异常中一律脱敏。
+- 这是项目负责人的**明确决策**，有意覆盖 `AGENTS.md` 第 12 条与第 17 条
+  （原规则禁止记录凭证、禁止硬编码密码）。变更记录见 `CHANGELOG.md`。
+- 密码只允许出现在 `credentials.py`；`tests/unit/test_legacy_defect_regressions.py`
+  会扫描全部生产源码，其它文件出现密码字面量即失败。
+- 配置加载器仍拒绝 `password` / `secret` / `token` 等键，密码不会混进
+  会被分发或提交的配置文件。
+- 传输层、异常、日志与 `repr(session)` 继续脱敏。
+- 若仓库需要对外分发，应先轮换这两组密码，而不是直接发布源码。
+
+旧项目 `ssh.py:121` 的硬编码密码原本禁止移植；本次决策改变了该结论。
+
 
 ## 2. IP 输入
 

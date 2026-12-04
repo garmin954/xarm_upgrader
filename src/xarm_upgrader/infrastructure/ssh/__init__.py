@@ -4,7 +4,7 @@ from xarm_upgrader.infrastructure.ssh.command import CommandRunner, SshCommandRu
 from xarm_upgrader.infrastructure.ssh.credentials import (
     is_new_firmware,
     resolve_password,
-    select_password_env,
+    select_password,
 )
 from xarm_upgrader.infrastructure.ssh.paramiko_transport import ParamikoSshTransport
 from xarm_upgrader.infrastructure.ssh.transport import SshTransport
@@ -16,5 +16,5 @@ __all__ = [
     "SshTransport",
     "is_new_firmware",
     "resolve_password",
-    "select_password_env",
+    "select_password",
 ]

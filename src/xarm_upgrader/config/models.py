@@ -36,21 +36,16 @@ class PathsConfig:
 
 @dataclass(frozen=True, slots=True)
 class SshConfig:
-    """SSH connection settings; the password itself is never stored here.
+    """SSH 连接设置。
 
-    固件代际不同，控制器 SSH 密码也不同：
-
-    * ``password_env``：新固件（18330 端口有 ``UFACTORY`` 服务）；
-    * ``password_env_legacy``：出厂默认 / 老固件。
-
-    运行时探测 18330 选择哪一个。两个变量都只保存**环境变量名**，
-    密码值由操作员在 shell 环境中提供。
+    密码**不在配置里**，也不来自环境变量：两代固件的固定密码集中在
+    ``infrastructure/ssh/credentials.py``。配置只决定端口与用户名。
+    配置加载器仍会拒绝 ``password`` / ``secret`` 等键，防止密码混进
+    会被分发或提交的配置文件。
     """
 
     port: int = 22
     username: str = "uf"
-    password_env: str = "XARM_SSH_PASSWORD"
-    password_env_legacy: str = "XARM_SSH_PASSWORD_LEGACY"
 
 
 @dataclass(frozen=True, slots=True)

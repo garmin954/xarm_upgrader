@@ -38,7 +38,7 @@ _COMMON_KEYS = {
     "log_dir",
 }
 _PATHS_KEYS = {"package_root", "flash_tool_dir"}
-_SSH_KEYS = {"port", "username", "password_env", "password_env_legacy"}
+_SSH_KEYS = {"port", "username"}
 _SSH_FORBIDDEN_KEYS = {"password", "passwd", "pwd", "secret", "token", "private_key"}
 _VERSION_KEYS: dict[UpgradeItemType, str] = {
     UpgradeItemType.FIRMWARE: "firmware_xarm",
@@ -210,28 +210,9 @@ def _load_ssh(parser: configparser.ConfigParser) -> SshConfig:
     section = parser["ssh"]
     port = _parse_int(section.get("port", "22"), "ssh.port", minimum=1, maximum=65535)
     username = section.get("username", "uf").strip()
-    password_env = section.get("password_env", "XARM_SSH_PASSWORD").strip()
-    password_env_legacy = section.get("password_env_legacy", "XARM_SSH_PASSWORD_LEGACY").strip()
     if not username:
         raise ConfigurationError("ssh.username must not be empty", stage="configuration")
-    if not password_env:
-        raise ConfigurationError("ssh.password_env must not be empty", stage="configuration")
-    if not password_env_legacy:
-        raise ConfigurationError(
-            "ssh.password_env_legacy must not be empty",
-            stage="configuration",
-        )
-    if password_env == password_env_legacy:
-        raise ConfigurationError(
-            "ssh.password_env and ssh.password_env_legacy must be different",
-            stage="configuration",
-        )
-    return SshConfig(
-        port=port,
-        username=username,
-        password_env=password_env,
-        password_env_legacy=password_env_legacy,
-    )
+    return SshConfig(port=port, username=username)
 
 
 def _load_versions(

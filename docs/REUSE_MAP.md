@@ -46,6 +46,7 @@
 1. `upload()` 第 256/291/296 行直接向 `GLOBAL.Config.report_que` 推 GUI 消息 → 改为返回结果 + 可选进度回调。
 2. 第 162-164 行 host key 冲突时**删除用户 `~/.ssh/known_hosts`** → 改为 `RejectPolicy` 或专用 known_hosts 文件，冲突直接报错。
 3. 第 121 行硬编码 ARM 控制器默认密码 → 不得复制进代码或文档；改为配置项 / 环境变量 / `getpass`，日志脱敏。
+   - **2026-12-04 决策变更**：项目负责人明确要求改为固定密码，两代固件的密码集中放在 `infrastructure/ssh/credentials.py`，不再读取环境变量。该决策有意覆盖 AGENTS.md 第 12/17 条；边界与影响见 `docs/CONFIGURATION.md`。
 4. 第 85-109 行 `is_new_password()` 用 TCP 18330 端口探 `UFACTORY` 来区分 ARM/x86 并**顺带切换密码** → 架构探测与认证解耦：架构用 `uname -m`（见 §4），密码只来自配置。
 5. `AutoAddPolicy` + `load_system_host_keys` 并用 → 二选一，批量场景建议首次指纹固定。
 

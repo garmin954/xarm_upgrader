@@ -27,6 +27,8 @@
 
 交付：`docs/protocol-confirmation.md`、协议样本、`flash.py` 阅读记录和剩余待确认项清单。
 
+**真机核验执行表：`docs/HARDWARE_TESTS.md`**（H1–H42，按只读 / 写操作 / 驱动烧写 / 故障注入 / 型号矩阵分级）。只读联调脚本 `scripts/hardware_smoke.py` 覆盖 H1–H5，不获取设备锁、不写设备。
+
 ## Phase 1：工程骨架
 
 - [x] 建立 src layout、pyproject、依赖和质量工具。
@@ -112,7 +114,7 @@
     - 无超时（`ssh.py:212`）：AST 扫描全部 `execute_command` / `upload_file` / `execute` / `upload` 调用必须带 `timeout_s`；`scripts/` 下的 `subprocess.run/Popen/call` 必须带 `timeout`（`check.py` 例外，由 CI 超时控制）。
     - 框架耦合：`GLOBAL` / `gen.coroutine` / `report_que` / `distutils` 不得出现在代码标识符、导入、装饰器中（注释与 docstring 的说明性提及允许）。
     - `known_hosts` 删除（`ssh.py:162-164`）：AST 检查 `remove/unlink/rmtree` 的实参不含 `known_hosts`；行为检查默认 `RejectPolicy`、仅显式开启才 `AutoAddPolicy`。
-    - 硬编码密码（`ssh.py:121`）：AST 检查 `password` 字样赋值或关键字实参不得是字符串字面量；行为检查密码只来自环境变量，缺失时抛 `ConfigurationError` 且消息只含变量名。
+    - 硬编码密码（`ssh.py:121`）：**2026-12-04 负责人决策改为固定密码**，集中放在 `infrastructure/ssh/credentials.py`。守卫改为：只有该模块的两个 `*_PASSWORD` 常量允许字面量；其它源码出现密码字面量、或任何 `password=` 关键字实参都失败；另有测试确认密码值未被复制到其它源码。
     - `echo '<脚本>' > file`（`firmware.py:306`、`remote_cmd.py:458`）：AST 检查字符串常量（排除 docstring）不含 `echo '` + `>` 组合；行为检查脚本经 `upload_file` 上传。
   - **守卫有效性已验证**：临时向源码注入 5 类违规（`GLOBAL` 单例、`distutils` 导入、无超时远程调用、`json.loads(encoding=)`、回滚缺逗号），守卫测试全部失败；还原后全部通过。
   - 期间修正了自己写出的一处测试缺陷：早期版本用 `Path(".")` 做 Studio 安装，测试在仓库根目录落下 `xarmstudio-aarch64-2.8.2.tar.gz`；已改为 `tmp_path` 并清理了残留文件。
