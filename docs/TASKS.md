@@ -88,7 +88,7 @@
   - 返回的 `Package` 带 `sha256` 与 `size_bytes`（SHA256 仅用于报告留痕，不作内容校验）。
   - 顺带把 `upgrades/package_rules.py` 的 `_validate_readable_package` 公开为 `validate_readable_package`，供驱动规则复用；并把 `tests/support.py` 与 `test_package_rules.py` 中 `end_io/xarm1350` 笔误改为文档规定的 `xarm1305`。
   - 新增 `tests/unit/test_driver_package_rules.py`（32 例）。用仓库真实样本跑通四类选包（关节 5.0.19 / 末端 3.1.7 / 安全 5.6.15 / 电源 5.6.11）。
-  - **注意**：本仓库 `packages/driver/power/mini_controller/xArmPwrApp_V5.6.11_debug_20250703.bin`（62,272 B，SHA256 `2ab45a8a...`）与生产工具目录同名文件（62,280 B，SHA256 `5c202c5d...`）**不一致**；其余三类与生产完全一致。差异原因未确认，交付前须换用生产原件。见 `docs/protocol-confirmation.md §8.6`。
+  - **驱动 BIN 与生产原件比对（2026-12-03 复核）**：四类样本逐一重算 SHA256，**全部与生产工具同名原件一致**（关节 `720178fd...`、末端 `e628715e...`、安全 `c88abebf...`、电源 `5c202c5d...`）。此前记录的"电源包不一致"已确认不成立并更正，见 `docs/protocol-confirmation.md §8.6` 的更正记录。
 - [x] `serial/crc16.py`：复用 `crc_modbus`。
   - 2026-12-03 完成：`infrastructure/serial/crc16.py` 保留逐位实现（poly `0xA001`、init `0xFFFF`、反射、低字节先发），补齐 docstring 说明来源与验证方式。
   - **等价性验证**：直接加载旧项目 `handlers/fittings/common_modules/crc16.py` 的真实函数，与本实现比对——全部 256 个单字节输入、全部 65,536 个双字节输入、以及 0/1/2/5/7/13/64/257/1024 字节样本，**零差异**；空输入两边都是 `ffff`。
@@ -136,14 +136,41 @@
   - **18330 交叉校验是单向的**：有响应 = 新固件 = ARM 控制器，若此时 `uname -m` 报 x86_64 则阻断；但**无响应不能反推为 x86**（老固件的 ARM 控制器同样没有该服务）。测试覆盖了这两种方向。
   - `ensure_supported_architecture()` 显式拒绝 x86：初版只实现 ARM 路径。新增 `tests/unit/test_dg1000_architecture.py`（23 例）。
 - [x] 实现版本解析和 major 策略（Phase 1.5 已完成：`domain/models/version.py`、`domain/policies/version_policy.py`、`upgrades/drivers/package_rules.py`）。
-- [ ] 实现 PackageResolver 与包校验。
+- [x] 实现 PackageResolver 与包校验。
+  - 2026-12-03 完成：新增 `upgrades/resolver.py`（`PackageResolver` / `ResolvedPackage`）、`upgrades/firmware/package.py`（固件包结构校验）。此前散落三处的选包入口收敛为一个类：驱动板复用 `find_unique_board_package`，固件/Studio 补上**内容校验**（此前只有文件名匹配）。
+  - **解析顺序**：目标版本可解析 → 目录存在 → 包唯一匹配（零个/多个都拒绝）→ 可读非空 → 内容与设备/版本一致 → 计算 SHA256 与大小。任一失败立即抛异常，不做部分成功。
+  - **固件包校验**（移植 `robot_test_cmd.py:64-98`）：必须含 `xarmcontroller/` 目录、`xarmcontroller/version.txt`，以及该机型的控制器二进制三选一（`xarm{axis}-type{type}-controller` → `xarm{axis}-controller` → `xArmController`，顺序与安装脚本判定一致）。`version.txt` 实测形如 `v2.8.2`，只剥离单个 `v` 前缀后严格解析，不做"取前三个数字"的修补。
+  - **与旧代码的三处差异**：① 旧代码在 `device_type` 缺失时按 `robot_type` 字符串猜（`xArm5`→5、`Lite6`→9、`850`→12）→ 改为缺失即拒绝；② 旧代码 `tarfile.open(path,'r')` 只支持未压缩 tar → 改用 `r:*` 与 `tar -xhf` 行为一致；③ 旧代码**不校验包内版本** → 新增 `version.txt` 与目标版本比对，能发现"同名不同内容"。
+  - **预检接入**：`PreflightService.validate_local_resources()` 现在对固件/Studio 做内容校验（本地可判定，与设备无关）；驱动板包需要机型/控制器 SN/当前版本，留到设备连接后的 `PackageResolver`。校验通过**不产生警告**——正常结果不该混进 warnings。
+  - 新增 `tests/unit/test_package_resolver.py`（24 例），含 3 例读取仓库真实固件/Studio 包的结构校验。真实包验证：固件 19,476,480 B、Studio 171,549,861 B、四类驱动 BIN 全部解析成功。
+  - **修正一个错误结论**：本轮复核发现此前记录的"电源 BIN 与生产原件不一致"**不成立**——四类驱动 BIN 全部与生产原件同哈希。已在 `docs/protocol-confirmation.md §8.6`、`docs/TASKS.md`、`CHANGELOG.md` 保留更正记录。
+  - **测试夹具修正**：`tests/support.py` 的固件/Studio 包原先只写 `b"x"`，预检开始校验内容后失败。改为生成结构完整的真实格式包；这不是代码 bug，是夹具偷懒。
 - [x] 实现设备锁协议。
   - 2026-12-03 完成：`devices/lock.py`。`LockRecord` 记录 `pid` / `started_at` / `client_id` / `task_id`；`evaluate_lock()` 是纯函数，按"锁不存在 → 可获取 / 内容不可解析 → 拒绝 / 持有进程存活 → 拒绝 / 持有进程已退出 → `STALE` 不自动清除"四态判定。
   - **四处保守决定**：① 内容损坏时拒绝而不删（无法识别持有者时删除等于替别人做决定）；② `STALE` 也抛 `DeviceBusyError`，清锁需要人工确认设备状态；③ `release()` 比对 PID 与任务 ID，锁被他人接管时拒绝删除；④ 判定 `UNREADABLE` 时不调用 `is_pid_alive`，避免对未知内容做任何探测。
   - **锁内容经 SFTP 上传**（注入的 `write_text` 回调），不用 `printf '%s' '<json>' > file`——初始版本我确实这么写了，`client_id` 含单引号就会破坏命令，属 AGENTS.md 第 17 条禁止的同类写法，已改。先写 `.tmp` 再 `mv`，中途断开不会留下半截 JSON 被误当"锁不存在"。
   - 新增 `tests/unit/test_device_lock.py`（31 例），含"锁内容含 `'; rm -rf /` 时命令里不出现该内容"的回归用例。
+- [x] 实现 `PreflightService.build_plan()`（原为 `UpgradeNotImplementedError` 占位）。
+  - 2026-12-03 完成：`application/preflight_service.py`。流程：连接 → 读架构（只接受 aarch64）→ 读身份（校验架构/IP 与会话一致）→ 读六类版本 → 按固定顺序逐模块判定 → 解析唯一包 → 汇总 `requires_reboot`。
+  - **旧项目没有"计划"这一层**：它由 UI 勾选直接驱动六个独立分支（`robot_test_cmd.py:240-337`、`894-932`），从未生成可审查的计划对象。因此 `build_plan` 是**重写**，不是移植；但每一步的判定依据都落在已移植的模块上（`assess_version`、`PackageResolver`、`canonical_order`）。
+  - **目标版本只来自配置**（`request.config.target_for`），不从包名反推。包名只能用来查找包，不能定义"目标"。
+  - **模块顺序在计划层重新 `canonical_order` 一次**，不信任上游：`AppConfig` 是公开模型，调用方可能绕过配置加载器直接构造它。测试覆盖"直接构造逆序 items"与"直接构造重复 items"两条路径。
+  - **Servo 逐轴判定**：轴数由 `device.axis_count` 决定，`versions.servo` 长度不符即阻断（`*.*.*` 不代表"该轴不存在"）。任一轴跨 major 即阻断；只有**所有轴**都等于目标才 SKIPPED。轴版本不一致时 `current_version` 保持 `None`，避免报告里出现"整个模块是一个版本"的假象；逐轴值放在新增的 `UpgradeItem.axis_versions`。
+  - **已达标模块不解析包**：SKIPPED 的模块不为它计算 171 MB Studio 包的 SHA256。
+  - **正常结果不写 warnings**：包结构信息（"包里有 3 个成员"、"选中哪个控制器二进制"）放进新增的 `UpgradePlan.notes`。把正常信息混进 warnings 会训练操作员忽略真正的警告。
+  - **不获取设备锁**：锁保护写操作阶段，计划阶段只读。
+  - 新增 `tests/mocks/device_session.py`（`ReadOnlyDeviceSession`）：所有写操作（上传/命令/重启/加锁）立即 `AssertionError`，把"不执行写操作"变成可执行断言而非人工检查。
+  - 新增 `tests/unit/test_build_plan.py`（25 例）。
 
-验收：可对 Mock 设备生成完整 UpgradePlan，不执行写操作。
+验收记录（2026-12-03）：
+
+- Phase 2 全部 6 个条目完成，验收项"可对 Mock 设备生成完整 UpgradePlan，不执行写操作"达成：
+  `test_plan_building_performs_reads_only` 断言会话调用序列恰为
+  `connect → read_architecture → read_identity → read_versions`，任何写调用都会让替身直接抛错。
+- `python scripts/check.py` → `555 passed`，ruff/format/mypy 全部通过。
+- 本次仍未连接真实设备，未执行任何写操作。
+
+**范围提示（未列为 Phase 2 条目）**：`DeviceSession` 目前只有协议与 Mock 替身，尚无连接 SSH/SDK 的具体实现（`devices/device_factory.py` 仍是 `PendingDeviceFactory`）。它不属于 Phase 2 的验收范围，但是 Phase 3/5 的前置：`DeviceUpgradeRunner`、`UpgradeOrchestrator`、`VerificationService` 都要求一个真实会话。建议作为 Phase 3 的第一项处理。
 
 ## Phase 3：非驱动模块
 

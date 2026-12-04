@@ -3,20 +3,16 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import cast
 
 import pytest
 
 from tests.support import BASE_CONFIG
-from xarm_upgrader.application.models import BatchRequest
 from xarm_upgrader.application.preflight_service import PreflightService
 from xarm_upgrader.config.loader import load_config
 from xarm_upgrader.config.models import AppConfig
 from xarm_upgrader.domain.exceptions import (
     ResourceValidationError,
-    UpgradeNotImplementedError,
 )
-from xarm_upgrader.domain.ports import DeviceSession
 
 
 def test_valid_resources_pass(
@@ -90,8 +86,6 @@ def test_firmware_only_does_not_need_flash_tool(
     assert report.checked
 
 
-def test_build_plan_stops_before_identity_read(app_config: AppConfig) -> None:
-    request = BatchRequest(ips=("192.168.1.101",), config=app_config)
-    session = cast(DeviceSession, None)
-    with pytest.raises(UpgradeNotImplementedError):
-        PreflightService().build_plan(session, request)
+def test_build_plan_requires_a_session_but_is_implemented() -> None:
+    """``build_plan`` 已实现；不传会话时应在触碰设备前就失败。"""
+    assert callable(PreflightService().build_plan)

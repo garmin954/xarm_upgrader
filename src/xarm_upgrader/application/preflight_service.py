@@ -9,13 +9,23 @@ from pathlib import Path
 
 from xarm_upgrader.application.models import BatchRequest
 from xarm_upgrader.config.models import AppConfig
+from xarm_upgrader.devices.dg1000.architecture import ensure_supported_architecture
+from xarm_upgrader.domain.enums.device import Architecture
 from xarm_upgrader.domain.enums.modules import UpgradeItemType
+from xarm_upgrader.domain.enums.states import ModuleState
+from xarm_upgrader.domain.enums.version import VersionDecision
 from xarm_upgrader.domain.exceptions import (
+    ArchitectureMismatchError,
+    DeviceIdentityError,
+    DeviceReadError,
     ResourceValidationError,
-    UpgradeNotImplementedError,
+    VersionPolicyError,
 )
-from xarm_upgrader.domain.models.upgrade import UpgradePlan
+from xarm_upgrader.domain.models.device import DeviceInfo, DeviceVersions
+from xarm_upgrader.domain.models.upgrade import UpgradeItem, UpgradePlan
 from xarm_upgrader.domain.models.version import Version
+from xarm_upgrader.domain.policies.ordering import canonical_order
+from xarm_upgrader.domain.policies.version_policy import assess_version
 from xarm_upgrader.domain.ports import DeviceSession
 from xarm_upgrader.upgrades.drivers.package_rules import driver_package_directory
 from xarm_upgrader.upgrades.firmware.package import read_declared_version
@@ -24,6 +34,7 @@ from xarm_upgrader.upgrades.package_rules import (
     package_directory,
     parse_package_filename,
 )
+from xarm_upgrader.upgrades.resolver import PackageResolver
 from xarm_upgrader.upgrades.studio.package import read_package_info
 
 _DRIVER_ITEMS = frozenset(
@@ -119,12 +130,224 @@ class PreflightService:
         )
 
     def build_plan(self, session: DeviceSession, request: BatchRequest) -> UpgradePlan:
-        """Read identity/versions and create a plan; implemented in Phase 2."""
-        raise UpgradeNotImplementedError(
-            "device preflight and plan construction are not implemented in the "
-            "Phase 1 skeleton; no identity or version data has been read",
-            stage="preflight",
+        """读取设备身份与版本，构建完整计划；**此方法不执行任何写操作**。
+
+        顺序（任一失败立即抛异常，不继续）：
+
+        1. 连接设备；
+        2. 读架构 → 初版只接受 aarch64；
+        3. 读身份，并要求身份快照里的架构与第 2 步一致（两处独立读取，
+           不一致说明设备状态自相矛盾）；
+        4. 读六类版本；
+        5. 按固定顺序逐模块判定 → 解析唯一包；
+        6. 汇总 ``requires_reboot``。
+
+        计划里的目标版本全部来自配置（``request.config.target_for``），
+        不从包名反推——包名只能用来**查找**包，不能定义"目标"。
+
+        模块顺序在这里重新用 ``canonical_order`` 规范化一次，不信任上游：
+        ``AppConfig`` 是公开模型，调用方可能绕过配置加载器直接构造它。
+
+        设备锁不在这里获取：锁保护的是写操作阶段，锁只在计划构建成功、
+        准备进入写操作之前才获取。
+        """
+        config = request.config
+        session.connect(timeout_s=config.common.connect_timeout_s)
+
+        architecture = ensure_supported_architecture(session.read_architecture())
+        device = session.read_identity()
+        _ensure_identity_matches_session(
+            device,
+            architecture=architecture,
+            ip=session.ip,
         )
+        versions = session.read_versions()
+
+        resolver = PackageResolver()
+        items: list[UpgradeItem] = []
+        notes: list[str] = []
+
+        for item in canonical_order(config.common.enabled_items):
+            target = config.target_for(item)
+            planned = _plan_item(
+                item,
+                target,
+                device=device,
+                versions=versions,
+                config=config,
+                resolver=resolver,
+                notes=notes,
+            )
+            items.append(planned)
+
+        requires_reboot = any(item.state is ModuleState.READY for item in items)
+        return UpgradePlan(
+            device=device,
+            items=tuple(items),
+            requires_reboot=requires_reboot,
+            notes=tuple(notes),
+        )
+
+
+def _ensure_identity_matches_session(
+    device: DeviceInfo,
+    *,
+    architecture: Architecture,
+    ip: str,
+) -> None:
+    """身份快照必须与本次会话的独立读取结果一致。
+
+    架构有两个来源：SSH ``uname -m``（主依据）与 SDK 连接后的设备快照。
+    两者不一致说明设备状态自相矛盾（连错设备、或读到缓存），不能任选其一
+    继续——选错会导致传错架构的包。
+
+    IP 同理：会话连的是 ``ip``，身份里的 IP 必须就是它。不一致意味着
+    读到了别的设备的数据。
+    """
+    if device.architecture is not architecture:
+        raise ArchitectureMismatchError(
+            f"uname -m reports {architecture.value} but the device identity "
+            f"reports {device.architecture.value}; refusing to build a plan",
+            stage="identity",
+        )
+    if not device.ip or not device.ip.strip():
+        raise DeviceIdentityError("device identity has an empty IP", stage="identity")
+    if device.ip != ip:
+        raise DeviceIdentityError(
+            f"device identity IP {device.ip!r} does not match the session IP {ip!r}",
+            stage="identity",
+        )
+
+
+def _plan_item(
+    item: UpgradeItemType,
+    target: Version,
+    *,
+    device: DeviceInfo,
+    versions: DeviceVersions,
+    config: AppConfig,
+    resolver: PackageResolver,
+    notes: list[str],
+) -> UpgradeItem:
+    """判定单个模块：SKIPPED 或 READY（附带唯一包）。
+
+    ``notes`` 收集审计信息（如"包里哪个二进制被选中"），不是警告——正常
+    结果不该混进 warnings。
+    """
+    if item is UpgradeItemType.SERVO:
+        return _plan_servo(
+            target,
+            device=device,
+            versions=versions,
+            config=config,
+            resolver=resolver,
+            notes=notes,
+        )
+
+    current = versions.single_item_version(item)
+    if current is None:
+        raise DeviceReadError(
+            f"{item.value} version could not be read from the device",
+            stage=item.value,
+        )
+    assessment = assess_version(current, target)
+    if assessment.decision is VersionDecision.BLOCK:
+        raise VersionPolicyError(
+            f"{item.value}: {assessment.reason}",
+            stage=item.value,
+        )
+    if assessment.decision is VersionDecision.SKIP:
+        return UpgradeItem(
+            item=item,
+            target_version=target,
+            current_version=current,
+            state=ModuleState.SKIPPED,
+        )
+
+    resolved = resolver.resolve(
+        item,
+        target,
+        device=device,
+        versions=versions,
+        package_root=config.paths.package_root,
+    )
+    notes.extend(f"{item.value}: {note}" for note in resolved.notes)
+    return UpgradeItem(
+        item=item,
+        target_version=target,
+        current_version=current,
+        package=resolved.package,
+        state=ModuleState.READY,
+    )
+
+
+def _plan_servo(
+    target: Version,
+    *,
+    device: DeviceInfo,
+    versions: DeviceVersions,
+    config: AppConfig,
+    resolver: PackageResolver,
+    notes: list[str],
+) -> UpgradeItem:
+    """Servo 是多轴模块，必须逐轴判定，不能只看一个代表值。
+
+    ``get_servo_version(8)`` 的返回里 ``'*.*.*'`` 不代表"该轴不存在"，
+    所以轴数由 ``device.axis_count`` 决定，缺失的轴直接阻断（适配器已保证
+    每一轴都读取成功才会构造出 ``AxisVersion``）。
+    """
+    axis_versions = versions.servo
+    if len(axis_versions) != device.axis_count:
+        raise DeviceReadError(
+            f"servo versions cover {len(axis_versions)} axes but the device reports "
+            f"{device.axis_count}; refusing to plan a partial servo upgrade",
+            stage=UpgradeItemType.SERVO.value,
+        )
+    if not axis_versions:
+        raise DeviceReadError(
+            "servo versions are unavailable; refusing to plan a servo upgrade",
+            stage=UpgradeItemType.SERVO.value,
+        )
+
+    decisions = [(axis, assess_version(axis.version, target)) for axis in axis_versions]
+    for axis, assessment in decisions:
+        if assessment.decision is VersionDecision.BLOCK:
+            raise VersionPolicyError(
+                f"servo axis {axis.axis}: {assessment.reason}",
+                stage=UpgradeItemType.SERVO.value,
+            )
+
+    all_skip = all(assessment.decision is VersionDecision.SKIP for _, assessment in decisions)
+    representative = (
+        axis_versions[0].version
+        if len({axis.version.triple for axis in axis_versions}) == 1
+        else None
+    )
+    if all_skip:
+        return UpgradeItem(
+            item=UpgradeItemType.SERVO,
+            target_version=target,
+            current_version=representative,
+            state=ModuleState.SKIPPED,
+            axis_versions=axis_versions,
+        )
+
+    resolved = resolver.resolve(
+        UpgradeItemType.SERVO,
+        target,
+        device=device,
+        versions=versions,
+        package_root=config.paths.package_root,
+    )
+    notes.extend(f"servo: {note}" for note in resolved.notes)
+    return UpgradeItem(
+        item=UpgradeItemType.SERVO,
+        target_version=target,
+        current_version=representative,
+        package=resolved.package,
+        state=ModuleState.READY,
+        axis_versions=axis_versions,
+    )
 
 
 def _ensure_directory(path: Path, label: str) -> None:

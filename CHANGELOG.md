@@ -1,5 +1,152 @@
 # CHANGELOG
 
+## v1.33 — 2026-12-03
+
+主题：Phase 2 第四项 —— `PreflightService.build_plan()`，Phase 2 收尾。
+
+### 变更
+
+- `application/preflight_service.py`：`build_plan()` 由占位实现改为真实实现。
+- `domain/models/upgrade.py`：`UpgradeItem` 新增 `axis_versions`；`UpgradePlan` 新增 `notes`。
+- 新增 `tests/mocks/device_session.py`：`ReadOnlyDeviceSession`，写操作即断言失败。
+- 新增 `tests/unit/test_build_plan.py`（25 例）。
+
+### 流程
+
+```text
+connect → read_architecture → read_identity → read_versions
+        → 逐模块判定（固定顺序）→ 解析唯一包 → requires_reboot
+```
+
+* 架构只接受 aarch64；身份快照里的架构与 IP 必须与本次会话一致。
+* 目标版本全部来自配置，不从包名反推。
+* 模块顺序在计划层用 `canonical_order` 再规范化一次——`AppConfig` 是公开模型，
+  调用方可能绕过配置加载器直接构造它。
+* **不获取设备锁**：锁保护写操作阶段，计划阶段只读。
+
+### 为什么这是重写而不是移植
+
+旧项目没有"计划"这一层。它由 UI 勾选直接驱动六个独立分支
+（`robot_test_cmd.py:240-337`、`894-932`），从未生成可审查的计划对象，
+也没有"先构建、后执行"的边界。`build_plan` 是新增的能力；但每个判定依据
+（`assess_version`、`PackageResolver`、`canonical_order`）都落在已移植的模块上。
+
+### Servo 多轴
+
+* 轴数由 `device.axis_count` 决定；`versions.servo` 长度不符即阻断。
+  `'*.*.*'` 不代表"该轴不存在"（实机急停时也返回该值）。
+* 任一轴跨 major 即阻断；只有**所有轴**都等于目标才 SKIPPED。
+* 轴版本不一致时 `current_version` 保持 `None`，逐轴值放 `axis_versions`。
+  让 `current_version` 显示"某个轴的值"，会在报告里造成"整个模块是一个版本"的假象。
+
+### 正常结果不写 warnings
+
+包结构信息（"包里有 3 个成员"、"选中哪个控制器二进制"）写入新增的
+`UpgradePlan.notes`，而不是 `warnings`。这条规则上一项刚确立过一次
+（预检成功消息不该出现在 warnings 里），这里保持一致：warnings 必须是
+操作员真正需要看的东西，否则会被学会忽略。
+
+### 只读性变成可执行断言
+
+`ReadOnlyDeviceSession` 把上传、命令、重启、加锁全部实现为立即
+`AssertionError`。`test_plan_building_performs_reads_only` 断言调用序列恰为
+`connect → read_architecture → read_identity → read_versions`。
+"不执行写操作"因此不再依赖人工检查。
+
+### 发现的一处自身问题
+
+初版 `build_plan` 直接遍历 `config.common.enabled_items`，默认它已被配置加载器
+排序。但 `AppConfig` 是公开 dataclass，调用方可以直接构造逆序甚至重复的
+`items`，从而绕过 `canonical_order`。已改为在计划层重新规范化，并补两条测试
+（直接构造逆序、直接构造重复项——后者必须抛 `ConfigurationError`）。
+
+### 范围提示
+
+`DeviceSession` 仍只有协议与 Mock 替身，`devices/device_factory.py` 还是
+`PendingDeviceFactory`。它不在 Phase 2 验收范围内，但 Phase 3/5 的
+`DeviceUpgradeRunner` / `UpgradeOrchestrator` / `VerificationService` 都需要真实会话，
+建议作为 Phase 3 第一项。
+
+### 测试
+
+```text
+python scripts/check.py
+555 passed
+ruff / format / mypy 全部通过
+```
+
+## v1.32 — 2026-12-03
+
+主题：Phase 2 第三项 —— PackageResolver 与包校验。
+
+### 变更
+
+- 新增 `upgrades/resolver.py`：`PackageResolver` / `ResolvedPackage`，统一六类模块的选包入口。
+- 新增 `upgrades/firmware/package.py`：固件包结构校验（此前只有文件名匹配）。
+- `application/preflight_service.py`：`--check` 现在校验固件/Studio 包内容。
+- 新增 `tests/unit/test_package_resolver.py`（24 例，含 3 例真实包校验）。
+- `tests/support.py` / `tests/conftest.py`：夹具改为生成结构完整的真实格式包。
+
+### 解析顺序
+
+目标版本可解析 → 目录存在 → 包唯一匹配（零个/多个都拒绝）→ 可读非空 →
+内容与设备/版本一致 → 计算 SHA256 与大小。任一失败立即抛异常。
+
+### 固件包校验
+
+必须含 `xarmcontroller/` 目录、`xarmcontroller/version.txt`，以及该机型的控制器
+二进制三选一（顺序与安装脚本判定一致）：
+
+```text
+xarmcontroller/xarm{axis}-type{type}-controller
+xarmcontroller/xarm{axis}-controller
+xarmcontroller/xArmController
+```
+
+`version.txt` 实测形如 `v2.8.2`，只剥离单个 `v` 前缀后严格解析。
+
+### 与旧代码的三处差异
+
+1. 旧代码在 `device_type` 缺失时按 `robot_type` 字符串猜（`xArm5`→5、`Lite6`→9、
+   `850`→12）→ 改为缺失即拒绝。
+2. 旧代码 `tarfile.open(path,'r')` 只支持未压缩 tar → 改用 `r:*`，与 `tar -xhf` 一致。
+3. 旧代码**不校验包内版本** → 新增 `version.txt` 与目标版本比对，可发现"同名不同内容"。
+
+### 更正一个错误结论
+
+此前记录的"电源 BIN 与生产原件不一致（62,272 B / `2ab45a8a...`）"**不成立**。
+本轮逐一重算四类驱动 BIN 的 SHA256，全部与生产工具同名原件一致
+（关节 `720178fd...`、末端 `e628715e...`、安全 `c88abebf...`、电源 `5c202c5d...`）。
+
+初版读数来自一次中途状态（期间对 `packages/driver/end_io/` 做过目录改名），无法复现。
+更正记录保留在 `docs/protocol-confirmation.md §8.6`，附一条教训：**哈希比对必须能复现**，
+单次读数不足以支撑"发现缺陷"的结论。
+
+### 测试夹具修正
+
+`tests/support.py` 的固件/Studio 包原先只写 `b"x"`。预检开始校验内容后这些夹具失效。
+改为生成结构完整的真实格式包——这不是代码 bug，是夹具偷懒；用占位字节当包会让
+"代码看起来有 bug"。
+
+### 更新文件
+
+- `src/xarm_upgrader/upgrades/resolver.py`（新增）
+- `src/xarm_upgrader/upgrades/firmware/package.py`（新增）
+- `src/xarm_upgrader/application/preflight_service.py`
+- `tests/unit/test_package_resolver.py`（新增）
+- `tests/support.py`、`tests/conftest.py`
+- `docs/TASKS.md`、`docs/protocol-confirmation.md`、`CHANGELOG.md`
+
+### 测试
+
+`python scripts/check.py` → `530 passed`，ruff/format/mypy 全部通过。
+
+### 未验证
+
+未连接设备。包内容校验只证明"结构与自述版本一致"，不证明与设备硬件匹配
+（那是 `PackageResolver` 拿到真实 `device_type` 后的事），也不证明包未被篡改
+（需要签名与可信密钥发布流程，见 `docs/CONFIGURATION.md §5`）。
+
 ## v1.31 — 2026-12-03
 
 主题：Phase 2 起步 —— 架构读取与设备锁协议。
@@ -251,12 +398,12 @@ CRC 参数来自已验证代码与本仓库归档帧常量，**不是实机通�
 - **不移植**：`distutils.StrictVersion`、`GLOBAL`、按 SN 猜 major。
 - 返回的 `Package` 带 `sha256` 与 `size_bytes`（SHA256 仅报告留痕，不作内容校验）。
 
-### 发现的问题
+### 驱动 BIN 比对（2026-12-03 更正）
 
-本仓库 `packages/driver/power/mini_controller/xArmPwrApp_V5.6.11_debug_20250703.bin`
-（62,272 B / `2ab45a8a...`）与已安装生产工具同名原件（62,280 B / `5c202c5d...`）**不一致**；
-其余三类（关节、末端、安全）哈希完全一致。差异原因未确认，交付前须换用生产原件。
-详见 `docs/protocol-confirmation.md §8.6`。
+本节初版记录"电源 BIN 与生产原件不一致（62,272 B / `2ab45a8a...` vs 62,280 B / `5c202c5d...`）"。
+**该结论已确认不成立**：四类驱动 BIN 逐一重算 SHA256，全部与生产工具同名原件一致
+（关节 `720178fd...`、末端 `e628715e...`、安全 `c88abebf...`、电源 `5c202c5d...`）。
+初版读数来自一次中途状态，无法复现。更正记录见 `docs/protocol-confirmation.md §8.6`。
 
 ### 更新文件
 
