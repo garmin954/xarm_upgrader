@@ -28,6 +28,7 @@ L0 只读项可在上述 1–4 之外的普通调试环境执行，但**不得**
 | L0 H1–H5（2026-12-04） | 新固件密码分支、架构、XS1305 身份、六类版本、真实包 `build_plan` 均通过 | XS1305 + DG1000 |
 | 2026-12-04 复采（192.168.1.76） | SN `XS130510D43A04`、XS1305、DG1000（`DG100022050L01`）、固件 `2.8.2`、axis=7、device_type=7；六类版本全部可读且已达目标 | 该 IP 已由 XS1303 换为 XS1305 |
 | H6 设备锁（2026-12-04） | `/run` 加锁/释放、HELD/FOREIGN/STALE/UNREADABLE 阻断、`/tmp` 暂存清理全部通过 | XS1305 + DG1000 |
+| H7 固件安装（2026-12-04） | 2.8.2 → 2.7.1 安装、脚本退出码 0、重启后 SDK 报告 2.7.1、六类版本可读（人工使能后） | XS1305 + DG1000 |
 
 **结论：XS1305 的只读路径已通过 L0；仍不能证明任何写路径可用。**
 
@@ -56,17 +57,19 @@ H6 会对 `/run` 写锁文件，必须在维护窗口执行。
 
 | 编号 | 状态 | 验证内容 | 代码位置 | 通过判据 |
 |---|---|---|---|---|
-| H7 | [ ] | 固件安装：`/bin/sh`、`sudo`、`chmod`、软链/拷贝分支 | `upgrades/firmware/installer.py:133` | 脚本退出码 0；重启后 `version_number` 等于目标 |
+| H7 | [x] | 固件安装：`/bin/sh`、`sudo`、`chmod`、软链/拷贝分支 | `upgrades/firmware/installer.py:133`、`scripts/hardware_firmware_upgrade.py`（§7） | 脚本退出码 0；重启后 `version_number` 等于目标 |
 | H8 | [ ] | Studio 离线安装：备份、关键文件大小、`release_config.json` | `upgrades/studio/installer.py:65` | 复检版本等于目标；失败可回滚 |
 | H9 | [ ] | 复检通过后清理 `software-bak` | `upgrades/studio/installer.py:603` | 备份被删除；清理失败只报警告 |
-| H10 | [ ] | 单次整机重启 + 重连等待 | `session.py:481`、`session.py:532` | 只重启一次；`reboot_wait_s` 内恢复；未恢复记 `FAILED` |
-| H11 | [ ] | 重启后六类版本复检 | `application/verification_service.py:29` | 安装项等于目标；跳过项未变；禁用项只记录 |
+| H10 | [x] | 单次整机重启 + 重连等待 | `session.py:481`、`session.py:532` | 只重启一次；`reboot_wait_s` 内恢复；未恢复记 `FAILED` |
+| H11 | [~] | 重启后六类版本复检 | `application/verification_service.py:29` | 安装项等于目标；跳过项未变；禁用项只记录 |
 | H12 | [ ] | 全部跳过路径 | `application/upgrade_orchestrator.py:69` | `NO_UPGRADE_REQUIRED`，不获取锁、不重启 |
 | H13 | [ ] | Ctrl+C 四个安全边界 | `cli.py`、`application/cancellation_service.py` | 烧写不被强杀；当前模块结束后停止；不重启；记 `STOPPED` |
 | H14 | [ ] | 多 IP 串行 + 单台失败继续 | `application/batch_manager.py` | 时间线不重叠；下一台重新建会话、重新读版本 |
 | H15 | [ ] | 重跑：重连、重识别、重读版本、重生成计划 | `api.py` | 达到目标的模块跳过；不按旧状态续烧 |
 | H16 | [ ] | 退出码与汇总 | `exit_codes.py`、`cli.py` | 成功/无需升级 `0`；失败/阻断/停止 `1`；配置/资源 `2` |
 | H17 | [ ] | 真实并发锁冲突 | `devices/lock.py` | 第二个客户端 `DEVICE_BUSY`；不删锁 |
+
+H7/H10 已在 2026-12-04 用 XS1305 从 2.8.2 降级到 2.7.1 验证；H11 的自动化复检因重启后机械臂未使能而失败，人工使能后六类版本全部可读。详见 §3.4。
 
 ---
 
@@ -111,7 +114,7 @@ H6 会对 `/run` 写锁文件，必须在维护窗口执行。
 
 | 编号 | 状态 | 项目 | 说明 |
 |---|---|---|---|
-| H39 | [ ] | XS1305 + DG1000 目标组合 | XS1305 已通过 L0 只读与 H6 锁操作（2026-12-04）；升级写路径与全矩阵仍未验证，不得标记为完整支持 |
+| H39 | [ ] | XS1305 + DG1000 目标组合 | XS1305 已通过 L0、H6、H7（2.8.2→2.7.1，2026-12-04）；Studio/驱动烧写等写路径与全矩阵仍未验证 |
 | H40 | [ ] | 末端板 V1.x 与新版各一块 | H19 的前置 |
 | H41 | [ ] | x86 路径 | 明确不在初版范围，不验证 |
 | H42 | [ ] | 新/老固件代际差异 | 覆盖密码、Studio、端口差异 |
@@ -123,7 +126,7 @@ H6 会对 `/run` 写锁文件，必须在维护窗口执行。
 | 阻塞 | 影响 |
 |---|---|
 | 平台恢复流程未提供 | H23、H33，以及任何失败路径的驱动烧写测试 |
-| XS1305 完成 L0 只读与 H6 锁操作 | H39 与所有升级写路径 |
+| XS1305 完成 L0、H6、H7 安装 | H39 与其余升级写路径 |
 | 无 V1.x 末端板 | H19、H40 |
 
 ## 3. 逐次执行记录模板
@@ -195,6 +198,33 @@ H6 会对 `/run` 写锁文件，必须在维护窗口执行。
 后续动作：无
 ```
 
+### 3.4 2026-12-04 H7 固件安装（2.8.2 → 2.7.1）
+
+```text
+日期 / 执行人：2026-12-04 / 项目负责人
+设备：XS1305（SN XS130510D43A04）+ DG1000（SN DG100022050L01）
+环境：192.168.1.76 / 维护窗口 / 只启用 firmware / 目标 2.7.1（同 major 降级）
+执行项：H7、H10、H11（部分）
+命令或操作：临时配置 items=firmware、firmware_xarm=2.7.1，执行 CLI --ip 192.168.1.76
+结果：安装脚本退出码 0；重启后 SDK 报告 2.7.1；boot_id 变化确认真实重启；人工使能后六类版本全部可读
+证据：
+- 安装日志：controller=xarm7-type7-controller，copy xarmcontroller run file
+- /home/uf/xArm/version.txt = v2.7.1；xArmX3-controler 已替换
+- 重启前 boot_id 与重启后不同；进程启动时间更新
+- 人工使能后：firmware 2.7.1、studio 2.8.2、servo 7×5.0.19、end_io 3.1.7、safe 5.6.15、pwr 5.6.11
+偏差与风险：本次三次执行暴露并修复两个真实缺陷：
+1) Windows 默认 CRLF 使远端 shebang 变成 /bin/bash^M（exit 126）；已改为 newline="\n" 并补回归测试。
+2) reboot() 执行字符串 "sudo reboot" 未走 sudo=True 密码注入，设备实际未重启；且 wait_until_ready() 仅验证可达，无法区分"重启很快"与"从未重启"。已改为 sudo=True，并在重启前后比对内核 boot_id；未变化即判 FALSE。
+自动化复检在重启后因机械臂未使能（error_code=2、state=4、servo status=3）失败，人工使能后只读 smoke 通过；H11 记 [~]。
+后续动作：复检前需要操作员完成急停释放/授权使能；Studio 与驱动写路径未测
+```
+
+> 2026-12-04 固化：新增 `scripts/hardware_firmware_upgrade.py`（§7），把上述流程
+> 固化为可复跑脚本。已用 `--preview-only` 在 `192.168.1.76` 复跑：身份为
+> XS1305 + DG1000，当前固件 `2.7.1`、配置目标 `2.8.2`，计划状态 `READY`，
+> 包解析到 `xarmcontroller-aarch64-2.8.2.tar.gz`，全程零写操作。实际安装需
+> `--confirm-version 2.8.2 --allow-firmware-write`。
+
 ## 4. 判定原则
 
 - 任一写操作前，设备身份、SN、机型、控制器型号、架构、版本和包校验必须全部完成；
@@ -238,3 +268,44 @@ python scripts/hardware_lock_smoke.py --ip 192.168.1.76 --allow-lock-write --jso
 - 不升级、不上传固件、不执行安装命令、不重启。
 
 退出码：`0` 全部通过；`1` 有检查失败；`2` 配置、依赖或缺少授权参数。
+
+## 7. H7 固件安装联调脚本
+
+`scripts/hardware_firmware_upgrade.py` 把 H7 固化为"先只读预览、再显式授权安装"
+的两阶段脚本。它复用生产 `run_upgrade()`，不在脚本里复制安装/重启/复检逻辑。
+
+脚本默认读取仓库根目录的 `.h7_config.ini`（只启用 firmware、目标 `2.8.2`），
+默认 IP 为 H7 测试台 `192.168.1.76`；两者都可用参数覆盖。
+
+```bash
+# 1. 只读预览：连接、识别、读版本、构建计划；不获取锁、不上传、不重启
+python scripts/hardware_firmware_upgrade.py --preview-only
+
+# 2. 实际安装：目标版本必须与配置中的 firmware 目标一致
+python scripts/hardware_firmware_upgrade.py \
+    --confirm-version 2.8.2 --allow-firmware-write
+
+# 3. 显式指定测试台参数也可以
+python scripts/hardware_firmware_upgrade.py \
+    --ip 192.168.1.76 --config .h7_config.ini --preview-only
+
+# 4. 机器可读输出
+python scripts/hardware_firmware_upgrade.py \
+    --confirm-version 2.8.2 --allow-firmware-write --json
+```
+
+安全前置：
+
+- 实际安装必须同时提供 `--allow-firmware-write` 与 `--confirm-version`；
+  缺少任一参数时返回 `2`，不连接设备；
+- `--confirm-version` 必须等于配置中的 `firmware` 目标版本，防止误用默认目标；
+- 只在内存中把 `enabled_items` 收窄为 `firmware`，配置文件不修改；其它模块
+  本轮不会执行；
+- 预览为 `SKIPPED`（已是目标版本）时不执行任何写操作；
+- 安装仍由生产编排执行：固定顺序、加锁、上传、安装、失败即停、最多一次
+  重启、复检；不自动重试、不恢复驱动；
+- 重启等待期间操作员必须完成急停释放与授权使能，否则复检会因读版本失败而
+  `FAILED`；脚本不会自动使能或触发运动。
+
+退出码：`0` 预览成功、无需升级或安装成功；`1` 设备/预检/安装/复检失败；
+`2` 参数、配置、依赖或计划契约错误（未执行固件写操作）。

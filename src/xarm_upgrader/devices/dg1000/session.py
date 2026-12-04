@@ -66,6 +66,8 @@ from xarm_upgrader.infrastructure.ssh.transport import SshTransport
 _RECONNECT_POLL_INTERVAL_S = 5.0
 #: 命令探测 ``true`` 的固定写法；用于确认 SSH 会话可用。
 SSH_PROBE_COMMAND = "true"
+#: 内核启动标识；重启后必然变化，用于区分"重启很快"与"从未重启"。
+BOOT_ID_COMMAND = "cat /proc/sys/kernel/random/boot_id"
 #: SDK 连接使用的控制端口（xArm TCP 控制口）。
 SDK_CONTROL_PORT = 502
 
@@ -223,6 +225,8 @@ class Dg1000DeviceSession:
         self._identity: DeviceInfo | None = None
         self._lock: UpgradeLock | None = None
         self._lock_record: LockRecord | None = None
+        #: 重启前的内核 boot_id；恢复时必须变化，否则视为"从未重启"。
+        self._boot_id_before_reboot: str | None = None
         #: 重启前释放锁失败时记录异常，供编排层写进结果；不阻止重启。
         self._lock_release_error: BaseException | None = None
 
@@ -489,18 +493,41 @@ class Dg1000DeviceSession:
         "重启很快" 与 "从未重启"（见 ``reboot_service.py``）。
         """
         try:
+            self._boot_id_before_reboot = self._read_boot_id()
+        except (DeviceConnectionError, OSError, EOFError, TimeoutError):
+            self._boot_id_before_reboot = None
+        try:
             self._release_lock_before_reboot()
         finally:
             try:
                 if self._runner is not None:
+                    # 必须走 sudo=True：传输层把密码写入 stdin；直接执行
+                    # 字符串 "sudo reboot" 不会注入密码，命令会静默失败。
                     self._runner.run(
-                        "sudo reboot",
+                        "reboot",
                         timeout_s=self._options.command_timeout_s,
+                        sudo=True,
                     )
             except (DeviceConnectionError, OSError, EOFError, TimeoutError):
                 pass
             finally:
                 self._drop_session_state()
+
+    def _read_boot_id(self) -> str | None:
+        """读取内核 boot_id；读取失败返回 ``None``，不阻断重启流程。"""
+        if self._runner is None:
+            return None
+        try:
+            result = self._runner.run(
+                BOOT_ID_COMMAND,
+                timeout_s=min(10.0, self._options.command_timeout_s),
+            )
+        except (DeviceConnectionError, OSError, EOFError, TimeoutError):
+            return None
+        if not result.succeeded:
+            return None
+        value = result.stdout.strip()
+        return value or None
 
     def _release_lock_before_reboot(self) -> None:
         """尽力释放锁；失败只记录，不阻止后续重启。"""
@@ -528,15 +555,23 @@ class Dg1000DeviceSession:
     def wait_until_ready(self, timeout_s: float) -> bool:
         """等待设备恢复，并在成功后重建 SSH 与 SDK 连接。
 
-        探测顺序遵循 ``ARCHITECTURE.md §9``：TCP 22 → SSH ``true`` →
-        18333 → SDK。前一项通过后才检查后一项；任一失败则下一轮从第一项重来。
-        探测不发送任何写命令。
+        探测顺序遵循 ``ARCHITECTURE.md §9``：TCP 22 → SSH → 18333 → SDK。
+        前一项通过后才检查后一项；任一失败则下一轮从第一项重来。探测不发送
+        任何写命令。
+
+        若重启前成功读到内核 ``boot_id``，恢复时必须看到它发生变化；否则
+        说明设备从未真正重启（例如 ``sudo`` 失败），本方法返回 ``False``。
+        这样可避免"设备还活着就当作已恢复"的假成功。
         """
         if timeout_s <= 0:
             raise ConfigurationError(
                 f"reconnect timeout must be positive, got {timeout_s}",
                 stage="session",
             )
+
+        # 本次等待消费重启前记录的 boot_id；无论成功失败都不留到下一次。
+        expected_boot_id = self._boot_id_before_reboot
+        self._boot_id_before_reboot = None
 
         def _tcp() -> bool:
             from xarm_upgrader.infrastructure.network.reconnect import tcp_port_open
@@ -549,7 +584,7 @@ class Dg1000DeviceSession:
 
         def _ssh() -> bool:
             try:
-                return self._probe_ssh()
+                return self._probe_ssh(expected_boot_id=expected_boot_id)
             except (DeviceConnectionError, OSError, EOFError, TimeoutError):
                 return False
 
@@ -580,10 +615,17 @@ class Dg1000DeviceSession:
             self.connect(timeout_s=min(10.0, timeout_s))
         except (DeviceConnectionError, OSError, EOFError, TimeoutError):
             return False
+
+        if expected_boot_id is not None:
+            current_boot_id = self._read_boot_id()
+            if current_boot_id is None or current_boot_id == expected_boot_id:
+                # 读不到或未变化都说明无法证明设备重启过，不能当作恢复。
+                self.close()
+                return False
         return True
 
-    def _probe_ssh(self) -> bool:
-        """用一次性 SSH 会话执行 ``true``；不复用失效的旧连接。"""
+    def _probe_ssh(self, *, expected_boot_id: str | None = None) -> bool:
+        """用一次性 SSH 会话探测；必要时同时校验 boot_id 已变化。"""
         password = resolve_password(new_firmware=self._probe_new_firmware())
         transport = self._transport_factory()
         try:
@@ -594,11 +636,17 @@ class Dg1000DeviceSession:
                 password=password,
                 timeout_s=min(10.0, self._options.command_timeout_s),
             )
+            command = BOOT_ID_COMMAND if expected_boot_id is not None else SSH_PROBE_COMMAND
             result = transport.execute(
-                SSH_PROBE_COMMAND,
+                command,
                 timeout_s=min(10.0, self._options.command_timeout_s),
             )
-            return result.succeeded
+            if not result.succeeded:
+                return False
+            if expected_boot_id is None:
+                return True
+            current_boot_id = result.stdout.strip()
+            return bool(current_boot_id) and current_boot_id != expected_boot_id
         finally:
             transport.close()
 
@@ -698,6 +746,7 @@ def _utc_now(clock: Callable[[], float]) -> str:
 
 
 __all__ = [
+    "BOOT_ID_COMMAND",
     "SDK_CONTROL_PORT",
     "SSH_PROBE_COMMAND",
     "Dg1000DeviceSession",

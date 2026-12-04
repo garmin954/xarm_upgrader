@@ -30,6 +30,7 @@ class FakeDevice:
 
     def __init__(self) -> None:
         self.uploads: list[tuple[Path, str]] = []
+        self.uploaded_payloads: list[bytes] = []
         self.commands: list[str] = []
         self.fail_upload = False
         self.fail_command_contains: str | None = None
@@ -40,6 +41,8 @@ class FakeDevice:
         if self.fail_upload:
             raise TransferError("upload failed", stage="transfer")
         self.uploads.append((Path(local_path), remote_path))
+        # 在临时目录被删除前保存内容，供行尾回归检查。
+        self.uploaded_payloads.append(Path(local_path).read_bytes())
 
     def execute_command(
         self, command: str, *, timeout_s: float, sudo: bool = False
@@ -120,6 +123,17 @@ def test_install_uploads_package_script_and_runs(tmp_path: Path) -> None:
     assert REMOTE_SCRIPT_PATH in remote_paths
     assert any(cmd.startswith(REMOTE_SCRIPT_PATH) for cmd in device.commands)
     assert any(cmd.startswith("rm -f") for cmd in device.commands)
+
+
+def test_install_script_uses_lf_line_endings(tmp_path: Path) -> None:
+    """上传的脚本必须是 LF；Windows 默认 CRLF 会让远端 shebang 变成 /bin/bash^M。"""
+    device = FakeDevice()
+    FirmwareInstaller().install(device, _context(tmp_path), _package(tmp_path))
+
+    index = [remote for _, remote in device.uploads].index(REMOTE_SCRIPT_PATH)
+    payload = device.uploaded_payloads[index]
+    assert b"\r\n" not in payload
+    assert payload.startswith(b"#!/bin/bash\n")
 
 
 def test_install_uses_device_axis_and_type_not_config(tmp_path: Path) -> None:

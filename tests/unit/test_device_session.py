@@ -58,9 +58,11 @@ class FakeTransport:
         self.password_seen: str | None = None
         self.closed = 0
         self.commands: list[str] = []
+        self.sudo_commands: list[str] = []
         self.uploads: list[tuple[Path, str]] = []
         self.lock_writes: list[tuple[str, str]] = []
         self.files: dict[str, str] = {}
+        self.boot_id: str | None = None
         self._outputs = dict(outputs or {})
         self.connect_error: BaseException | None = None
 
@@ -86,8 +88,12 @@ class FakeTransport:
         timeout_s: float,
         sudo: bool = False,
     ) -> RemoteCommandResult:
-        del timeout_s, sudo
+        del timeout_s
         self.commands.append(command)
+        if sudo:
+            self.sudo_commands.append(command)
+        if command == "cat /proc/sys/kernel/random/boot_id" and self.boot_id is not None:
+            return RemoteCommandResult(exit_status=0, stdout=f"{self.boot_id}\n")
         if command.startswith("test -f ") and command not in self._outputs:
             # 未显式预置时，按"设备上还没有锁文件"回答，模拟全新设备。
             path = command.split()[2]
@@ -473,6 +479,8 @@ def test_reboot_sends_sudo_and_invalidates_the_session() -> None:
     harness.session.reboot()
 
     assert any("reboot" in command for command in harness.transport.commands)
+    # 必须走传输层的 sudo 密码注入；直接执行 "sudo reboot" 不会拿到密码。
+    assert "reboot" in harness.transport.sudo_commands
     assert harness.sdk.disconnected >= 1
     assert harness.transport.connected is False
     # 失效后写操作必须拒绝，而不是悄悄在死连接上执行
@@ -546,6 +554,41 @@ def test_wait_until_ready_reconnects_and_returns_true() -> None:
     assert harness.session.wait_until_ready(30) is True
     assert harness.transport.connected is True
     assert harness.sdk.connected is True
+
+
+def test_wait_until_ready_requires_a_changed_boot_id(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """boot_id 变化才证明设备真的重启过。"""
+    monkeypatch.setattr(
+        "xarm_upgrader.infrastructure.network.reconnect.tcp_port_open",
+        lambda *args, **kwargs: True,
+    )
+    harness = Harness()
+    harness.transport.boot_id = "boot-old"
+    harness.session.connect(timeout_s=10)
+    harness.session.reboot()
+
+    harness.transport.boot_id = "boot-new"
+
+    assert harness.session.wait_until_ready(30) is True
+
+
+def test_wait_until_ready_rejects_an_unchanged_boot_id(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """设备仍可达但 boot_id 未变，说明 reboot 没有生效，不能当作恢复。"""
+    monkeypatch.setattr(
+        "xarm_upgrader.infrastructure.network.reconnect.tcp_port_open",
+        lambda *args, **kwargs: True,
+    )
+    harness = Harness()
+    harness.transport.boot_id = "boot-same"
+    harness.session.connect(timeout_s=10)
+    harness.session.reboot()
+
+    assert harness.session.wait_until_ready(0.5) is False
+    assert harness.transport.connected is False
 
 
 def test_wait_until_ready_returns_false_on_timeout() -> None:

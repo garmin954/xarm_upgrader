@@ -234,7 +234,7 @@ class FirmwareInstaller:
         """
         with tempfile.TemporaryDirectory(prefix="xarm-fw-") as tmp_dir:
             local_script = Path(tmp_dir) / "install_firmware.sh"
-            local_script.write_text(INSTALL_SCRIPT, encoding="utf-8")
+            local_script.write_text(INSTALL_SCRIPT, encoding="utf-8", newline="\n")
             device.upload_file(
                 local_script,
                 REMOTE_SCRIPT_PATH,

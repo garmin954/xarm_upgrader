@@ -1,5 +1,56 @@
 # CHANGELOG
 
+## v1.44 — 2026-12-04
+
+主题：H7 固件安装联调脚本固化。
+
+### 变更
+
+- 新增 `scripts/hardware_firmware_upgrade.py`：两阶段执行 H7。
+  - `--preview-only`：连接、识别、读版本、构建计划；不获取设备锁、不上传、
+    不安装、不重启。
+  - 实际安装：必须同时提供 `--allow-firmware-write` 与 `--confirm-version`，
+    且确认值必须等于配置中的 firmware 目标；缺少任一参数返回 `2` 且不连接。
+  - 只在内存中把 `enabled_items` 收窄为 firmware，配置文件不修改；实际安装
+    复用生产 `run_upgrade()`，保持加锁、上传、安装、失败即停、最多一次重启、
+    复检的既有语义。
+- 新增 `tests/unit/test_hardware_firmware_upgrade.py`（12 例）：覆盖配置收窄、
+  只读预览、`SKIPPED` 不写、计划含其它模块时拒绝、预览阻断映射、实际安装
+  接线、目标版本确认与 CLI 授权前置。
+- `docs/HARDWARE_TESTS.md` 新增 §7；H7 行与 §3.4 补充脚本引用。已在
+  `192.168.1.76` 用 `--preview-only` 复跑：XS1305 + DG1000、固件 `2.7.1`、
+  配置目标 `2.8.2`、计划 `READY`、包解析成功、零写操作。
+- `docs/TESTING.md`、`docs/TASKS.md` 补充脚本用法。
+- 新增 `.h7_config.ini`：只启用 firmware、目标 `2.8.2`，作为脚本默认测试配置。
+- 脚本默认值改为 H7 测试台：`--ip 192.168.1.76`、`--config .h7_config.ini`；
+  两者仍可显式覆盖，实际写操作仍要求 `--confirm-version` 与
+  `--allow-firmware-write`。
+
+## v1.43 — 2026-12-04
+
+主题：H7 固件安装真机验证与两个缺陷修复。
+
+### 修复
+
+- `upgrades/firmware/installer.py`：上传安装脚本强制 LF（`newline="\n"`）。
+  Windows 默认 CRLF 会让远端 shebang 变成 `/bin/bash^M`，脚本以 126
+  退出、固件未安装。新增回归测试。
+- `devices/dg1000/session.py`：`reboot()` 改为
+  `runner.run("reboot", sudo=True)`，由传输层注入 sudo 密码；原先直接
+  执行字符串 `"sudo reboot"` 不会注入密码，重启静默失败。
+- 重启恢复增加 boot_id 校验：重启前读取
+  `/proc/sys/kernel/random/boot_id`，`wait_until_ready()` 只有在重连后
+  看到不同 boot_id 时才返回 `True`；设备仍可达但 boot_id 未变即判未恢复。
+  新增 2 个单元测试。
+
+### 真机
+
+- 2026-12-04 XS1305（`192.168.1.76`）`2.8.2 → 2.7.1` 降级安装通过：
+  安装脚本退出码 0，重启后 SDK 报告 `2.7.1`，六类版本在人工使能后全部
+  可读。
+- H11 自动化复检因重启后机械臂未使能而失败，记 `[~]`；复检前置使能
+  要求写入 `docs/UPGRADE_FLOW.md §9`。
+
 ## v1.42 — 2026-12-04
 
 主题：H6 设备锁联调脚本固化。

@@ -34,6 +34,11 @@
 不执行命令、不重启。H6 设备锁联调用
 `python scripts/hardware_lock_smoke.py --ip <IP> --allow-lock-write`，
 必须在维护窗口执行；脚本会先确认初始锁为 `ABSENT`，且只清理自己写入的锁。
+H7 固件安装用 `python scripts/hardware_firmware_upgrade.py --preview-only`
+先做只读预览（默认读取 `.h7_config.ini`、默认 IP `192.168.1.76`）；实际安装
+必须再加 `--confirm-version <目标> --allow-firmware-write`，目标必须与配置
+一致。脚本只在内存中启用 firmware，复用生产编排完成加锁、上传、安装、
+最多一次重启和复检。
 
 至少覆盖：
 - XS1305 + DG1000 目标验收组合。

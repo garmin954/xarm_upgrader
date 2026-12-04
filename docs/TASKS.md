@@ -22,6 +22,8 @@
   - 2026-12-04 XS1305 + DG1000 L0 只读联调通过（H1 新固件分支、H2、H3、H4、H5，含真实包 `build_plan`）；同日 192.168.1.51（UF850 + AC8500，非目标机型）验证 H1 老固件密码分支可连接，身份/版本按规则阻断。XS1305 SN `XS130510D43A04`、DG1000 SN `DG100022050L01`。**仍无任何写路径验证**，不得标记为完整支持。见 `docs/HARDWARE_TESTS.md §3.1–3.2`。
     - 2026-12-04 复采更正：`192.168.1.76` 现为 XS1305（SN `XS130510D43A04`）+ DG1000（SN `DG100022050L01`），固件 `2.8.2`，七轴，六类版本均已达目标；12-02 记录的 XS1303（SN `XS130308B22L06`）已不在该 IP。XS1303 本次未接入网络，其代际阻断由单元测试覆盖。
     - 2026-12-04 H6 设备锁真机通过：初始 ABSENT、acquire/release、`/tmp` 暂存清理、HELD/FOREIGN/STALE/UNREADABLE 全部按预期阻断且不自动删除残留。已固化为 `scripts/hardware_lock_smoke.py`（需 `--allow-lock-write`），并在 `192.168.1.76` 复跑通过。见 `docs/HARDWARE_TESTS.md §3.3`。
+    - 2026-12-04 H7 固件降级 `2.8.2 → 2.7.1` 真机通过：安装脚本退出码 0、重启后 SDK 报告 `2.7.1`、boot_id 变化确认实际重启、人工使能后六类版本全部可读。期间修复两个缺陷：Windows CRLF 导致 `/bin/bash^M`；`reboot()` 未走 `sudo=True` 且缺少 boot_id 校验。H11 自动化复检受重启后未使能影响，记 `[~]`。见 `docs/HARDWARE_TESTS.md §3.4`。
+    - 2026-12-04 H7 流程固化为 `scripts/hardware_firmware_upgrade.py`：`--preview-only` 只读预览；实际安装必须同时提供 `--confirm-version` 与 `--allow-firmware-write`，且目标必须等于配置。脚本只在内存中启用 firmware，复用生产 `run_upgrade()`。已在 `192.168.1.76` 用只读预览验证（2.7.1 → 计划目标 2.8.2，`READY`，零写操作）。默认读取 `.h7_config.ini`、默认 IP `192.168.1.76`，便于测试台直接复跑。见 `docs/HARDWARE_TESTS.md §7`。
 - [x] **确认末端板 V1.x / 新版 Boot ID 判定依据（代码）**：`joint_update2.py:167` 的规则为 `io_version[0] == '1'` → `AA 01`，否则 `AA 09`。生产配置 `config.py:77-80` 证明 1.x = 旧 tgpio、2.x/3.x = 新版（1300/Lite6/850），判定依据与代码分支一致。旧代码按首字符判断，`'*.*.*'` 会误选 Boot ID 9、`10.x` 会误判为 1；新项目必须按解析后的 major 判断（1→1，2/3→9，其余阻断）。详见 `protocol-confirmation.md §5.2`。
 - [ ] **实机验证末端板 Boot 进入行为**：需一块已知 V1.x 末端板和一块已知新版末端板，在维护窗口、急停释放、授权使能、恢复流程确认后，分别验证 `AA 01` / `AA 09` 确实进入 Boot。2026-12-02 时 `192.168.1.76` 为 XS1303、急停 IO 触发（err=2），`get_tgpio_version()` 返回 `(10, '*.*.*')`；2026-12-04 该 IP 已换为 XS1305，六类版本可读，但 Boot 行为仍未验证。未执行 Boot/串口/烧写/驱动切换。
 - [x] **向需求方回写两处修正**：固件版本改用 `xarm.version_number`；安全/电源版本改用 `arm.get_power_board_version()` 前 3 位/后 3 位，`get_tgpio_version()` 仅用于 End IO。回写文档见 `docs/REQUIREMENTS_CORRECTIONS.md`（含生产代码行号、SDK 返回结构、实机样本和验收用例）。**待需求方确认后合并回需求/验收文档。**
@@ -30,7 +32,7 @@
 
 交付：`docs/protocol-confirmation.md`、协议样本、`flash.py` 阅读记录和剩余待确认项清单。
 
-**真机核验执行表：`docs/HARDWARE_TESTS.md`**（H1–H42，按只读 / 写操作 / 驱动烧写 / 故障注入 / 型号矩阵分级）。只读联调脚本 `scripts/hardware_smoke.py` 覆盖 H1–H5，不获取设备锁、不写设备；H6 锁联调脚本 `scripts/hardware_lock_smoke.py`，需 `--allow-lock-write` 且只在维护窗口执行。
+**真机核验执行表：`docs/HARDWARE_TESTS.md`**（H1–H42，按只读 / 写操作 / 驱动烧写 / 故障注入 / 型号矩阵分级）。只读联调脚本 `scripts/hardware_smoke.py` 覆盖 H1–H5，不获取设备锁、不写设备；H6 锁联调脚本 `scripts/hardware_lock_smoke.py`，需 `--allow-lock-write` 且只在维护窗口执行；H7 固件安装脚本 `scripts/hardware_firmware_upgrade.py`，先用 `--preview-only`，实际安装需 `--confirm-version` 与 `--allow-firmware-write`。
 
 ## Phase 1：工程骨架
 
