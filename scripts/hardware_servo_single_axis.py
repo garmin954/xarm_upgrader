@@ -37,7 +37,7 @@ Boot 进入、Ymodem 传输、驱动切换与成功标记解析。生产 ``Servo
 
 用法::
 
-    # 只读预览：默认读取 .h18_config.ini、默认 IP 192.168.1.76、检查第 1 轴
+    # 只读预览：默认读取 configs/.h18_config.ini、默认 IP 192.168.1.76、检查第 1 轴
     python scripts/hardware_servo_single_axis.py --preview-only --axis 1
 
     # 实际单轴烧写（H23 恢复步骤到位后）
@@ -89,7 +89,7 @@ _SERVO = UpgradeItemType.SERVO
 
 #: H18 测试台的便利默认值；实际连接后仍会执行完整身份与升级门禁。
 DEFAULT_H18_IP = "192.168.1.76"
-DEFAULT_H18_CONFIG_PATH = ".h18_config.ini"
+DEFAULT_H18_CONFIG_PATH = "configs/.h18_config.ini"
 DEFAULT_AXIS = 1
 
 

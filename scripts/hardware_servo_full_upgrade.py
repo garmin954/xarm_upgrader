@@ -32,7 +32,7 @@
 
 用法::
 
-    # 只读预览：默认读取 .h18_config.ini、默认 IP 192.168.1.76
+    # 只读预览：默认读取 configs/.h18_config.ini、默认 IP 192.168.1.76
     python scripts/hardware_servo_full_upgrade.py --preview-only
 
     # 实际全轴烧写：目标版本必须与配置中的 servo 目标一致
@@ -86,7 +86,7 @@ _SERVO = UpgradeItemType.SERVO
 
 #: H18 全轴测试台的便利默认值；实际连接后仍会执行完整身份与升级门禁。
 DEFAULT_H18_FULL_IP = "192.168.1.76"
-DEFAULT_H18_FULL_CONFIG_PATH = ".h18_config.ini"
+DEFAULT_H18_FULL_CONFIG_PATH = "configs/.h18_config.ini"
 
 
 class SessionFactory(Protocol):

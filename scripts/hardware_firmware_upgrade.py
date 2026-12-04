@@ -25,7 +25,7 @@
 
 用法::
 
-    # 只读预览：默认读取 .h7_config.ini、默认 IP 192.168.1.76
+    # 只读预览：默认读取 configs/.h7_config.ini、默认 IP 192.168.1.76
     python scripts/hardware_firmware_upgrade.py --preview-only
 
     # 实际安装：目标版本必须与配置中的 firmware 目标一致
@@ -33,7 +33,7 @@
 
     # 也可以显式指定测试台参数
     python scripts/hardware_firmware_upgrade.py \
-        --ip 192.168.1.76 --config .h7_config.ini --preview-only
+        --ip 192.168.1.76 --config configs/.h7_config.ini --preview-only
 
     # 机器可读输出
     python scripts/hardware_firmware_upgrade.py \
@@ -75,7 +75,7 @@ _FIRMWARE = UpgradeItemType.FIRMWARE
 
 #: H7 测试台的便利默认值；实际连接后仍会执行完整身份与升级门禁。
 DEFAULT_H7_IP = "192.168.1.76"
-DEFAULT_H7_CONFIG_PATH = ".h7_config.ini"
+DEFAULT_H7_CONFIG_PATH = "configs/.h7_config.ini"
 
 
 class SessionFactory(Protocol):

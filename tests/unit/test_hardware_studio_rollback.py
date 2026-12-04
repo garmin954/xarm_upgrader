@@ -446,7 +446,7 @@ def test_parser_defaults_point_at_the_rollback_rig(script: ModuleType) -> None:
     args = script.build_parser().parse_args([])
 
     assert args.ip == "192.168.1.76"
-    assert args.config == ".h8_rollback_config.ini"
+    assert args.config == "configs/.h8_rollback_config.ini"
     assert args.preview_only is False
     assert args.allow_rollback_test is False
 

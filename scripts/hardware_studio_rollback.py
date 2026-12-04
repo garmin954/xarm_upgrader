@@ -32,7 +32,7 @@ stop_studio -> upload_package -> backup_software
 
 用法::
 
-    # 只读预览：默认读取 .h8_rollback_config.ini、默认 IP 192.168.1.76
+    # 只读预览：默认读取 configs/.h8_rollback_config.ini、默认 IP 192.168.1.76
     python scripts/hardware_studio_rollback.py --preview-only
 
     # 实际注入并验证回滚
@@ -79,7 +79,7 @@ _STUDIO = UpgradeItemType.STUDIO
 
 #: H8 回滚测试台的便利默认值；实际连接后仍会执行完整身份与升级门禁。
 DEFAULT_H8_ROLLBACK_IP = "192.168.1.76"
-DEFAULT_H8_ROLLBACK_CONFIG_PATH = ".h8_rollback_config.ini"
+DEFAULT_H8_ROLLBACK_CONFIG_PATH = "configs/.h8_rollback_config.ini"
 
 #: 注入用路径与生产安装器常量保持一致。
 REMOTE_SCRIPT_PATH = "/home/uf/install_studio.sh"

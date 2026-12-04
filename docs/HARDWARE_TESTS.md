@@ -642,7 +642,7 @@ python scripts/hardware_lock_smoke.py --ip 192.168.1.76 --allow-lock-write --jso
 `scripts/hardware_firmware_upgrade.py` 把 H7 固化为"先只读预览、再显式授权安装"
 的两阶段脚本。它复用生产 `run_upgrade()`，不在脚本里复制安装/重启/复检逻辑。
 
-脚本默认读取仓库根目录的 `.h7_config.ini`（只启用 firmware、目标 `2.8.2`），
+脚本默认读取仓库根目录 `configs/` 下的 `.h7_config.ini`（只启用 firmware、目标 `2.8.2`），
 默认 IP 为 H7 测试台 `192.168.1.76`；两者都可用参数覆盖。
 
 ```bash
@@ -655,7 +655,7 @@ python scripts/hardware_firmware_upgrade.py \
 
 # 3. 显式指定测试台参数也可以
 python scripts/hardware_firmware_upgrade.py \
-    --ip 192.168.1.76 --config .h7_config.ini --preview-only
+    --ip 192.168.1.76 --config configs/.h7_config.ini --preview-only
 
 # 4. 机器可读输出
 python scripts/hardware_firmware_upgrade.py \
@@ -684,7 +684,7 @@ python scripts/hardware_firmware_upgrade.py \
 的两阶段脚本。它复用生产 `run_upgrade()`，不在脚本里复制备份、安装、回滚、
 重启或复检逻辑。
 
-脚本默认读取仓库根目录的 `.h8_config.ini`（只启用 studio，目标由
+脚本默认读取仓库根目录 `configs/` 下的 `.h8_config.ini`（只启用 studio，目标由
 `studio_xarm` 决定；当前测试配置为 `2.8.0`），默认 IP 为 H8 测试台
 `192.168.1.76`；两者都可用参数覆盖。
 
@@ -698,7 +698,7 @@ python scripts/hardware_studio_upgrade.py \
 
 # 3. 显式指定测试台参数也可以
 python scripts/hardware_studio_upgrade.py \
-    --ip 192.168.1.76 --config .h8_config.ini --preview-only
+    --ip 192.168.1.76 --config configs/.h8_config.ini --preview-only
 
 # 4. 机器可读输出
 python scripts/hardware_studio_upgrade.py \
@@ -749,7 +749,7 @@ end_io `3.1.7`、safe `5.6.15`、pwr `5.6.11`），Studio 计划 `SKIPPED`，退
 `backup_software` 之后、`run_install` 之前的 `upload_script` 步骤失败，从而
 触发 `rm -rf software` → `mv software-bak software` → `chown`。
 
-脚本默认读取 `.h8_rollback_config.ini`（只启用 studio、目标 `2.8.2`），默认
+脚本默认读取 `configs/.h8_rollback_config.ini`（只启用 studio、目标 `2.8.2`），默认
 IP `192.168.1.76`。
 
 ```bash
@@ -786,7 +786,7 @@ python scripts/hardware_studio_rollback.py \
 只读代理：`acquire_upgrade_lock` / `upload_file` / `reboot` 一旦被调用就
 记录并抛错，因此即使计划在预检之后发生变化，也不会进入写路径。
 
-脚本默认读取 `.h12_config.ini`（六项全部启用、目标等于当前版本），默认
+脚本默认读取 `configs/.h12_config.ini`（六项全部启用、目标等于当前版本），默认
 IP `192.168.1.76`。
 
 ```bash
@@ -818,7 +818,7 @@ python scripts/hardware_all_skipped.py --json
 一个关节，用于在完整 7 轴路径之前验证 Boot 进入、Ymodem、驱动切换与
 `ALL_SUCCEED_FLAG` 解析。生产 `ServoUpgrader` 不变，仍烧写 1..axis_count。
 
-脚本默认读取 `.h18_config.ini`（只启用 servo、目标 `5.0.18`，当前
+脚本默认读取 `configs/.h18_config.ini`（只启用 servo、目标 `5.0.18`，当前
 `5.0.19`），默认 IP `192.168.1.76`、默认轴 1。
 
 ```bash
@@ -869,8 +869,10 @@ axis 1=`5.0.18`，axis 2..7=`5.0.19`，其余模块未变。详见 §3.10。
 重启或复检逻辑。当模块判定为 `READY` 时，生产路径烧写**全部轴**，不做
 同版本跳过；烧写前会强制校验机械臂断使能。
 
-脚本默认读取 `.h18_config.ini`（只启用 servo、目标 `5.0.18`），默认 IP
-`192.168.1.76`。
+脚本默认读取 `configs/.h18_config.ini`（只启用 servo、目标 `5.0.18`），默认 IP
+`192.168.1.76`。`configs/.h18_upgrade_config.ini` 是同一测试台的反向目标
+（`5.0.19`），用于从 `5.0.18` 验证升级方向；复跑时显式传
+`--config configs/.h18_upgrade_config.ini`。
 
 ```bash
 # 1. 只读预览：本地资源、身份、版本、计划与轴清单

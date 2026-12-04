@@ -498,7 +498,7 @@ def test_parser_defaults_point_at_the_h12_rig(script: ModuleType) -> None:
     args = script.build_parser().parse_args([])
 
     assert args.ip == "192.168.1.76"
-    assert args.config == ".h12_config.ini"
+    assert args.config == "configs/.h12_config.ini"
     assert args.preview_only is False
 
 

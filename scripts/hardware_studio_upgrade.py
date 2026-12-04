@@ -36,14 +36,14 @@ Studio 与固件的差异：
 
 用法::
 
-    # 只读预览：默认读取 .h8_config.ini、默认 IP 192.168.1.76
+    # 只读预览：默认读取 configs/.h8_config.ini、默认 IP 192.168.1.76
     python scripts/hardware_studio_upgrade.py --preview-only
 
     # 实际安装：目标版本必须与配置中的 studio 目标一致
     python scripts/hardware_studio_upgrade.py  --confirm-version 2.8.0 --allow-studio-write
 
     # 也可以显式指定配置（默认 IP 保持不变）
-    python scripts/hardware_studio_upgrade.py --config .h8_config.ini --preview-only
+    python scripts/hardware_studio_upgrade.py --config configs/.h8_config.ini --preview-only
 
     # 机器可读输出
     python scripts/hardware_studio_upgrade.py --confirm-version 2.8.0 --allow-studio-write --json
@@ -84,7 +84,7 @@ _STUDIO = UpgradeItemType.STUDIO
 
 #: H8 测试台的便利默认值；实际连接后仍会执行完整身份与升级门禁。
 DEFAULT_H8_IP = "192.168.1.76"
-DEFAULT_H8_CONFIG_PATH = ".h8_config.ini"
+DEFAULT_H8_CONFIG_PATH = "configs/.h8_config.ini"
 
 
 class SessionFactory(Protocol):

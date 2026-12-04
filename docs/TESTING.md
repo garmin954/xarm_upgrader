@@ -35,27 +35,27 @@
 `python scripts/hardware_lock_smoke.py --ip <IP> --allow-lock-write`，
 必须在维护窗口执行；脚本会先确认初始锁为 `ABSENT`，且只清理自己写入的锁。
 H7 固件安装用 `python scripts/hardware_firmware_upgrade.py --preview-only`
-先做只读预览（默认读取 `.h7_config.ini`、默认 IP `192.168.1.76`）；实际安装
+先做只读预览（默认读取 `configs/.h7_config.ini`、默认 IP `192.168.1.76`）；实际安装
 必须再加 `--confirm-version <目标> --allow-firmware-write`，目标必须与配置
 一致。脚本只在内存中启用 firmware，复用生产编排完成加锁、上传、安装、
 最多一次重启和复检。
 H8 Studio 安装用 `python scripts/hardware_studio_upgrade.py --preview-only`
-先做只读预览（默认读取 `.h8_config.ini`、默认 IP 同上）；实际安装必须再加
+先做只读预览（默认读取 `configs/.h8_config.ini`、默认 IP 同上）；实际安装必须再加
 `--confirm-version <目标> --allow-studio-write`。脚本只在内存中启用 studio，
 复用生产编排完成备份、安装、回滚、最多一次重启、复检与备份清理。现场
 Studio 已是配置目标时会判定 `SKIPPED`，实际写测试需要同 major 的其它版本包。
 H8 失败回滚用 `python scripts/hardware_studio_rollback.py --preview-only`
-预检（默认读取 `.h8_rollback_config.ini`）；实际注入必须再加
+预检（默认读取 `configs/.h8_rollback_config.ini`）；实际注入必须再加
 `--confirm-version <目标> --allow-rollback-test`。脚本把远端的
 `install_studio.sh` 建成目录，使备份后的脚本上传失败并触发生产回滚；不会
 自动重启，测试后需人工重启并跑 strict smoke。
 H12 全部跳过路径用 `python scripts/hardware_all_skipped.py`（默认读取
-`.h12_config.ini`、默认 IP `192.168.1.76`）。六项目标必须等于当前版本；
+`configs/.h12_config.ini`、默认 IP `192.168.1.76`）。六项目标必须等于当前版本；
 脚本先用只读预检确认计划全部 `SKIPPED`，再用只读会话代理运行生产批次，
 要求 `NO_UPGRADE_REQUIRED`、退出码 `0`、`boot_id` 不变、锁文件不存在，
 并确认 `acquire_upgrade_lock` / `upload_file` / `reboot` 均未被调用。
 H18 Servo 单轴烧写用 `python scripts/hardware_servo_single_axis.py
---preview-only --axis 1` 先做只读预览（默认读取 `.h18_config.ini`、默认 IP
+--preview-only --axis 1` 先做只读预览（默认读取 `configs/.h18_config.ini`、默认 IP
 `192.168.1.76`、目标 `5.0.18`）。实际烧写必须同时提供 `--axis`、
 `--confirm-version 5.0.18`、`--allow-servo-write` 与
 `--ack-platform-recovery`；脚本只用生产 `ControllerFlashTool` 烧 1 轴。
@@ -65,7 +65,7 @@ H18 Servo 单轴烧写用 `python scripts/hardware_servo_single_axis.py
 成功后重启一次并复检所选轴，其它轴必须保持原版本；失败即停、不继续烧
 剩余关节、不自动重启，由操作员手动重启控制器恢复驱动/服务，仍不行再硬重启。
 H18 全轴升级用 `python scripts/hardware_servo_full_upgrade.py --preview-only`
-预览（同一 `.h18_config.ini`）；实际执行必须再加 `--confirm-version 5.0.18`、
+预览（同一 `configs/.h18_config.ini`）；实际执行必须再加 `--confirm-version 5.0.18`、
 `--allow-full-axis-write` 与 `--ack-platform-recovery`。脚本复用生产
 `run_upgrade()`，模块为 `READY` 时按 `1..axis_count` 烧写全部关节，不做
 同版本跳过；烧写前同样强制校验断使能（可读状态，state 0；不要按急停）。

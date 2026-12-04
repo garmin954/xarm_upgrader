@@ -459,7 +459,7 @@ def test_parser_defaults_point_at_the_h18_rig(script: ModuleType) -> None:
     args = script.build_parser().parse_args([])
 
     assert args.ip == "192.168.1.76"
-    assert args.config == ".h18_config.ini"
+    assert args.config == "configs/.h18_config.ini"
     assert args.preview_only is False
     assert args.allow_full_axis_write is False
     assert args.ack_platform_recovery is False

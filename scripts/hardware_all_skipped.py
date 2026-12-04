@@ -31,7 +31,7 @@
 
 用法::
 
-    # 只读预检：默认读取 .h12_config.ini、默认 IP 192.168.1.76
+    # 只读预检：默认读取 configs/.h12_config.ini、默认 IP 192.168.1.76
     python scripts/hardware_all_skipped.py --preview-only
 
     # 执行全部跳过路径（只读；计划非全跳过时拒绝运行）
@@ -82,7 +82,7 @@ from xarm_upgrader.upgrades.registry import create_upgraders
 
 #: H12 测试台的便利默认值；实际连接后仍会执行完整身份与升级门禁。
 DEFAULT_H12_IP = "192.168.1.76"
-DEFAULT_H12_CONFIG_PATH = ".h12_config.ini"
+DEFAULT_H12_CONFIG_PATH = "configs/.h12_config.ini"
 
 #: 设备锁与内核启动标识；两者都不修改，只读取。
 LOCK_PATH = DEFAULT_LOCK_PATH

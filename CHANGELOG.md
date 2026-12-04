@@ -1,5 +1,20 @@
 # CHANGELOG
 
+## v1.54 — 2026-12-04
+
+主题：测试脚本的 INI 配置集中到仓库根目录 `configs/`。
+
+### 变更
+
+- 新增 `configs/`，移入 `.h7_config.ini`、`.h8_config.ini`、
+  `.h8_rollback_config.ini`、`.h12_config.ini`、`.h18_config.ini`、
+  `.h18_upgrade_config.ini`。
+- H7、H8、H8 回滚、H12、H18 单轴/全轴脚本的 `--config` 默认值与用法示例改为
+  `configs/...`；`docs/TESTING.md`、`docs/HARDWARE_TESTS.md` 同步。
+- 配置内的 `ips.txt`、`packages`、`tools`、`log` 仍相对项目根目录解析；从仓库
+  根目录运行脚本的行为不变。
+- 单元测试同步断言新的默认配置路径。
+
 ## v1.53 — 2026-12-04
 
 主题：H18 Servo 全轴 7 轴真机烧写通过；断使能状态约束与复检报告修复。
