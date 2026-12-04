@@ -12,6 +12,7 @@ from xarm_upgrader.domain.policies.identity import (
     axis_count_from_sn,
     controller_model_from_sn,
     cross_check_axis_count,
+    ensure_upgrade_supported,
     is_lite6_controller,
     validate_arm_sn,
     validate_controller_sn,
@@ -131,3 +132,28 @@ def test_device_rejects_axis_mismatch() -> None:
 def test_device_rejects_non_dg1000_controller_sn() -> None:
     with pytest.raises(DeviceIdentityError):
         validate_device_identity(_device(controller_sn="AC1000ABC"))
+
+
+def test_upgrade_gate_accepts_only_xs1305_with_dg1000() -> None:
+    """升级门禁放行客户确认的目标组合。"""
+    device = _device()
+    assert ensure_upgrade_supported(device) is device
+
+
+@pytest.mark.parametrize(
+    ("arm_sn", "arm_model", "axis"),
+    [
+        ("XF130512345678", ArmModel.XF1305, 5),
+        ("XI130512345678", ArmModel.XI1305, 6),
+    ],
+)
+def test_upgrade_gate_rejects_other_1305_arm_models(
+    arm_sn: str,
+    arm_model: ArmModel,
+    axis: int,
+) -> None:
+    """同属 1305 代际的 XF/XI 可被识别，但不得进入升级。"""
+    device = _device(arm_sn=arm_sn, arm_model=arm_model, axis_count=axis)
+    assert validate_device_identity(device) is device
+    with pytest.raises(DeviceIdentityError, match=r"only XS1305 \+ DG1000"):
+        ensure_upgrade_supported(device)

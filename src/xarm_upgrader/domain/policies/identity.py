@@ -135,6 +135,33 @@ def ensure_recognized_arm_model(arm_model: ArmModel) -> ArmModel:
     return arm_model
 
 
+#: 客户确认的可升级组合：XS1305 + DG1000。识别阶段允许 XF1305/XI1305，
+#: 但写操作门禁必须收紧到这一组合，避免把未验收机型当成正式支持。
+SUPPORTED_UPGRADE_ARM_MODEL = ArmModel.XS1305
+SUPPORTED_UPGRADE_CONTROLLER_MODEL = ControllerModel.DG1000
+
+
+def ensure_upgrade_supported(device: DeviceInfo) -> DeviceInfo:
+    """只有 XS1305 + DG1000 组合允许进入升级流程。
+
+    本函数是"识别"与"可升级"之间的门禁：身份读取仍可识别 XF1305/XI1305
+    供诊断使用，但计划阶段必须在此阻断，不能因为它们同属 1305 代际就放行。
+    """
+    if device.arm_model is not SUPPORTED_UPGRADE_ARM_MODEL:
+        raise DeviceIdentityError(
+            f"arm model {device.arm_model.value} is not supported for upgrade; "
+            "only XS1305 + DG1000 is allowed",
+            stage="identity",
+        )
+    if device.controller_model is not SUPPORTED_UPGRADE_CONTROLLER_MODEL:
+        raise DeviceIdentityError(
+            f"controller model {device.controller_model.value} is not supported "
+            "for upgrade; only XS1305 + DG1000 is allowed",
+            stage="identity",
+        )
+    return device
+
+
 def validate_device_identity(device: DeviceInfo) -> DeviceInfo:
     """对设备快照应用全部本地可验证的身份检查。"""
     validate_arm_sn(device.arm_sn)

@@ -2,8 +2,11 @@
 
 from xarm_upgrader.domain.policies.identity import (
     RECOGNIZED_ARM_MODELS,
+    SUPPORTED_UPGRADE_ARM_MODEL,
+    SUPPORTED_UPGRADE_CONTROLLER_MODEL,
     controller_model_from_sn,
     ensure_recognized_arm_model,
+    ensure_upgrade_supported,
     validate_arm_sn,
     validate_controller_sn,
     validate_device_identity,
@@ -20,6 +23,8 @@ from xarm_upgrader.domain.policies.version_policy import (
 
 __all__ = [
     "RECOGNIZED_ARM_MODELS",
+    "SUPPORTED_UPGRADE_ARM_MODEL",
+    "SUPPORTED_UPGRADE_CONTROLLER_MODEL",
     "UPGRADE_ORDER",
     "VersionAssessment",
     "assess_version",
@@ -28,6 +33,7 @@ __all__ = [
     "ensure_device_transition",
     "ensure_module_transition",
     "ensure_recognized_arm_model",
+    "ensure_upgrade_supported",
     "validate_arm_sn",
     "validate_controller_sn",
     "validate_device_identity",

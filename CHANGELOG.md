@@ -1,5 +1,21 @@
 # CHANGELOG
 
+## v1.41 — 2026-12-04
+
+主题：升级门禁收紧为 XS1305 + DG1000。
+
+### 变更
+
+- `domain/policies/identity.py` 新增 `ensure_upgrade_supported()`：只有
+  `ArmModel.XS1305` + `ControllerModel.DG1000` 允许进入升级；XF1305/XI1305
+  仍可被身份读取，但一律阻断。
+- `application/preflight_service.py`：`build_plan()` 在读身份之后、读版本
+  之前调用该门禁；任何非目标机型不会读取版本、解析包或进入写操作。
+- 测试：`test_identity.py` 增加门禁单元测试；`test_build_plan.py` 增加
+  XF1305/XI1305 在计划阶段被阻断的测试。
+- `docs/UPGRADE_FLOW.md §3`、`docs/HARDWARE_TESTS.md` 同步说明：XS1303、
+  UF850 等非目标组合与 XF/XI1305 一样不得升级。
+
 ## v1.40 — 2026-12-04
 
 主题：SSH 密码改为固定值，不再读取环境变量。

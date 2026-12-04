@@ -155,6 +155,31 @@ def test_all_modules_at_target_means_no_reboot(
     assert plan.requires_reboot is False
 
 
+@pytest.mark.parametrize(
+    ("arm_sn", "arm_model", "axis"),
+    [
+        ("XF130512345678", ArmModel.XF1305, 5),
+        ("XI130512345678", ArmModel.XI1305, 6),
+    ],
+)
+def test_build_plan_blocks_arm_models_other_than_xs1305(
+    resource_tree: Path,
+    app_config: AppConfig,
+    arm_sn: str,
+    arm_model: ArmModel,
+    axis: int,
+) -> None:
+    """识别可以，升级不行：同代际的 XF/XI1305 在计划阶段被门禁阻断。"""
+    del resource_tree
+    session = _session(
+        _outdated_versions(),
+        identity=_device(arm_sn=arm_sn, arm_model=arm_model, axis_count=axis),
+    )
+
+    with pytest.raises(DeviceIdentityError, match=r"only XS1305 \+ DG1000"):
+        PreflightService().build_plan(session, _request(app_config))
+
+
 def test_skipped_module_does_not_need_a_package(
     resource_tree: Path,
     app_config: AppConfig,

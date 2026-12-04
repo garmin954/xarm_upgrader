@@ -24,6 +24,7 @@ from xarm_upgrader.domain.exceptions import (
 from xarm_upgrader.domain.models.device import DeviceInfo, DeviceVersions
 from xarm_upgrader.domain.models.upgrade import UpgradeItem, UpgradePlan
 from xarm_upgrader.domain.models.version import Version
+from xarm_upgrader.domain.policies.identity import ensure_upgrade_supported
 from xarm_upgrader.domain.policies.ordering import canonical_order
 from xarm_upgrader.domain.policies.version_policy import assess_version
 from xarm_upgrader.domain.ports import DeviceSession
@@ -138,9 +139,10 @@ class PreflightService:
         2. 读架构 → 初版只接受 aarch64；
         3. 读身份，并要求身份快照里的架构与第 2 步一致（两处独立读取，
            不一致说明设备状态自相矛盾）；
-        4. 读六类版本；
-        5. 按固定顺序逐模块判定 → 解析唯一包；
-        6. 汇总 ``requires_reboot``。
+        4. 校验可升级组合：只有 XS1305 + DG1000 放行；
+        5. 读六类版本；
+        6. 按固定顺序逐模块判定 → 解析唯一包；
+        7. 汇总 ``requires_reboot``。
 
         计划里的目标版本全部来自配置（``request.config.target_for``），
         不从包名反推——包名只能用来**查找**包，不能定义"目标"。
@@ -161,6 +163,9 @@ class PreflightService:
             architecture=architecture,
             ip=session.ip,
         )
+        # 识别与可升级分离：XF1305/XI1305 仍可读出身份供诊断，但只有
+        # XS1305 + DG1000 允许继续读取版本、解析包并进入写操作。
+        ensure_upgrade_supported(device)
         versions = session.read_versions()
 
         resolver = PackageResolver()
