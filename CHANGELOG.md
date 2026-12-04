@@ -1,5 +1,42 @@
 # CHANGELOG
 
+## v1.45 — 2026-12-04
+
+主题：H8 Studio 安装联调脚本固化。
+
+### 变更
+
+- 新增 `scripts/hardware_studio_upgrade.py`：两阶段执行 H8。
+  - `--preview-only`：连接、识别、读版本、构建计划；不获取设备锁、不上传、
+    不安装、不重启。
+  - 实际安装：必须同时提供 `--allow-studio-write` 与 `--confirm-version`，
+    且确认值必须等于配置中的 studio 目标；缺少任一参数返回 `2` 且不连接。
+  - 只在内存中把 `enabled_items` 收窄为 studio，配置文件不修改；实际安装
+    复用生产 `run_upgrade()`，保持备份、安装、关键文件校验、写回
+    `release_config.json`、失败回滚、最多一次重启、复检与备份清理的既有语义。
+- 新增 `tests/unit/test_hardware_studio_upgrade.py`（13 例）：覆盖配置收窄、
+  只读预览、`SKIPPED` 不写、计划含其它模块时拒绝、预览阻断映射、实际安装
+  接线、目标版本确认与 CLI 授权前置。
+- `docs/HARDWARE_TESTS.md` 新增 §8 与 §3.5；H8 状态改为 `[x]`。已用
+  `xarmstudio-aarch64-2.8.0.tar.gz` 在 `192.168.1.76` 完成
+  `2.8.2 → 2.8.0` 同 major 降级安装：预览 `READY`、关键文件齐全、备份与
+  安装成功，重启后 `read_studio_version()` 返回 `2.8.0`。自动六类复检因
+  机械臂未使能（servo `status=3`、code 10）失败，脚本退出 `1`；人工使能后
+  `hardware_smoke.py --strict` 复检通过，六类版本全部可读且 Studio 为目标值。
+  安装前的三次预览/跳过路径均为零写操作。
+- H9 已执行：复检通过后调用生产 `StudioInstaller.cleanup_backup()`，
+  `succeeded=True`、`exit=0`，`software-bak` 已删除；Studio 仍为 `2.8.0`，
+  `software` 目录无变化。
+- `release_config.json` 仍是包内损坏 JSON（缺逗号），安装器没有可用基线，
+  未写回 `version`；该步骤只记警告，Studio 版本改由 WebSocket 复检。
+- 本次唯一一次重启同时应用了 12:23 已落盘但尚未重启的固件 `2.8.2`；
+  安装前运行版本仍是 `2.7.1`。
+- `docs/TESTING.md`、`docs/TASKS.md` 补充脚本用法。
+- 新增 `.h8_config.ini`：只启用 studio、目标 `2.8.0`，作为脚本默认测试配置。
+- 脚本默认值指向 H8 测试台：`--ip 192.168.1.76`、`--config .h8_config.ini`；
+  两者仍可显式覆盖，实际写操作仍要求 `--confirm-version` 与
+  `--allow-studio-write`。
+
 ## v1.44 — 2026-12-04
 
 主题：H7 固件安装联调脚本固化。

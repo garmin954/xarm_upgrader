@@ -32,10 +32,12 @@
     python scripts/hardware_firmware_upgrade.py  --confirm-version 2.8.2 --allow-firmware-write
 
     # 也可以显式指定测试台参数
-    python scripts/hardware_firmware_upgrade.py --ip 192.168.1.76 --config .h7_config.ini --preview-only
+    python scripts/hardware_firmware_upgrade.py \
+        --ip 192.168.1.76 --config .h7_config.ini --preview-only
 
     # 机器可读输出
-    python scripts/hardware_firmware_upgrade.py --confirm-version 2.8.2 --allow-firmware-write --json
+    python scripts/hardware_firmware_upgrade.py \
+        --confirm-version 2.8.2 --allow-firmware-write --json
 
 退出码：``0`` 预览成功、无需升级或安装成功；``1`` 设备/预检/安装/复检
 失败；``2`` 参数、配置、依赖或计划契约错误（未执行固件写操作）。

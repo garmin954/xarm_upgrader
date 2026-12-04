@@ -39,6 +39,11 @@ H7 固件安装用 `python scripts/hardware_firmware_upgrade.py --preview-only`
 必须再加 `--confirm-version <目标> --allow-firmware-write`，目标必须与配置
 一致。脚本只在内存中启用 firmware，复用生产编排完成加锁、上传、安装、
 最多一次重启和复检。
+H8 Studio 安装用 `python scripts/hardware_studio_upgrade.py --preview-only`
+先做只读预览（默认读取 `.h8_config.ini`、默认 IP 同上）；实际安装必须再加
+`--confirm-version <目标> --allow-studio-write`。脚本只在内存中启用 studio，
+复用生产编排完成备份、安装、回滚、最多一次重启、复检与备份清理。现场
+Studio 已是配置目标时会判定 `SKIPPED`，实际写测试需要同 major 的其它版本包。
 
 至少覆盖：
 - XS1305 + DG1000 目标验收组合。

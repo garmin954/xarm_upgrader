@@ -58,8 +58,8 @@ H6 会对 `/run` 写锁文件，必须在维护窗口执行。
 | 编号 | 状态 | 验证内容 | 代码位置 | 通过判据 |
 |---|---|---|---|---|
 | H7 | [x] | 固件安装：`/bin/sh`、`sudo`、`chmod`、软链/拷贝分支 | `upgrades/firmware/installer.py:133`、`scripts/hardware_firmware_upgrade.py`（§7） | 脚本退出码 0；重启后 `version_number` 等于目标 |
-| H8 | [ ] | Studio 离线安装：备份、关键文件大小、`release_config.json` | `upgrades/studio/installer.py:65` | 复检版本等于目标；失败可回滚 |
-| H9 | [ ] | 复检通过后清理 `software-bak` | `upgrades/studio/installer.py:603` | 备份被删除；清理失败只报警告 |
+| H8 | [x] | Studio 离线安装：备份、关键文件大小、`release_config.json` | `upgrades/studio/installer.py:65`、`scripts/hardware_studio_upgrade.py`（§8） | 复检版本等于目标；失败可回滚 |
+| H9 | [x] | 复检通过后清理 `software-bak` | `upgrades/studio/installer.py:603` | 备份被删除；清理失败只报警告 |
 | H10 | [x] | 单次整机重启 + 重连等待 | `session.py:481`、`session.py:532` | 只重启一次；`reboot_wait_s` 内恢复；未恢复记 `FAILED` |
 | H11 | [~] | 重启后六类版本复检 | `application/verification_service.py:29` | 安装项等于目标；跳过项未变；禁用项只记录 |
 | H12 | [ ] | 全部跳过路径 | `application/upgrade_orchestrator.py:69` | `NO_UPGRADE_REQUIRED`，不获取锁、不重启 |
@@ -70,6 +70,15 @@ H6 会对 `/run` 写锁文件，必须在维护窗口执行。
 | H17 | [ ] | 真实并发锁冲突 | `devices/lock.py` | 第二个客户端 `DEVICE_BUSY`；不删锁 |
 
 H7/H10 已在 2026-12-04 用 XS1305 从 2.8.2 降级到 2.7.1 验证；H11 的自动化复检因重启后机械臂未使能而失败，人工使能后六类版本全部可读。详见 §3.4。
+
+H8 已固化为 `scripts/hardware_studio_upgrade.py`（§8）。2026-12-04 用
+`xarmstudio-aarch64-2.8.0.tar.gz` 在 `192.168.1.76` 完成
+`2.8.2 → 2.8.0` 同 major 降级安装：备份、安装、关键文件校验全部通过，
+重启后 WebSocket 报告 Studio `2.8.0`。自动六类复检因机械臂未使能
+（servo `status=3`）失败，脚本退出 `1`；人工使能后
+`hardware_smoke.py --strict` 复检通过，Studio `2.8.0`、firmware `2.8.2`、
+servo 7×`5.0.19`、end_io `3.1.7`、safe `5.6.15`、pwr `5.6.11`。
+H9 已执行：`cleanup_backup()` 返回成功，`software-bak` 已删除。详见 §3.5、§3.6。
 
 ---
 
@@ -114,7 +123,7 @@ H7/H10 已在 2026-12-04 用 XS1305 从 2.8.2 降级到 2.7.1 验证；H11 的�
 
 | 编号 | 状态 | 项目 | 说明 |
 |---|---|---|---|
-| H39 | [ ] | XS1305 + DG1000 目标组合 | XS1305 已通过 L0、H6、H7（2.8.2→2.7.1，2026-12-04）；Studio/驱动烧写等写路径与全矩阵仍未验证 |
+| H39 | [ ] | XS1305 + DG1000 目标组合 | XS1305 已通过 L0、H6、H7、H8、H9（Studio 2.8.2→2.8.0，2026-12-04）；驱动烧写等写路径与全矩阵仍未验证 |
 | H40 | [ ] | 末端板 V1.x 与新版各一块 | H19 的前置 |
 | H41 | [ ] | x86 路径 | 明确不在初版范围，不验证 |
 | H42 | [ ] | 新/老固件代际差异 | 覆盖密码、Studio、端口差异 |
@@ -126,7 +135,7 @@ H7/H10 已在 2026-12-04 用 XS1305 从 2.8.2 降级到 2.7.1 验证；H11 的�
 | 阻塞 | 影响 |
 |---|---|
 | 平台恢复流程未提供 | H23、H33，以及任何失败路径的驱动烧写测试 |
-| XS1305 完成 L0、H6、H7 安装 | H39 与其余升级写路径 |
+| XS1305 完成 L0、H6–H9 | H39 与其余升级写路径 |
 | 无 V1.x 末端板 | H19、H40 |
 
 ## 3. 逐次执行记录模板
@@ -225,6 +234,58 @@ H7/H10 已在 2026-12-04 用 XS1305 从 2.8.2 降级到 2.7.1 验证；H11 的�
 > 包解析到 `xarmcontroller-aarch64-2.8.2.tar.gz`，全程零写操作。实际安装需
 > `--confirm-version 2.8.2 --allow-firmware-write`。
 
+### 3.5 2026-12-04 H8 Studio 安装（2.8.2 → 2.8.0）
+
+```text
+日期 / 执行人：2026-12-04 / 项目负责人
+设备：XS1305（SN XS130510D43A04）+ DG1000（SN DG100022050L01）
+环境：192.168.1.76 / 维护窗口 / 只启用 studio / 目标 2.8.0（同 major 降级）
+执行项：H8（安装部分）、H11（部分）
+命令或操作：python scripts/hardware_studio_upgrade.py --confirm-version 2.8.0 --allow-studio-write --json
+结果：安装成功；重启后 WebSocket 报告 Studio 2.8.0；自动六类复检因机械臂未使能失败，
+      人工使能后 smoke 复检通过（Studio 2.8.0、firmware 2.8.2、servo 7×5.0.19、
+      end_io 3.1.7、safe 5.6.15、pwr 5.6.11）
+证据：
+- 预览 READY；目标 2.8.0 唯一匹配 xarmstudio-aarch64-2.8.0.tar.gz（SHA256 50a139e…f7b）；
+  包内关键文件 python、xarmcore、xarmdaemon、xarmjedi 齐全且非空
+- 安装日志：source_path=/home/uf/.UFACTORY/xarmstudio-aarch64-2.8.0.tar.gz；
+  update …/config/release_config.json、…/software、xarm_studio_start.sh
+- /home/uf/.UFACTORY/xarm/software mtime 14:18；/home/uf/.UFACTORY/xarm/software-bak 保留
+- 重启后 boot_id 变化、uptime 重新计时；read_studio_version = 2.8.0
+- 人工使能后 python scripts/hardware_smoke.py --ip 192.168.1.76 --strict：
+  connect、read_architecture、read_identity、read_versions、read_strict_versions、close 全部通过
+- release_config.json 仍为包内损坏 JSON（缺逗号），安装器没有可用基线，未写回
+  version；按设计此步骤只记警告，Studio 版本改由 WebSocket 复检
+偏差与风险：
+- 自动复检失败只因机械臂未使能（servo status=3、code 10），不是 Studio 安装失败；
+  人工使能后 strict smoke 已补齐复检
+- 失败回滚路径未在本轮真机触发（安装成功）；回滚命令由单元/集成测试覆盖
+- software-bak 在复检通过后由 H9 清理；清理前它是唯一回滚点
+- 本次重启同时应用了 12:23 已落盘但尚未重启的固件 2.8.2；安装前运行版本仍是 2.7.1
+后续动作：H9 已执行，见 §3.6；Studio 2.8.0 与其它模块均保持可读
+```
+
+### 3.6 2026-12-04 H9 清理 software-bak
+
+```text
+日期 / 执行人：2026-12-04 / 项目负责人
+设备：XS1305（SN XS130510D43A04）+ DG1000（SN DG100022050L01）
+环境：192.168.1.76 / 维护窗口 / Studio 2.8.0 已通过 strict smoke 复检
+执行项：H9
+命令或操作：调用生产 StudioInstaller.cleanup_backup(session, context)
+结果：通过
+证据：
+- cleanup_backup：succeeded=True、exit=0、message=None
+- /home/uf/.UFACTORY/xarm/software-bak 不存在
+- /home/uf/.UFACTORY/xarm/software 保持 mtime 14:18；xarmcore 106831136 bytes
+- read_studio_version = 2.8.0
+偏差与风险：
+- 本次不是由编排自动调用：H8 的自动复检因机械臂未使能失败，编排按设计保留了
+  备份；人工使能并确认 Studio 2.8.0 后，再单独调用生产 cleanup_backup() 完成 H9
+- 删除备份后不再保留 Studio 2.8.2 回滚点；如需回滚必须重新提供 2.8.2 包
+后续动作：无
+```
+
 ## 4. 判定原则
 
 - 任一写操作前，设备身份、SN、机型、控制器型号、架构、版本和包校验必须全部完成；
@@ -309,3 +370,67 @@ python scripts/hardware_firmware_upgrade.py \
 
 退出码：`0` 预览成功、无需升级或安装成功；`1` 设备/预检/安装/复检失败；
 `2` 参数、配置、依赖或计划契约错误（未执行固件写操作）。
+
+## 8. H8 Studio 安装联调脚本
+
+`scripts/hardware_studio_upgrade.py` 把 H8 固化为“先只读预览、再显式授权安装”
+的两阶段脚本。它复用生产 `run_upgrade()`，不在脚本里复制备份、安装、回滚、
+重启或复检逻辑。
+
+脚本默认读取仓库根目录的 `.h8_config.ini`（只启用 studio，目标由
+`studio_xarm` 决定；当前测试配置为 `2.8.0`），默认 IP 为 H8 测试台
+`192.168.1.76`；两者都可用参数覆盖。
+
+```bash
+# 1. 只读预览：连接、识别、读版本、构建计划；不获取锁、不上传、不重启
+python scripts/hardware_studio_upgrade.py --preview-only
+
+# 2. 实际安装：目标版本必须与配置中的 studio 目标一致
+python scripts/hardware_studio_upgrade.py \
+    --confirm-version 2.8.0 --allow-studio-write
+
+# 3. 显式指定测试台参数也可以
+python scripts/hardware_studio_upgrade.py \
+    --ip 192.168.1.76 --config .h8_config.ini --preview-only
+
+# 4. 机器可读输出
+python scripts/hardware_studio_upgrade.py \
+    --confirm-version 2.8.0 --allow-studio-write --json
+```
+
+安全前置：
+
+- 实际安装必须同时提供 `--allow-studio-write` 与 `--confirm-version`；
+  缺少任一参数时返回 `2`，不连接设备；
+- `--confirm-version` 必须等于配置中的 `studio` 目标版本，防止误用默认目标；
+- 只在内存中把 `enabled_items` 收窄为 `studio`，配置文件不修改；其它模块
+  本轮不会执行；
+- 预览为 `SKIPPED`（已是目标版本）时不执行任何写操作；
+- 安装仍由生产编排执行：固定顺序、加锁、上传、备份、安装、关键文件大小
+  校验、写回 `release_config.json`、失败立即回滚、最多一次重启、复检；
+- 安装阶段保留 `software-bak`；只有重启复检通过后，编排才调用
+  `cleanup_after_verification()` 删除备份（H9）。复检失败时备份保留，不要
+  手工删除这一唯一回滚点；
+- 重启等待期间操作员必须完成急停释放与授权使能，否则复检会因读版本失败
+  而 `FAILED`；脚本不会自动使能或触发运动。
+
+2026-12-04 实装记录：项目负责人补充 `packages/studio/xarmstudio-aarch64-2.8.0.tar.gz`
+后，`.h8_config.ini` 的目标改为 `2.8.0`。预览为 `READY`，实际安装完成，
+重启后 `read_studio_version()` 返回 `2.8.0`；自动六类复检因机械臂未使能
+（servo `status=3`、code 10）失败，脚本退出 `1`。人工使能后
+`hardware_smoke.py --strict` 复检通过，六类版本全部可读且 Studio 为目标值；
+H9 已通过生产 `cleanup_backup()` 删除备份。详见 §3.5、§3.6。
+
+2026-12-04 首次 `--preview-only` 复跑：连接与身份读取成功（XS1305 + DG1000，
+SDK 报告固件 `2.7.1`），但设备在 H7 重启后仍未使能，末端版本返回 `*.*.*`，
+预检以 `DEVICE_READ_FAILED` 退出 `1`，零写操作。人工完成急停释放与授权使能
+后重跑：六类版本全部可读（firmware `2.7.1`、studio `2.8.2`、servo 7×`5.0.19`、
+end_io `3.1.7`、safe `5.6.15`、pwr `5.6.11`），Studio 计划 `SKIPPED`，退出 `0`，
+零写操作。随后以实际安装参数（`--confirm-version 2.8.2 --allow-studio-write`）
+复跑：主流程走到计划校验后记录 `write-skipped`，退出 `0`、
+`writes_performed=false`，说明已达标设备不会被重新安装。上述三步验证了
+授权前置、只读预览与跳过门槛；真实安装见上方实装记录和 §3.5。失败回滚路径
+与 H9 备份清理尚未实际触发（本次安装成功，备份按设计保留）。
+
+退出码：`0` 预览成功、无需升级或安装成功；`1` 设备/预检/安装/复检失败；
+`2` 参数、配置、依赖或计划契约错误（未执行 Studio 写操作）。
