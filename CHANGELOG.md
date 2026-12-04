@@ -1,5 +1,60 @@
 # CHANGELOG
 
+## v1.35 — 2026-12-04
+
+主题：Phase 3 —— 统一升级器接口接线（Firmware、Studio）。
+
+### 变更
+
+- `upgrades/base.py`：`BaseUpgrader.install()` 增加 `device` 参数；移除 `read_current_version()` 与 `resolve_package()`。
+- `upgrades/firmware/__init__.py`：`FirmwareUpgrader` 改为 `BaseUpgrader` 实现，转交 `FirmwareInstaller`。
+- `upgrades/studio/installer.py`：`StudioUpgrader` 同上，转交 `StudioInstaller`。
+- 新增 `tests/unit/test_firmware_upgrader.py`（6 例）、`tests/unit/test_studio_upgrader.py`（5 例）。
+- `tests/unit/test_ordering.py`：占位模块断言从 `read_current_version()` 改为 `install()`。
+
+### 为什么改接口
+
+`BaseUpgrader.install(context, package)` 最初不带设备会话——当时还没有任何连接实现，
+签名是"先写骨架"的产物。Phase 2.5 补上真实会话后，这个签名成了硬伤：
+
+* 升级器拿不到会话，就无法执行任何远端操作；
+* 编排层只能绕过接口直接调 `XxxInstaller`；
+* `ARCHITECTURE.md §6` 的"所有升级模块实现统一接口"因此名存实亡。
+
+这是**接口契约变更**，按 AGENTS.md 需要显式告知：`install()` 现在接收
+`DeviceSession`，`read_current_version()` / `resolve_package()` 已删除。
+
+### 为什么删掉两个方法
+
+版本读取与选包已由 `PreflightService.build_plan()` 统一完成（Phase 2 的
+`PackageResolver`）。保留 `read_current_version()` 等于给每个模块开一条
+"自己再读一遍"的隐路径——两处读取必然产生两个版本来源，而升级决策只应
+基于计划里那一份。
+
+### 升级器剩下的唯一职责
+
+不重启控制器。安装器已经返回结构化 `InstallReport`，在升级器里再包一层
+"检查结果"只会变成同义反复。测试用"访问 `reboot` 即抛错"的替身固定这条约束。
+
+### Studio 的备份时机
+
+有测试确认安装阶段**不调用** `cleanup_backup()`。`software-bak` 是唯一的回滚点，
+只能在重启复检通过后清理；提前删掉，失败时就无处可回。
+
+### 测试
+
+```text
+python scripts/check.py
+612 passed
+ruff / format / mypy 全部通过
+```
+
+### 未验证
+
+**未在真机执行任何安装。** 固件与 Studio 的安装器都只在本机沙箱预演过脚本
+（`test_rehearse_install_script.py`、`test_studio_script_rehearsal.py`），
+不证明真机上的 `/bin/sh`、`sudo`、`chmod`、现有软链状态与沙箱一致。
+
 ## v1.34 — 2026-12-04
 
 主题：真实设备会话（`Dg1000DeviceSession` + `Dg1000DeviceFactory`），Phase 3 前置。

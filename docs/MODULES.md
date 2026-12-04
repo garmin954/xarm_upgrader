@@ -2,23 +2,30 @@
 
 ## 1. 通用升级器接口
 
-建议定义同步接口：
+同步接口（Phase 3 更新）：
 
 ```python
-class BaseUpgrader(Protocol):
+class BaseUpgrader(ABC):
     item: UpgradeItemType
 
-    def read_current_version(self, device: DeviceSession) -> Version:
-        ...
-
-    def resolve_package(self, context: UpgradeContext) -> Package:
-        ...
-
-    def install(self, context: UpgradeContext, package: Package) -> InstallReport:
+    def install(
+        self,
+        device: DeviceSession,
+        context: UpgradeContext,
+        package: Package,
+    ) -> InstallReport:
         ...
 ```
 
-具体实现可使用 ABC 或 Protocol。升级器不负责批次循环、设备重启和最终汇总。
+具体实现使用 ABC。升级器不负责批次循环、设备重启和最终汇总。
+
+**接口演进说明**：初版签名是 `install(context, package)`，不带设备会话——当时
+还没有任何连接实现。Phase 2.5 补上真实会话后该签名无法执行远端操作，编排层
+只能绕过接口直接调用安装器。现已改为接收 `DeviceSession`。
+
+同时**移除**了初版的 `read_current_version()` 与 `resolve_package()`：版本读取
+与选包由 `PreflightService.build_plan()` 统一完成，升级器再读一遍会产生两个
+版本来源。升级器只做安装，不做判定。
 
 ## 2. 模块职责
 

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import cast
+from typing import Any, cast
 
 import pytest
 
@@ -44,7 +44,23 @@ def test_registry_returns_fixed_order() -> None:
     assert tuple(upgrader.item for upgrader in upgraders) == UPGRADE_ORDER
 
 
-def test_placeholder_modules_do_not_write() -> None:
+def test_unported_modules_refuse_to_install() -> None:
+    """未接线的模块必须抛 ``UpgradeNotImplementedError``，不能"看起来能跑"。
+
+    这是"不得猜测实现"的可执行版本：占位模块不会尝试任何设备操作。
+    """
+    implemented = {UpgradeItemType.FIRMWARE, UpgradeItemType.STUDIO}
     for upgrader in create_upgraders():
+        if upgrader.item in implemented:
+            continue  # 已接线，见 test_firmware_upgrader.py 与 test_studio_installer.py
         with pytest.raises(UpgradeNotImplementedError):
-            upgrader.read_current_version(cast(DeviceSession, None))
+            upgrader.install(
+                cast(DeviceSession, None),
+                cast(Any, None),
+                cast(Any, None),
+            )
+
+
+def test_firmware_upgrader_is_wired() -> None:
+    by_item = {upgrader.item: upgrader for upgrader in create_upgraders()}
+    assert type(by_item[UpgradeItemType.FIRMWARE]).__name__ == "FirmwareUpgrader"

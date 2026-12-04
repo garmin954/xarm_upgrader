@@ -199,11 +199,28 @@
 
 ## Phase 3：非驱动模块
 
-- [ ] Firmware 安装器。
-- [ ] Studio 安装器、备份与回滚。
+- [x] Firmware 安装器。
+  - 安装逻辑 Phase 1.5 已完成（`upgrades/firmware/installer.py`，12 例 + 2 例 dry-run）。
+  - **2026-12-04 完成接口接线**：`FirmwareUpgrader` 从 `NotPortedUpgrader` 改为实现 `BaseUpgrader`，把会话转交给注入的 `FirmwareInstaller`。此前 `BaseUpgrader.install(context, package)` **不接收设备会话**，升级器无法做任何远端操作，编排层只能绕过接口直接调用 `XxxInstaller`——"所有升级模块实现统一接口"（`ARCHITECTURE.md §6`）名存实亡。
+  - **接口签名变更**：`BaseUpgrader.install(device, context, package)`。同时**移除** `read_current_version()` 与 `resolve_package()`：版本读取与选包已由 `PreflightService.build_plan()` 统一完成（Phase 2），每个升级器再读一遍会产生两个版本来源，等于留一条绕开计划的隐路径。
+  - 升级器额外承担的唯一责任是**不重启控制器**（重启由编排层在全部模块成功后执行一次）。有测试用"访问 `reboot` 即抛错"的替身验证这一点。
+  - 新增 `tests/unit/test_firmware_upgrader.py`（6 例）。
+- [x] Studio 安装器、备份与回滚。
+  - 安装/备份/回滚 Phase 1.5 已完成（`upgrades/studio/installer.py`，23 例，含旧项目回滚缺逗号等缺陷回归）。
+  - **2026-12-04 完成接口接线**：`StudioUpgrader` 改为 `BaseUpgrader` 实现，转交 `StudioInstaller`。
+  - 有测试确认安装阶段**不调用** `cleanup_backup()`：`software-bak` 只能在重启复检通过后清理，提前删掉就失去唯一回滚点。
+  - 新增 `tests/unit/test_studio_upgrader.py`（5 例）。
 - [ ] 安装脚本结果检查。
+  - 现状：固件靠脚本退出码（非零即失败），Studio 靠退出码 + 关键文件大小比对 + `release_config.json` 写回校验。两者都已检查结果，但**都未在真机执行过**。
+  - 待补：真机维护窗口验证 `/bin/sh`、`sudo`、`chmod`、现有软链状态；以及固件安装后 `xArmX3-controler` 运行文件的软链/拷贝分支实际走哪一条。
 
 验收：模拟成功/失败/回滚；目标控制器实机验证通过后才进入发布分支。
+
+验收记录（2026-12-04，接口接线部分）：
+
+- `python scripts/check.py` → `612 passed`，ruff/format/mypy 全部通过。
+- 已接线：Firmware、Studio。未接线（继续显式抛 `NOT_IMPLEMENTED`）：Servo、End IO、Safe、PWR——它们属于 Phase 4。
+- **未在真机执行任何安装。** 所有测试使用假会话；`test_rehearse_install_script.py` 与 `test_studio_script_rehearsal.py` 在本机沙箱内预演脚本，不连接设备。
 
 ## Phase 4：驱动烧写
 

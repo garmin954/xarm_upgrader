@@ -42,7 +42,7 @@ from xarm_upgrader.domain.models.commands import RemoteCommandResult
 from xarm_upgrader.domain.models.packages import Package
 from xarm_upgrader.domain.models.upgrade import InstallReport, InstallStep, UpgradeContext
 from xarm_upgrader.domain.ports import DeviceSession
-from xarm_upgrader.upgrades.base import NotPortedUpgrader
+from xarm_upgrader.upgrades.base import BaseUpgrader
 from xarm_upgrader.upgrades.studio.package import KEY_FILES, StudioPackageInfo, read_package_info
 from xarm_upgrader.upgrades.studio.script import INSTALL_SCRIPT
 
@@ -586,15 +586,27 @@ def _install_failure(
     )
 
 
-class StudioUpgrader(NotPortedUpgrader):
+class StudioUpgrader(BaseUpgrader):
     """安装 xArm Studio 离线包。
 
-    ``BaseUpgrader.install(context, package)`` 不接收设备会话，因此实际安装
-    由编排层调用 ``StudioInstaller.install(device, context, package)``；本类
-    在 Phase 5 完成接线前保持显式未实现。
+    外观层，把会话转交给 ``StudioInstaller``。安装器负责备份、回滚与关键
+    文件校验；升级器与安装器都不重启控制器，也不清理 ``software-bak``——
+    备份必须在重启复检通过后由编排层调用 ``StudioInstaller.cleanup_backup()``
+    清理。
     """
 
     item = UpgradeItemType.STUDIO
+
+    def __init__(self, installer: StudioInstaller | None = None) -> None:
+        self._installer = installer or StudioInstaller()
+
+    def install(
+        self,
+        device: DeviceSession,
+        context: UpgradeContext,
+        package: Package,
+    ) -> InstallReport:
+        return self._installer.install(device, context, package)
 
 
 __all__ = [
