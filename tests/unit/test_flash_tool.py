@@ -22,6 +22,7 @@ from xarm_upgrader.domain.models.version import Version
 from xarm_upgrader.upgrades.drivers.flash_tool import (
     ALL_SUCCEED_MARKER,
     REMOTE_BIN_BY_BOARD,
+    REMOTE_FLASH_SCRIPT,
     REMOTE_TOOL_DIR,
     BoardRequest,
     ControllerFlashTool,
@@ -362,6 +363,44 @@ def test_bin_uploaded_under_fixed_remote_name(tmp_path: Path) -> None:
 
     targets = {remote for _, remote in device.uploads}
     assert f"{REMOTE_TOOL_DIR}/io_board_app.bin" in targets
+
+
+def test_shared_servo_bin_is_uploaded_once(tmp_path: Path) -> None:
+    """7 个关节共用 ``uf_servo_app.bin``；不得重复上传同一个文件 7 次。"""
+    device = FakeDevice()
+    tool = _tool(tmp_path)
+    boards = [_board(axis, tmp_path) for axis in range(1, 8)]
+
+    tool.flash(device, _context(tmp_path), boards)
+
+    servo_uploads = [remote for _, remote in device.uploads if remote.endswith("uf_servo_app.bin")]
+    assert len(servo_uploads) == 1
+
+
+def test_each_distinct_bin_is_uploaded_once(tmp_path: Path) -> None:
+    """四类驱动板各上传一次，共 4 个 BIN。"""
+    device = FakeDevice()
+    tool = _tool(tmp_path)
+    boards = [_board(1, tmp_path), _board(9, tmp_path), _board(10, tmp_path), _board(11, tmp_path)]
+
+    tool.flash(device, _context(tmp_path), boards, io_version=Version.parse("3.1.7"))
+
+    bin_uploads = [remote for _, remote in device.uploads if remote.startswith(REMOTE_TOOL_DIR)]
+    assert len(bin_uploads) == 4
+    assert len(set(bin_uploads)) == 4
+
+
+def test_every_board_still_runs_flash_py_once(tmp_path: Path) -> None:
+    """上传去重不能减少烧写调用次数：每块板仍各执行一次 flash.py。"""
+    device = FakeDevice()
+    tool = _tool(tmp_path)
+    boards = [_board(axis, tmp_path) for axis in range(1, 8)]
+
+    tool.flash(device, _context(tmp_path), boards)
+
+    flash_calls = [c for c in device.commands if c.startswith(f"python3 {REMOTE_FLASH_SCRIPT} ")]
+    assert len(flash_calls) == 7
+    assert len(set(flash_calls)) == 7, "每条命令的板号必须不同"
 
 
 def test_archive_is_uploaded_and_extracted_with_absolute_target(tmp_path: Path) -> None:

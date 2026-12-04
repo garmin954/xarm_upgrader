@@ -6,15 +6,17 @@ Messages are human-readable and may change; automation must inspect
 
 from __future__ import annotations
 
-from typing import ClassVar
-
 from xarm_upgrader.domain.enums.errors import ErrorCode
 
 
 class UpgradeError(Exception):
-    """Base class for every expected tool failure."""
+    """Base class for every expected tool failure.
 
-    code: ClassVar[ErrorCode] = ErrorCode.INTERNAL_ERROR
+    ``code`` 默认是类属性，但允许实例覆盖：``ModuleInstallError`` 需要保留
+    底层模块的真实错误码（见该类说明）。因此这里不声明为 ``ClassVar``。
+    """
+
+    code: ErrorCode = ErrorCode.INTERNAL_ERROR
 
     def __init__(
         self,
@@ -110,6 +112,33 @@ class FlashProtocolError(UpgradeError):
     """A driver flash operation failed or its result was ambiguous."""
 
     code = ErrorCode.FLASH_PROTOCOL_FAILED
+
+
+class ModuleInstallError(UpgradeError):
+    """A module install failed inside a device run.
+
+    模块安装失败的**具体原因**由 ``InstallReport.error_code`` 携带（固件失败是
+    ``FIRMWARE_INSTALL_FAILED``，烧写失败是 ``FLASH_PROTOCOL_FAILED``……）。
+    本异常的 ``code`` 因此是**实例属性**：保留原始错误码，而不是把它统一
+    压成 ``MODULE_INSTALL_FAILED``，否则批次汇总就分不清是哪种失败。
+
+    ``item`` 记录是哪个模块失败；没有它，批次结果只能说"这台设备失败了"。
+    """
+
+    code = ErrorCode.MODULE_INSTALL_FAILED
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        item: object,
+        error_code: ErrorCode | None,
+        stage: str | None = None,
+        cause: BaseException | None = None,
+    ) -> None:
+        super().__init__(message, stage=stage, cause=cause)
+        self.item = item
+        self.code = error_code or ErrorCode.MODULE_INSTALL_FAILED
 
 
 class VerificationError(UpgradeError):

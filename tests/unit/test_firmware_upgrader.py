@@ -14,12 +14,9 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-import pytest
-
 from tests.support import FIRMWARE_PACKAGE
 from xarm_upgrader.domain.enums.device import Architecture, ArmModel, ControllerModel
 from xarm_upgrader.domain.enums.modules import UpgradeItemType
-from xarm_upgrader.domain.exceptions import UpgradeNotImplementedError
 from xarm_upgrader.domain.models.device import DeviceInfo, DeviceVersions
 from xarm_upgrader.domain.models.packages import Package
 from xarm_upgrader.domain.models.upgrade import InstallReport, InstallStep, UpgradeContext
@@ -127,20 +124,6 @@ def test_install_does_not_reboot(tmp_path: Path) -> None:
 
     upgrader = FirmwareUpgrader(installer=FakeInstaller())
     upgrader.install(RebootForbidden(), _context(tmp_path), _package(tmp_path))
-
-
-def test_unported_modules_still_refuse_explicitly(tmp_path: Path) -> None:
-    """未实现模块必须抛错，不能返回一个"看起来成功"的假报告。
-
-    Phase 3 已接线的模块（Firmware、Studio）不在本断言范围内——它们有各自
-    的安装器测试。
-    """
-    implemented = {UpgradeItemType.FIRMWARE, UpgradeItemType.STUDIO}
-    for upgrader in create_upgraders():
-        if upgrader.item in implemented:
-            continue
-        with pytest.raises(UpgradeNotImplementedError):
-            upgrader.install(object(), _context(tmp_path), _package(tmp_path))
 
 
 def test_registry_returns_an_implemented_firmware_upgrader() -> None:

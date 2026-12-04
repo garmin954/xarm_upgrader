@@ -1,13 +1,42 @@
-"""Serialize module execution for one device."""
+"""Serialize module execution for one device.
+
+Phase 5 第一项：把六个升级器按固定顺序串起来。本层只做三件事：
+
+1. 按 ``UpgradePlan.items`` 的顺序逐模块执行——顺序由计划层规范化，
+   这里不再排序，也不读取配置的 ``items``；
+2. 把每个 ``InstallReport`` 转成 ``ModuleRun``；
+3. 任一模块失败立即停止，**不重启控制器、不恢复驱动、不重试**。
+
+本层不获取设备锁、不重启、不读取版本。那些属于编排层，因为它们的时机
+是跨模块的（锁要在全部模块之前获取，重启要在全部模块成功之后）。
+"""
 
 from __future__ import annotations
 
 from collections.abc import Iterable
+from datetime import datetime, timezone
+from pathlib import Path
 
-from xarm_upgrader.application.models import BatchRequest
+from xarm_upgrader.application.models import (
+    BatchRequest,
+    DeviceUpgradeRun,
+    ModuleRun,
+)
+from xarm_upgrader.domain.cancellation import CancellationCheck
 from xarm_upgrader.domain.enums.modules import UpgradeItemType
-from xarm_upgrader.domain.exceptions import UpgradeNotImplementedError
-from xarm_upgrader.domain.models.results import DeviceUpgradeResult
+from xarm_upgrader.domain.enums.states import ModuleState
+from xarm_upgrader.domain.exceptions import (
+    ModuleInstallError,
+    StateTransitionError,
+    UpgradeCancelled,
+    UpgradeError,
+)
+from xarm_upgrader.domain.models.upgrade import (
+    InstallReport,
+    UpgradeContext,
+    UpgradeItem,
+    UpgradePlan,
+)
 from xarm_upgrader.domain.policies.ordering import UPGRADE_ORDER
 from xarm_upgrader.domain.ports import DeviceSession
 from xarm_upgrader.upgrades.base import BaseUpgrader
@@ -27,9 +56,149 @@ class DeviceUpgradeRunner:
             raise ValueError(f"missing upgraders: {', '.join(missing)}")
         self._upgraders = tuple(by_item[item] for item in UPGRADE_ORDER)
 
-    def run(self, session: DeviceSession, request: BatchRequest) -> DeviceUpgradeResult:
-        """Execute the plan; implemented with the plan in Phase 5."""
-        raise UpgradeNotImplementedError(
-            "per-device module execution is not implemented in the Phase 1 skeleton",
-            stage="upgrading",
+    def run(
+        self,
+        session: DeviceSession,
+        request: BatchRequest,
+        plan: UpgradePlan,
+        *,
+        cancellation: CancellationCheck,
+    ) -> DeviceUpgradeRun:
+        """按计划顺序执行模块；返回已完成的部分与失败原因。
+
+        失败**不抛出**（``UpgradeCancelled`` 除外地转换成 ``failure``）：
+        调用方需要知道失败发生在哪个模块，而异常里没有这个信息。调用方
+        据 ``failure`` 决定设备状态，并保证不重启控制器。
+
+        取消只在**模块边界**检查。``flash.py`` 在远端运行，客户端中断
+        不会停止它；在烧写途中抛异常只会让本地状态与设备状态脱节
+        （``UPGRADE_FLOW.md §4``）。
+        """
+        modules: list[ModuleRun] = []
+
+        for planned in plan.items:
+            if planned.state is ModuleState.SKIPPED:
+                modules.append(ModuleRun(item=planned.item, state=ModuleState.SKIPPED))
+                continue
+            if planned.state is not ModuleState.READY:
+                raise StateTransitionError(
+                    f"plan item {planned.item.value} is in state {planned.state.value}; "
+                    "only READY or SKIPPED items may be executed",
+                    stage=planned.item.value,
+                )
+
+            try:
+                cancellation.raise_if_cancelled(planned.item.value)
+            except UpgradeCancelled as exc:
+                # 取消不是设备失败：保留已完成的模块，由调用方记为 STOPPED。
+                modules.append(ModuleRun(item=planned.item, state=ModuleState.STOPPED))
+                return DeviceUpgradeRun(modules=tuple(modules), failure=exc)
+
+            modules.append(self._install_one(session, request, plan, planned, cancellation))
+            if modules[-1].state is ModuleState.STOPPED:
+                return DeviceUpgradeRun(
+                    modules=tuple(modules),
+                    failure=UpgradeCancelled(
+                        "upgrade cancelled during module installation",
+                        stage=planned.item.value,
+                    ),
+                )
+            if modules[-1].state is not ModuleState.INSTALLED:
+                return DeviceUpgradeRun(
+                    modules=tuple(modules),
+                    failure=_failure_for(planned, modules[-1]),
+                )
+
+        return DeviceUpgradeRun(modules=tuple(modules))
+
+    def _install_one(
+        self,
+        session: DeviceSession,
+        request: BatchRequest,
+        plan: UpgradePlan,
+        planned: UpgradeItem,
+        cancellation: CancellationCheck,
+    ) -> ModuleRun:
+        package = planned.package
+        if package is None:
+            # 计划层保证 READY 必有包；这里再挡一次，避免把 None 传下去。
+            raise StateTransitionError(
+                f"plan item {planned.item.value} is READY but has no package",
+                stage=planned.item.value,
+            )
+        context = UpgradeContext(
+            device=plan.device,
+            # 版本快照来自计划阶段，安装阶段不重新读设备。
+            versions=plan.versions,
+            target_version=planned.target_version,
+            package_root=request.config.paths.package_root,
+            flash_tool_dir=request.config.paths.flash_tool_dir,
+            command_timeout_s=request.config.common.command_timeout_s,
+            transfer_timeout_s=request.config.common.command_timeout_s,
+            flash_retry=request.config.common.flash_retry,
+            cancellation=cancellation,
         )
+        upgrader = self._upgrader_for(planned.item)
+
+        try:
+            report = upgrader.install(session, context, package)
+        except UpgradeCancelled:
+            # 取消不是设备失败。安装器若在安全边界内检查取消，模块记为
+            # STOPPED 而不是 FAILED，否则批次汇总会把它算成设备故障。
+            return ModuleRun(item=planned.item, state=ModuleState.STOPPED)
+        except UpgradeError as exc:
+            return ModuleRun(
+                item=planned.item,
+                state=ModuleState.FAILED,
+                report=_synthetic_report(planned, exc),
+            )
+        if report.failure_step is not None or report.error_code is not None:
+            return ModuleRun(item=planned.item, state=ModuleState.FAILED, report=report)
+        return ModuleRun(item=planned.item, state=ModuleState.INSTALLED, report=report)
+
+    def _upgrader_for(self, item: UpgradeItemType) -> BaseUpgrader:
+        for upgrader in self._upgraders:
+            if upgrader.item is item:
+                return upgrader
+        raise ValueError(f"no upgrader registered for {item.value}")
+
+
+def _failure_for(planned: UpgradeItem, module: ModuleRun) -> UpgradeError:
+    """把失败模块转换成可记录的异常对象。"""
+    report = module.report
+    if report is not None and report.error_code is not None:
+        return ModuleInstallError(
+            report.reason or f"{planned.item.value} installation failed",
+            item=planned.item,
+            error_code=report.error_code,
+            stage=report.failure_step,
+        )
+    return ModuleInstallError(
+        f"{planned.item.value} installation failed without a typed error code",
+        item=planned.item,
+        error_code=None,
+        stage=planned.item.value,
+    )
+
+
+def _synthetic_report(planned: UpgradeItem, error: UpgradeError) -> InstallReport:
+    """安装器直接抛异常（而不是返回失败报告）时，补一份最小报告。
+
+    没有它，结果里就只剩一个错误码，看不出失败发生在哪个模块的哪一步。
+    """
+    now = datetime.now(timezone.utc)
+    package_path = Path(planned.package.path) if planned.package else Path()
+    return InstallReport(
+        item=planned.item,
+        started_at=now,
+        finished_at=now,
+        package_path=package_path,
+        package_sha256=planned.package.sha256 if planned.package else None,
+        version_before=planned.current_version,
+        failure_step=error.stage or planned.item.value,
+        error_code=error.code,
+        reason=str(error),
+    )
+
+
+__all__ = ["DeviceUpgradeRunner"]

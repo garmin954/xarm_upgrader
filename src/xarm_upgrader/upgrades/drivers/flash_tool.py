@@ -217,8 +217,14 @@ class ControllerFlashTool:
         try:
             steps.append(self._upload_tool(device, context))
             steps.append(self._extract_tool(device, context))
+            # 同一远端名只上传一次：7 个关节共用 uf_servo_app.bin，
+            # 逐板上传会把同一个文件重复传输 7 次（最大 122 KB × 7）。
+            uploaded: set[str] = set()
             for board in boards:
+                if board.remote_bin_name in uploaded:
+                    continue
                 steps.append(self._upload_bin(device, context, board))
+                uploaded.add(board.remote_bin_name)
         except (TransferError, ResourceValidationError, RemoteCommandError) as exc:
             return FlashSession(
                 boards=(),

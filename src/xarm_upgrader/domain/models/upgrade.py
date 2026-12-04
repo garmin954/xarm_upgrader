@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
@@ -72,10 +72,16 @@ class UpgradePlan:
     ``warnings`` 只放**异常但未阻断**的情况（例如设备返回了可用但可疑的
     数据）。正常的校验结果写进 ``notes``：把"包里有 3 个成员"这类信息塞进
     warnings，会让操作员学会忽略 warnings。
+
+    ``versions`` 是构建计划时读到的**版本快照**。安装阶段需要它（End IO
+    判定 Boot ID、报告记录安装前版本），但安装阶段**不得重新读设备**：
+    重读会产生第二个版本来源，计划与实际执行就可能对不上。计划里的判定
+    与安装时的上下文必须来自同一次读取。
     """
 
     device: DeviceInfo
     items: tuple[UpgradeItem, ...]
+    versions: DeviceVersions = field(default_factory=DeviceVersions)
     requires_reboot: bool = False
     warnings: tuple[str, ...] = ()
     notes: tuple[str, ...] = ()

@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-from typing import Any, cast
+from typing import cast
 
 import pytest
 
 from xarm_upgrader.domain.enums.modules import UpgradeItemType
-from xarm_upgrader.domain.exceptions import ConfigurationError, UpgradeNotImplementedError
+from xarm_upgrader.domain.exceptions import ConfigurationError
 from xarm_upgrader.domain.policies.ordering import UPGRADE_ORDER, canonical_order
-from xarm_upgrader.domain.ports import DeviceSession
 from xarm_upgrader.upgrades.registry import create_upgraders
 
 
@@ -44,21 +43,14 @@ def test_registry_returns_fixed_order() -> None:
     assert tuple(upgrader.item for upgrader in upgraders) == UPGRADE_ORDER
 
 
-def test_unported_modules_refuse_to_install() -> None:
-    """未接线的模块必须抛 ``UpgradeNotImplementedError``，不能"看起来能跑"。
+def test_every_registered_upgrader_is_implemented() -> None:
+    """Phase 4 完成后，六个模块都已接线；不应再有占位实现。"""
+    from xarm_upgrader.upgrades.base import NotPortedUpgrader
 
-    这是"不得猜测实现"的可执行版本：占位模块不会尝试任何设备操作。
-    """
-    implemented = {UpgradeItemType.FIRMWARE, UpgradeItemType.STUDIO}
     for upgrader in create_upgraders():
-        if upgrader.item in implemented:
-            continue  # 已接线，见 test_firmware_upgrader.py 与 test_studio_installer.py
-        with pytest.raises(UpgradeNotImplementedError):
-            upgrader.install(
-                cast(DeviceSession, None),
-                cast(Any, None),
-                cast(Any, None),
-            )
+        assert not isinstance(upgrader, NotPortedUpgrader), (
+            f"{upgrader.item.value} is still a placeholder"
+        )
 
 
 def test_firmware_upgrader_is_wired() -> None:

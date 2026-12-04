@@ -1,5 +1,117 @@
 # CHANGELOG
 
+## v1.37 — 2026-12-04
+
+主题：Phase 5 第一项 —— 固定顺序编排。
+
+### 变更
+
+- `application/device_upgrade_runner.py`：实现 `run(session, request, plan, *, cancellation)`。
+- `application/models.py`：新增 `ModuleRun`、`DeviceUpgradeRun`。
+- `domain/models/upgrade.py`：`UpgradePlan` 增加 `versions` 快照。
+- `domain/enums/errors.py`：新增 `MODULE_INSTALL_FAILED`。
+- `domain/exceptions.py`：新增 `ModuleInstallError`；`UpgradeError.code` 改为可实例覆盖。
+- 新增 `tests/unit/test_device_upgrade_runner.py`（18 例）。
+
+### 顺序只来自计划
+
+runner 不读配置的 `items`，也不按 `UPGRADE_ORDER` 重排——它照 `UpgradePlan.items`
+的顺序执行。测试里用手工构造的逆序计划锁住这一点：如果 runner 偷偷重排，测试
+会看到 `[firmware, pwr]` 而不是计划里的 `[pwr, firmware]`。
+
+### 失败不抛异常
+
+`run()` 返回 `DeviceUpgradeRun(modules, failure)` 而不是抛异常。异常里没有
+"是哪个模块失败"的信息，而调用方必须知道这个才能写设备状态和批次汇总。
+`UpgradeCancelled` 是唯一的例外语义：模块记 `STOPPED`，调用方据此把设备记为
+`STOPPED` 而不是 `FAILED`。
+
+### 版本快照随计划传入
+
+`UpgradeContext` 需要 `DeviceVersions`（End IO 判定 Boot ID、报告记录安装前
+版本）。这些值来自计划阶段的那次读取，安装阶段**不重新读设备**——重读会产生
+第二个版本来源，计划与实际执行就可能对不上。
+
+### 错误码不被压平
+
+`ModuleInstallError.code` 是实例属性，保留底层报告的 `error_code`。若统一成
+`MODULE_INSTALL_FAILED`，批次汇总就分不清是固件安装失败还是驱动烧写失败。
+
+## v1.36 — 2026-12-04
+
+主题：Phase 4 —— 四个驱动升级器接线。
+
+### 变更
+
+- 新增 `upgrades/drivers/upgrader_base.py`：`DriverUpgrader`（四个模块共用的外观层）。
+- `upgrades/drivers/servo/upgrader.py`：板号 `1..axis_count`，逐轴。
+- `upgrades/drivers/end_io/upgrader.py`（板号 9）、`safe/`（10）、`pwr/`（11）。
+- `upgrades/drivers/flash_tool.py`：BIN 按远端名去重上传。
+- 新增 `tests/unit/test_driver_upgraders.py`（22 例）；`test_flash_tool.py` 增加 3 条去重测试。
+
+六个模块的升级器至此全部接线，注册表里不再有任何 `NotPortedUpgrader`。
+
+### 修掉一处重复上传
+
+`flash()` 原先对每个 `BoardRequest` 都调用一次 `_upload_bin`。7 个关节共用
+同一个 `uf_servo_app.bin`，于是同一份文件被上传了 7 次。现在按远端名去重，
+但**烧写调用次数不变**——每块板仍各执行一次 `flash.py`。测试同时锁定这两点：
+
+```python
+assert len(servo_uploads) == 1      # 只传一次
+assert len(flash_calls) == 7        # 仍烧 7 次
+```
+
+### 为什么每个模块单独调用一次 `flash()`
+
+`flash.py` 每次调用都会执行完整的驱动切换：
+
+```text
+kill -9 xArmX3-controler
+kill -9 UserProgramServer
+rmmod amba-pl011
+insmod <内核匹配的 .ko>
+chmod 0666 /dev/ttyAMA{1..4}
+```
+
+若把四类板合并成一次会话，所有板卡会在**同一次**切换后连续烧写。中途失败时，
+现场停在"驱动已切换、服务已停止"，且无法区分是哪块板造成的。按模块分开调用后，
+失败边界与报告边界一致（`DRIVER_FLASH.md §8`）。
+
+代价是每个模块重新上传/解压一次工具归档。这是有意的：让"工具准备"和"烧写"
+处在同一个事务里，避免出现"用的是上一轮留下的旧工具"这种状态。
+
+### 不实现 Boot / Ymodem / 驱动切换
+
+这三项在归档内 `flash.py` 里已经实现且经生产验证。客户端再实现一份等价逻辑
+既没有验证来源，又会与归档版本漂移。客户端只做两件事：调用，以及判定结果。
+
+结果判据保持三条同时成立：`ALL_SUCCEED_FLAG:T`、退出码 0、无失败的
+`SINGLE_SUCCEED_FLAG`。退出码单独不足以判断——`flash.py` 的 `__main__`
+没有 `sys.exit(succeed)`，烧写失败时退出码仍是 0。
+
+### Servo 的报告不编造单一版本
+
+Servo 是多轴模块，没有"当前版本"这一个值。逐轴版本在计划的
+`UpgradeItem.axis_versions` 里；`InstallReport.version_before` 保持 `None`，
+而不是挑第一个轴的值——那会让报告看起来像整个模块是同一个版本。
+
+### 测试
+
+```text
+python scripts/check.py
+636 passed
+ruff / format / mypy 全部通过
+```
+
+### 未验证
+
+**未在真机执行任何烧写。** 全部使用假会话；`flash.py` 的行为来自静态阅读归档源码。
+
+Phase 4 的验收标准是"协议模拟测试、故障注入和目标硬件测试全部通过"——
+后两项**未完成**。故障注入需要真实控制器来观察驱动切换后的状态；
+目标硬件测试需要维护窗口。这两项不能靠单元测试替代。
+
 ## v1.35 — 2026-12-04
 
 主题：Phase 3 —— 统一升级器接口接线（Firmware、Studio）。

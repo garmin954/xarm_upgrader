@@ -184,6 +184,7 @@ class PreflightService:
         return UpgradePlan(
             device=device,
             items=tuple(items),
+            versions=versions,
             requires_reboot=requires_reboot,
             notes=tuple(notes),
         )

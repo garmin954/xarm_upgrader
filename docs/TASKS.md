@@ -224,19 +224,48 @@
 
 ## Phase 4：驱动烧写
 
-- [ ] 控制器端工具上传和执行封装（Phase 1.5 已移植调用契约，此处补异常路径）。
-- [ ] 串口驱动切换适配（命令来自 `flash.py` 阅读结果）。
-- [ ] Boot 私有协议实现（仅当决定不沿用控制器端 `flash.py` 时才做；常量见 DRIVER_FLASH §0）。
-- [ ] Ymodem 传输与结果判定（同上）。
-- [ ] Servo 逐轴执行。
-- [ ] End IO / Safe / PWR 板卡适配。
+- [x] 控制器端工具上传和执行封装（Phase 1.5 已移植调用契约，此处补异常路径）。
+  - Phase 1.5 已完成 `upgrades/drivers/flash_tool.py`（`ControllerFlashTool` / `FlashSession` / `BoardFlashResult`，36 例）。
+  - **2026-12-04 修正一处重复上传**：`flash()` 原先对每个 `BoardRequest` 都调用一次 `_upload_bin`，而 7 个关节共用同一个 `uf_servo_app.bin`，等于把同一文件上传 7 次。现按远端名去重（仍逐板执行 `flash.py`，只是 BIN 只传一次）。新增 3 条测试锁定。
+- [x] 串口驱动切换适配（命令来自 `flash.py` 阅读结果）。
+  - **决定：不在客户端实现驱动切换**。已通读 `tools/arm_tool.tar.gz` 内 `flash.py:104-127`：每次调用都会内联执行 `kill -9 xArmX3-controler` → `kill -9 UserProgramServer` → `rmmod amba-pl011` → `insmod <内核匹配的 .ko>` → `chmod 0666 /dev/ttyAMA{1..4}`。
+  - 客户端只负责调用，不复制这些命令：复制会让两处实现分叉，而归档内那份是生产验证过的。`DRIVER_FLASH.md §9.1` 已确认初版按此执行。
+- [x] Boot 私有协议实现（仅当决定不沿用控制器端 `flash.py` 时才做；常量见 DRIVER_FLASH §0）。
+  - **决定：不实现**。控制器端 `flash.py` 已包含 Boot 进入与 Ymodem 传输；客户端实现一份等价逻辑既无验证来源，又会与归档版本漂移。客户端只解析其输出判据。
+- [x] Ymodem 传输与结果判定（同上）。
+  - **决定：不实现传输**，只做结果判定：`ALL_SUCCEED_FLAG:T` **且** 退出码 0 **且** 无 `SINGLE_SUCCEED_FLAG` 失败项（Phase 1.5 已实现并有 36 例测试）。
+  - 已记录的关键事实：`flash.py` 的 `__main__` **没有** `sys.exit(succeed)`（`flash.py:196-215`），烧写失败时退出码仍是 0。退出码只能拦住解释器崩溃，不能证明成功。
+- [x] Servo 逐轴执行。
+  - **2026-12-04 完成**：`upgrades/drivers/servo/upgrader.py`。板号 `1..axis_count`，顺序即执行顺序，逐板调用一次 `flash.py`（同一时间只有一个轴在烧写，AGENTS.md 规则 6）。任一轴失败立即停止。
+  - 轴数取自 `context.device.axis_count`（设备实时读取），不从配置或机型推断。
+- [x] End IO / Safe / PWR 板卡适配。
+  - **2026-12-04 完成**：`end_io/upgrader.py`（板号 9）、`safe/upgrader.py`（10）、`pwr/upgrader.py`（11），共用 `upgrader_base.py` 的 `DriverUpgrader`。
+  - 只有 End IO 传 `io_version`（Boot ID 判定用）；版本不可解析时 `ControllerFlashTool` 拒绝烧写，不填默认值去猜。
+  - **按模块分开调用 `flash()`**：每个模块一次独立会话（重新上传/解压工具）。理由：`flash.py` 每次调用都做一次驱动切换；把四类板合并成一次会话会让所有板卡在同一次切换后连续烧写，失败时无法区分是哪块板造成的。分开后失败边界与报告边界一致。
+  - 报告：成功时 `requires_reboot_verification=True`；失败时保留板号、失败步骤、错误码、输出尾部，并追加"需人工检查"说明（现场可能停在"驱动已切换、服务已停止"）。
 - [ ] 异常与取消恢复策略。
+  - 现状：失败即停止当前设备、不恢复驱动/服务、不自动重启、不重试（`flash_retry=0`）。
+  - 待补：Ctrl+C 在烧写过程中的安全边界——`flash.py` 在远端运行，客户端中断不会停止它；这一项与 Phase 5 的取消策略一起做。
+  - 平台恢复流程仍未提供（`TASKS.md` Phase 0 遗留项）。
 
 验收：协议模拟测试、故障注入和目标硬件测试全部通过。
 
+验收记录（2026-12-04，接口接线部分）：
+
+- `python scripts/check.py` → `636 passed`，ruff/format/mypy 全部通过。
+- 六个模块的升级器全部接线完成，注册表里不再有任何 `NotPortedUpgrader`。
+- 新增 `tests/unit/test_driver_upgraders.py`（22 例）与 `tests/unit/test_flash_tool.py` 的 3 条去重测试。
+- **未在真机执行任何烧写。** 全部使用假会话；`flash.py` 的行为来自静态阅读归档源码。
+- **故障注入与目标硬件测试未完成**，因此本 Phase 的验收标准尚未全部达成。
+
 ## Phase 5：编排与复检
 
-- [ ] 完成固定顺序编排。
+- [x] 完成固定顺序编排。
+  - **2026-12-04 完成**：`DeviceUpgradeRunner.run(session, request, plan, cancellation=...)` 按 `UpgradePlan.items` 的顺序逐模块执行；runner **不读配置、不排序**，顺序只来自计划（计划层已用 `canonical_order` 规范化）。
+  - 返回 `DeviceUpgradeRun`（`modules` + `failure`），失败**不抛异常**：调用方需要知道是哪个模块失败，异常里没有这个信息。`UpgradeCancelled` 单独处理——模块记 `STOPPED`，不是 `FAILED`，否则批次汇总会把 Ctrl+C 算成设备故障。
+  - `ModuleInstallError` 保留底层错误码（`FLASH_PROTOCOL_FAILED` / `FIRMWARE_INSTALL_FAILED` 等），不压成通用码，批次汇总才能区分失败类型。为此 `UpgradeError.code` 从 `ClassVar` 改为可实例覆盖。
+  - 新增 `UpgradePlan.versions`：安装阶段需要的版本快照随计划传入，安装时**不重新读设备**，避免出现第二个版本来源。
+  - 新增 `tests/unit/test_device_upgrade_runner.py`（18 例）：顺序、跳过、首个失败即停、错误码保留、异常转报告、取消边界、上下文来源、注册表完整性。
 - [ ] 完成失败隔离和批次串行（客户已确认：单台失败不阻断后续 IP；下一台重新建会话，见 `UPGRADE_FLOW.md §5`）。
 - [ ] 完成单次控制器整机重启。
 - [ ] 完成重启后六类版本复检。
