@@ -22,7 +22,7 @@ from xarm_upgrader.application.verification_service import VerificationService
 from xarm_upgrader.config.ips import select_target_ips
 from xarm_upgrader.config.loader import DEFAULT_CONFIG_PATH, load_config
 from xarm_upgrader.config.models import AppConfig
-from xarm_upgrader.devices.device_factory import PendingDeviceFactory
+from xarm_upgrader.devices.device_factory import Dg1000DeviceFactory
 from xarm_upgrader.domain.exceptions import ConfigurationError
 from xarm_upgrader.domain.models.results import BatchResult
 from xarm_upgrader.upgrades.registry import create_upgraders
@@ -69,4 +69,4 @@ def _build_batch_manager() -> BatchManager:
         verification=VerificationService(),
         results=results,
     )
-    return BatchManager(PendingDeviceFactory(), orchestrator)
+    return BatchManager(Dg1000DeviceFactory(), orchestrator)

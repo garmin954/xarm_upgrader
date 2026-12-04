@@ -18,23 +18,34 @@
 
 * 锁不存在 → 可获取；
 * 锁存在且 JSON 不可解析 → **拒绝**。无法判断持有者状态，不能删。
+* 锁存在且由**别的客户端**写入 → **拒绝**。``pid`` 是本机进程号，
+  换一台机器跑本工具时无法核实该 PID，只能视为占用并附 ``client_id``
+  供人工核对。
 * 锁存在且持有进程仍在 → **拒绝**，附任务 ID 与启动时间供人工核对；
 * 锁存在且持有进程已退出 → 返回 ``STALE``，**由调用方显式决定**是否清除。
   本模块不自动删除：PID 可能被复用，进程退出也可能意味着升级被强杀、
   设备处于中间状态。
+
+**PID 属于客户端所在机器，不属于设备。** 本工具的进程运行在操作员电脑上，
+设备上并没有对应进程，因此"持有进程是否存活"只能在本机判断。跨机器时
+``client_id`` 不同，判定必然不可信，所以一律按占用处理。
 """
 
 from __future__ import annotations
 
 import json
+import os
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from enum import Enum
+from pathlib import PurePosixPath
 
 from xarm_upgrader.domain.exceptions import ConfigurationError, DeviceBusyError
 
 DEFAULT_LOCK_PATH = "/run/xarm_upgrade.lock"
+#: 暂存目录：``/run`` 属 root，SFTP 以普通用户写不进去。
+STAGING_DIRECTORY = "/tmp"
 #: 锁内容上限，防止读取超大文件；正常记录不足 1 KB。
 MAX_LOCK_BYTES = 64 * 1024
 _PID_PATTERN = re.compile(r"^[0-9]+$")
@@ -47,6 +58,7 @@ class LockState(str, Enum):
     HELD = "held"
     STALE = "stale"
     UNREADABLE = "unreadable"
+    FOREIGN = "foreign"
 
 
 @dataclass(frozen=True, slots=True)
@@ -127,11 +139,17 @@ def evaluate_lock(
     raw: str | None,
     *,
     is_pid_alive: Callable[[int], bool],
+    local_client_id: str | None = None,
 ) -> LockEvaluation:
     """判定设备上的锁状态。
 
     ``raw`` 为 ``None`` 表示锁文件不存在。``is_pid_alive`` 由调用方通过
-    远程 ``kill -0 <pid>`` 之类的方式实现；本函数不执行任何 I/O。
+    本机 ``kill -0 <pid>`` 之类的方式实现；本函数不执行任何 I/O。
+
+    ``local_client_id`` 是本工具的客户端标识。给出时，锁若由**别的客户端**
+    写入则返回 ``FOREIGN``：此时 ``pid`` 属于另一台机器，本机进程表无法
+    核实，不做任何存活判断。为 ``None`` 时保留旧行为（直接判断 PID），
+    供不区分客户端的测试与工具使用。
     """
     if raw is None:
         return LockEvaluation(state=LockState.ABSENT)
@@ -142,6 +160,17 @@ def evaluate_lock(
             detail=(
                 "lock file exists but its content is not a valid lock record; "
                 "refusing to delete a lock whose holder cannot be identified"
+            ),
+        )
+    if local_client_id is not None and record.client_id != local_client_id:
+        return LockEvaluation(
+            state=LockState.FOREIGN,
+            record=record,
+            detail=(
+                f"lock was written by another client ({record.client_id!r}); its pid "
+                f"{record.pid} belongs to that machine and cannot be verified here "
+                f"(task={record.task_id}, started_at={record.started_at}) — inspect the "
+                "device before removing the lock"
             ),
         )
     if is_pid_alive(record.pid):
@@ -168,14 +197,20 @@ def evaluate_lock(
 def ensure_may_acquire(evaluation: LockEvaluation) -> None:
     """在获取锁之前调用；不可获取时抛 ``DeviceBusyError``。
 
-    ``STALE`` 也抛异常：清除残留锁是一个需要人确认的决定，不能由工具
-    自动完成。
+    ``STALE`` 与 ``FOREIGN`` 都抛异常：清除残留锁是一个需要人确认的决定，
+    不能由工具自动完成；``FOREIGN`` 则连"是否残留"都无法判断。
     """
     if evaluation.state is LockState.ABSENT:
         return
     if evaluation.state is LockState.STALE:
         raise DeviceBusyError(
             "a stale upgrade lock is present and must be inspected and removed manually: "
+            + (evaluation.detail or "unknown"),
+            stage="lock",
+        )
+    if evaluation.state is LockState.FOREIGN:
+        raise DeviceBusyError(
+            "the upgrade lock was written by a different client and cannot be verified: "
             + (evaluation.detail or "unknown"),
             stage="lock",
         )
@@ -221,11 +256,13 @@ class UpgradeLock:
         run: Callable[[str], str],
         write_text: Callable[[str, str], None],
         is_pid_alive: Callable[[int], bool],
+        client_id: str | None = None,
     ) -> None:
         self._path = validate_lock_path(path)
         self._run = run
         self._write_text = write_text
         self._is_pid_alive = is_pid_alive
+        self._client_id = client_id
 
     @property
     def path(self) -> str:
@@ -234,7 +271,11 @@ class UpgradeLock:
     def inspect(self) -> LockEvaluation:
         """读取并判定当前锁状态。"""
         raw = self._read()
-        return evaluate_lock(raw, is_pid_alive=self._is_pid_alive)
+        return evaluate_lock(
+            raw,
+            is_pid_alive=self._is_pid_alive,
+            local_client_id=self._client_id,
+        )
 
     def acquire(self, record: LockRecord) -> None:
         """写入锁；已被占用或存在残留时抛 ``DeviceBusyError``。
@@ -247,15 +288,25 @@ class UpgradeLock:
     def release(self, record: LockRecord) -> None:
         """释放锁，但只在锁仍属于自己时删除。
 
-        比对 PID 与任务 ID；不匹配说明锁已被他人接管，删除会误伤。
+        比对 PID、任务 ID 与客户端标识；任一项不匹配说明锁已被他人接管，
+        删除会误伤。``client_id`` 尤其关键：不同机器上的 PID 可能恰好相同。
         """
         current = parse_lock(self._read() or "")
         if current is None:
             return
-        if (current.pid, current.task_id) != (record.pid, record.task_id):
+        if (
+            current.pid,
+            current.task_id,
+            current.client_id,
+        ) != (
+            record.pid,
+            record.task_id,
+            record.client_id,
+        ):
             raise DeviceBusyError(
                 "refusing to release a lock owned by another task: "
-                f"expected task={record.task_id}, found task={current.task_id}",
+                f"expected client={record.client_id!r} task={record.task_id}, "
+                f"found client={current.client_id!r} task={current.task_id}",
                 stage="lock",
             )
         self._run(f"rm -f {self._path}")
@@ -280,17 +331,29 @@ class UpgradeLock:
     def _write(self, payload: str) -> None:
         """经 SFTP 写入锁文件，不经 shell 拼接。
 
-        先写 ``.tmp`` 再 ``mv``，避免中途断开留下半截内容被误解析为有效的
-        "锁不存在"（半截 JSON 会落到 ``UNREADABLE``，会阻断而不是放行）。
+        暂存文件放在 ``/tmp`` 而不是锁文件旁边：``/run`` 属于 root，SFTP 以
+        ``uf`` 身份无法直接写入，而 ``/tmp`` 可写。写入后用 ``mv`` 移到正式
+        位置（该命令需要提权，由注入的 ``run`` 回调决定），中途断开只会留下
+        ``/tmp`` 下的半截文件，不会污染 ``/run``。
+
+        先写暂存再 ``mv`` 是必要的：直接覆盖锁文件时若中途断开，会留下半截
+        JSON，被判为 ``UNREADABLE``——那会**阻断**而不是放行，但也会让下一次
+        升级无法进行。
         """
-        temp = f"{self._path}.tmp"
-        self._write_text(temp, payload)
-        self._run(f"mv {temp} {self._path}")
+        staging = self._staging_path()
+        self._write_text(staging, payload)
+        self._run(f"mv {staging} {self._path}")
+
+    def _staging_path(self) -> str:
+        """暂存文件路径；带 PID 避免多台机器同名冲突。"""
+        name = PurePosixPath(self._path).name
+        return f"{STAGING_DIRECTORY}/{name}.{os.getpid()}.tmp"
 
 
 __all__ = [
     "DEFAULT_LOCK_PATH",
     "MAX_LOCK_BYTES",
+    "STAGING_DIRECTORY",
     "LockEvaluation",
     "LockRecord",
     "LockState",

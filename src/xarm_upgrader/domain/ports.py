@@ -31,6 +31,13 @@ class DeviceSession(Protocol):
 
     def read_versions(self) -> DeviceVersions: ...
 
+    def read_strict_versions(self) -> DeviceVersions:
+        """读取全部版本；任何一项（含 Studio）失败都抛异常。
+
+        重启后复检必须用这个：此时不能把读取失败当作"无需升级"。
+        """
+        ...
+
     def upload_file(
         self,
         local_path: Path,

@@ -172,6 +172,31 @@
 
 **范围提示（未列为 Phase 2 条目）**：`DeviceSession` 目前只有协议与 Mock 替身，尚无连接 SSH/SDK 的具体实现（`devices/device_factory.py` 仍是 `PendingDeviceFactory`）。它不属于 Phase 2 的验收范围，但是 Phase 3/5 的前置：`DeviceUpgradeRunner`、`UpgradeOrchestrator`、`VerificationService` 都要求一个真实会话。建议作为 Phase 3 的第一项处理。
 
+## Phase 2.5：真实设备会话（Phase 3 前置）
+
+- [x] 实现 `Dg1000DeviceSession` 与 `Dg1000DeviceFactory`。
+  - 2026-12-04 完成：`devices/dg1000/session.py`（`Dg1000DeviceSession` + `SessionOptions`）与 `devices/device_factory.py`（`Dg1000DeviceFactory`、`default_client_id`）。`api.py` 已从 `PendingDeviceFactory` 切到 `Dg1000DeviceFactory`。
+  - **会话是唯一接缝**：Application 只看到 `DeviceSession` 协议；paramiko、socket、xArm SDK 全部封在 `devices/` 与 `infrastructure/` 内。
+  - **每台设备一个独立会话**。旧项目用全局单例 `XArmAPI(do_not_open=True, ...)`（`gl.py:51`），且**从未调用 `xarm.connect()`**——连接代码在 `robot_handler.py:424-457` 被整段注释。新项目从零建立：先 SSH，再 `XArmAPI(ip).connect()`。
+  - **架构先读一次再读身份**：`read_architecture()` 执行 `uname -m`（不依赖 18330 探测判定架构），结果缓存后传给身份读取；身份快照的架构与之不符即阻断。18330 探测只用于单向交叉校验（有响应 + x86 = 矛盾）。
+  - **`read_versions()` 与 `read_strict_versions()` 分开**：前者 Studio 失败只记 warning（计划阶段用），后者任何失败都抛（重启后复检用）。`DeviceSession` 协议已补上后者。
+  - **`reboot()` 让会话失效**：下发 `sudo reboot` 后清空 SDK/SSH/缓存，使 `RebootService` 能区分"重启很快"与"从未重启"。命令退出码不参与判断，连接类异常属预期。
+  - **`wait_until_ready()` 重新连接**：按 `ARCHITECTURE.md §9` 轮询 TCP 22 → SSH `true` → 18333 → SDK；成功后调用 `connect()` 重建会话。探测只读，不发送写命令。
+  - **未实机验证**：未连接任何真实设备。只验证了"各适配器被正确串起来"，不证明 SDK `connect()`、逐轴读取、Studio WebSocket 在目标硬件上的实际行为。
+
+- [x] 修正设备锁的 PID 语义（已在实现会话时发现并修复）。
+  - **问题**：`UpgradeLock` 原按 `is_pid_alive(pid)` 判定，但本工具运行在操作员电脑上，设备上没有对应进程。若锁记录"设备侧 PID"，本机无从核实；若记录"本机 PID"，则跨机器时无法判断。
+  - **2026-12-04 决定（用户确认）**：锁记录**本机 PID + `client_id`**。`LockState` 新增 `FOREIGN`：锁由其他 `client_id` 写入时一律阻断，不做任何 PID 存活判断（跨机器的 PID 不可信），附 `client_id` 供人工核对。
+  - `release()` 现在比对 `pid` + `task_id` + `client_id` 三项——不同机器上 PID 可能恰好相同，只比对 PID 会误删别人的锁。
+  - **暂存文件改放 `/tmp`**：`/run` 属 root，SFTP 以 `uf` 身份写不进去；原实现写 `/run/xarm_upgrade.lock.tmp` 在真机上必然失败。
+  - **`reboot()` 先释放锁**：重启会丢弃会话状态，不先释放就会在设备上留下永久死锁，下次升级被 `STALE` 阻断。释放失败不阻止重启，但记入 `session.lock_release_error` 供编排层上报。
+  - 新增/更新测试：`tests/unit/test_device_session.py`（36 例）、`tests/unit/test_device_factory.py`（10 例）；`tests/unit/test_device_lock.py` 相应更新。
+
+验收记录（2026-12-04）：
+
+- `python scripts/check.py` → `601 passed`，ruff/format/mypy 全部通过。
+- **仍未连接真实设备**，未执行任何写操作。`connect()`/`read_*`/`reboot()` 的真实行为待首次实机只读联调确认。
+
 ## Phase 3：非驱动模块
 
 - [ ] Firmware 安装器。

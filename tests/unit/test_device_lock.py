@@ -206,12 +206,14 @@ def test_acquire_writes_via_upload_not_shell_echo() -> None:
 
     assert remote.writes, "lock must be written through the upload callback"
     path, payload = remote.writes[0]
-    assert path == f"{DEFAULT_LOCK_PATH}.tmp"
+    # 暂存文件放 /tmp：/run 属 root，SFTP 以普通用户写不进去。
+    assert path.startswith("/tmp/")
+    assert path.endswith(".tmp")
     assert payload == record.to_json()
     # 任何命令里都不出现锁内容
     assert not any(record.task_id in command for command in remote.commands)
     assert not any("printf" in command or "echo '" in command for command in remote.commands)
-    # 临时文件随后被 mv 到正式路径
+    # 暂存文件随后被 mv 到正式路径
     assert DEFAULT_LOCK_PATH in remote.files
 
 

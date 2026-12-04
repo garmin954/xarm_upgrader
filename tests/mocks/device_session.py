@@ -60,6 +60,10 @@ class ReadOnlyDeviceSession:
         self.calls.append("read_versions")
         return self._versions
 
+    def read_strict_versions(self) -> DeviceVersions:
+        self.calls.append("read_strict_versions")
+        return self._versions
+
     def upload_file(
         self,
         local_path: Path,

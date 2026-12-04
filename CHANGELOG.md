@@ -1,5 +1,99 @@
 # CHANGELOG
 
+## v1.34 — 2026-12-04
+
+主题：真实设备会话（`Dg1000DeviceSession` + `Dg1000DeviceFactory`），Phase 3 前置。
+
+### 变更
+
+- 新增 `devices/dg1000/session.py`：`Dg1000DeviceSession`、`SessionOptions`、`default_sdk_factory`。
+- `devices/device_factory.py`：新增 `Dg1000DeviceFactory`、`default_client_id`；`PendingDeviceFactory` 保留为显式占位。
+- `api.py`：`_build_batch_manager()` 改用 `Dg1000DeviceFactory`。
+- `domain/ports.py`：`DeviceSession` 增加 `read_strict_versions()`。
+- `devices/lock.py`：新增 `LockState.FOREIGN`、`client_id` 感知判定、`/tmp` 暂存、三项比对释放。
+- 新增 `tests/unit/test_device_session.py`（36 例）、`tests/unit/test_device_factory.py`（10 例）。
+
+### 为什么需要这一项
+
+Phase 2 的验收对象是 Mock 会话。但 Phase 3/5 的 `DeviceUpgradeRunner`、`UpgradeOrchestrator`、
+`VerificationService` 全都需要一个能连 SSH/SDK 的真实会话——没有它，那些模块只能继续占位。
+
+### 旧项目的连接层是空的
+
+`gl.py:51` 建了一个 `XArmAPI(do_not_open=True, ...)` 全局单例，而 `robot_handler.py:424-457`
+里真正的 `xarm.connect()` 调用**整段被注释掉**，`robot_handler.py:38` 的构造也被注释。
+旧项目实际依赖某个外部前提（工装环境里已有连接），本项目不能继承这种假设。
+
+所以会话是**新写**的：先 SSH（用于 `uname -m`、上传、命令），再 `XArmAPI(ip).connect()`（用于版本读取）。
+
+### 会话契约
+
+| 方法 | 行为 |
+|---|---|
+| `connect()` | 探测 18330 选密码环境变量 → SSH → SDK；失败回滚，不留半连接 |
+| `read_architecture()` | `uname -m`，并与 18330 探测做单向交叉校验 |
+| `read_identity()` | 必须先读过架构；身份快照架构不符即阻断 |
+| `read_versions()` | Studio 失败只记 warning（计划阶段） |
+| `read_strict_versions()` | 任何失败都抛（重启后复检） |
+| `reboot()` | 先释放锁 → `sudo reboot` → **丢弃全部会话状态** |
+| `wait_until_ready()` | TCP 22 → SSH `true` → 18333 → SDK，成功后重建连接 |
+| `acquire/release_upgrade_lock()` | 见下 |
+
+`reboot()` 丢弃状态是必须的：`RebootService` 靠"`wait_until_ready()` 必须重新建立连接"
+来区分"重启很快"与"从未重启"。如果会话在重启后仍然有效，这个区分就失去了。
+
+### 设备锁：一个必须当场修掉的语义错误
+
+`UpgradeLock` 原来按 `is_pid_alive(pid)` 判定锁是否被占用。写会话时发现这不成立：
+
+- 本工具运行在操作员电脑上，**设备上没有对应进程**；
+- 若锁记录设备侧 PID，本机无从核实；
+- 若锁记录本机 PID，换一台机器读锁时无法判断。
+
+`ARCHITECTURE.md §7` 只规定"记录 PID"和"必须检查持有进程"，没说 PID 属于哪一侧。
+经确认，采用**本机 PID + `client_id`**，并新增 `LockState.FOREIGN`：
+
+```text
+锁不存在                     → ABSENT（可获取）
+内容不可解析                 → UNREADABLE（拒绝）
+client_id 与本机不同          → FOREIGN（拒绝，附 client_id 供人工核对）
+本机 pid 仍存活               → HELD（拒绝）
+本机 pid 已退出               → STALE（拒绝，不自动删）
+```
+
+`FOREIGN` 不做任何 PID 判断——跨机器的 PID 没有意义，拿它去 `os.kill` 只会得到
+偶然相同进程的误导性结论。
+
+`release()` 相应改为比对 `pid` + `task_id` + `client_id` 三项。
+
+### 顺带修掉的两个真机上必然失败的实现
+
+1. **暂存文件写在 `/run/xarm_upgrade.lock.tmp`**：`/run` 属 root，SFTP 以 `uf` 身份
+   写不进去。改到 `/tmp`，再用 `sudo mv` 移到正式路径。
+2. **`reboot()` 不释放锁**：重启会丢弃会话状态，不先释放就在设备上留下永久死锁，
+   下次升级被 `STALE` 阻断且操作员不知道原因。已改为先释放；释放失败不阻止重启，
+   但记入 `lock_release_error` 供编排层上报——静默丢弃会让问题在下一轮才爆发。
+
+### 测试
+
+```text
+python scripts/check.py
+601 passed
+ruff / format / mypy 全部通过
+```
+
+### 未验证
+
+**未连接任何真实设备。** 测试全部使用假传输、假 SDK、假 Studio 读取。
+已验证的是"各适配器被正确串起来"，**不证明**：
+
+- `XArmAPI(ip).connect()` 在 DG1000 + XS1305 上的实际行为；
+- `get_servo_version(i)` 逐轴读取在真实急停/使能状态下的返回；
+- 18333 Studio WebSocket 在目标固件上的可用性；
+- `sudo mv` 把锁从 `/tmp` 移到 `/run` 是否需要额外权限。
+
+这些必须在首次实机只读联调时确认。
+
 ## v1.33 — 2026-12-03
 
 主题：Phase 2 第四项 —— `PreflightService.build_plan()`，Phase 2 收尾。
