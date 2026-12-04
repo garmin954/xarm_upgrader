@@ -133,7 +133,8 @@
   会返回 `ALL_SUCCEED_FLAG:F`。`ControllerFlashTool` 在上传任何文件前读取
   SDK rich 上报的 `motor_enable_states`（0=断使能，1=使能）；任一轴使能、
   为 `-1`（上报未到）或读取失败都拒绝烧写（`DEVICE_NOT_DISABLED` /
-  `DEVICE_READ_FAILED`），不上传、不切换驱动。
+  `DEVICE_READ_FAILED`），不上传、不切换驱动。该门禁**只在 Servo 模块
+  （板号 1-7）生效**；末端（9）、安全（10）、电源（11）板不要求断使能。
 - **断使能必须是“可读”状态**：请在控制器/Studio 中断使能（motion enable
   off），保持控制器处于正常状态；**不要按急停**。真机确认急停状态
   `get_state` 返回 state 4，`get_servo_version` 返回 code 10，预检无法读取

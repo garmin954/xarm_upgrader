@@ -97,7 +97,7 @@ H12 已用 `scripts/hardware_all_skipped.py` 在 `192.168.1.76` 验证：六项�
 | 编号 | 状态 | 验证内容 | 代码位置 | 通过判据 |
 |---|---|---|---|---|
 | H18 | [x] | Servo 逐轴烧写（1..N），同一时间一轴 | `upgrades/drivers/servo/upgrader.py`、`upgrades/drivers/flash_tool.py:163`、`scripts/hardware_servo_single_axis.py`（§11）、`scripts/hardware_servo_full_upgrade.py`（§12） | 每轴各执行一次；轴号与日志一致；失败即停；**烧写前必须断使能**。单轴 axis 1 `5.0.19→5.0.18` 通过；断使能门禁反例实机通过（§3.15）；全轴以目标 `5.0.19` 完成 7 轴烧写并重启，人工复检 7 轴全部 `5.0.19`（§3.16）。自动复检因使能时机失败，属 H11 范畴 |
-| H19 | [ ] | End IO 板号 9：Boot ID 1 与 9 | `flash_tool.py`、`DRIVER_FLASH.md §5` | V1.x → `AA 01`；2.x/3.x → `AA 09`；都能进入 Boot |
+| H19 | [~] | End IO 板号 9：Boot ID 1 与 9 | `flash_tool.py`、`DRIVER_FLASH.md §5`、`scripts/hardware_end_io_upgrade.py`（§13） | 新版 3.x → `AA 09` 路径已真机通过（§3.18：`3.1.7 → 3.1.6`，模块 INSTALLED，人工复检版本正确）；V1.x → `AA 01` 待 V1.x 末端板（H40） |
 | H20 | [ ] | Safe 板 10 / PWR 板 11 | `upgrades/drivers/safe`、`pwr` | 成功标记 `ALL_SUCCEED_FLAG:T`；复检版本正确 |
 | H21 | [ ] | 真实输出解析（stdout/stderr、`SINGLE_SUCCEED_FLAG`） | `upgrades/drivers/flash_tool.py` | 退出码 0 但标记 F 仍判失败 |
 | H22 | [ ] | 驱动切换：kill → `rmmod` → `insmod` → `chmod` | 归档内 `flash.py`（客户端只调用） | `.ko` 成功加载；服务按预期停止/恢复 |
@@ -593,6 +593,59 @@ Studio 中断使能、保持 state 0，不要按急停（急停 state 4 会让
 后续动作：自动复检的重启等待/使能窗口需要另行优化（H11）
 ```
 
+### 3.17 2026-12-04 H19 End IO 断使能门禁反例真机验证（使能时拒绝）
+
+```text
+日期 / 执行人：2026-12-04 / 项目负责人
+设备：XS1305（SN XS130510D43A04）+ DG1000（SN DG100022050L01）
+环境：192.168.1.76 / 机械臂处于使能状态 / 目标 3.1.6（当前末端 3.1.7）
+执行项：H19 End IO 实际烧写命令的断使能反例
+命令或操作：
+  python scripts/hardware_end_io_upgrade.py \
+      --confirm-version 3.1.6 --allow-end-io-write \
+      --ack-platform-recovery
+结果：批次 FAILED；DEVICE_NOT_DISABLED；未上传、未烧写、未重启
+证据：
+- 预览：end_io READY 3.1.7 → 3.1.6；board_id=9、boot_id=9（来源 3.1.7）
+- motor-enable-states：enabled_axes=[1..7]，all_disabled=false
+- 批次错误：joint motors are enabled on axes [1..7]；
+  stage: check_motor_enable；门禁在 ControllerFlashTool 上传前触发
+- writes_performed=true 仅表示调用生产批次并写入/释放设备锁，无固件写
+偏差与风险：
+- 这是一次预期的失败注入；控制器与服务保持正常
+后续动作：使用可读的断使能状态（Studio/控制器断使能，state 0）重新预览，
+      确认 enabled_axes=[] 后执行实际烧写；不要按急停
+后续变更（v1.56）：断使能门禁已限定为 Servo（板号 1-7）；末端板在使能状态
+      下不再被拒绝，本反例不再代表当前行为（保留为变更前记录）。
+```
+
+### 3.18 2026-12-04 H19 End IO 真机烧写（3.1.7 → 3.1.6，Boot ID 9）
+
+```text
+日期 / 执行人：2026-12-04 / 项目负责人
+设备：XS1305（SN XS130510D43A04）+ DG1000（SN DG100022050L01）
+环境：192.168.1.76 / 机械臂使能状态 / 目标 3.1.6（当前末端 3.1.7）
+执行项：H19 End IO（板号 9）实际烧写
+命令或操作：
+  python scripts/hardware_end_io_upgrade.py \
+      --confirm-version 3.1.6 --allow-end-io-write \
+      --ack-platform-recovery --json
+结果：末端模块 INSTALLED；批次 50.29s；自动复检因未使能失败，人工复检通过
+证据：
+- 预览：end_io READY 3.1.7 → 3.1.6；board_id=9、boot_id=9（来源 3.1.7）
+- 烧写与重启完成：模块状态 INSTALLED；批次最终 FAILED 仅发生在复检阶段
+- 复检错误：get_servo_version(1) code 10（DEVICE_READ_FAILED，stage: sdk）
+- 操作员在 Studio 使能后只读复检：end_io 3.1.6（计划 SKIPPED）；
+  servo 7×5.0.19、firmware 2.8.2、studio 2.8.0、safe 5.6.15、pwr 5.6.11 未变
+- 原始报告：log/h19_end_io_20261204.json；复检：log/h19_end_io_verify_20261204.json
+偏差与风险：
+- 自动复检失败是使能时机问题，不是烧写失败（与 H18 §3.16 相同，属 H11）
+- 机械臂使能状态下末端烧写成功，确认断使能门禁只适用于 Servo（v1.56）
+- 本次只验证新版末端板（3.x → Boot ID 9）；V1.x → Boot ID 1 仍需 V1.x 板（H40）
+后续动作：2026-12-04 项目负责人决定暂不恢复，末端保持 3.1.6；H19 保持 [~]，
+      直到 V1.x 路径被验证
+```
+
 ## 4. 判定原则
 
 - 任一写操作前，设备身份、SN、机型、控制器型号、架构、版本和包校验必须全部完成；
@@ -916,3 +969,50 @@ python scripts/hardware_servo_full_upgrade.py \
 `ControllerFlashTool` 在上传前强制校验断使能。§3.15 反例确认使能时门禁
 拒绝且零写入；§3.16 以目标 `5.0.19` 完成全轴升级：7 轴全部烧写成功，
 控制器重启，自动复检因使能时机失败、人工复检 7 轴全部 `5.0.19`。
+
+## 13. H19 End IO（板号 9）烧写联调脚本
+
+`scripts/hardware_end_io_upgrade.py` 直接复用生产 `run_upgrade()`，只启用
+`end_io`，由生产 `EndIOUpgrader` → `ControllerFlashTool` 烧写 9 号板；成功后
+最多重启一次并复检末端版本。它不复制锁、上传、烧写、重启或复检逻辑。
+
+脚本默认读取 `configs/.h19_config.ini`（只启用 end_io、目标 `3.1.6`，当前
+`3.1.7`），默认 IP `192.168.1.76`。
+
+```bash
+# 1. 只读预览：本地资源、身份、版本、计划与 Boot ID
+python scripts/hardware_end_io_upgrade.py --preview-only
+
+# 2. 实际烧写（需操作员显式授权）
+python scripts/hardware_end_io_upgrade.py \
+    --confirm-version 3.1.6 --allow-end-io-write --ack-platform-recovery
+
+# 3. 机器可读输出
+python scripts/hardware_end_io_upgrade.py \
+    --confirm-version 3.1.6 --allow-end-io-write \
+    --ack-platform-recovery --json
+```
+
+安全前置：
+
+- 实际烧写必须同时提供 `--confirm-version`、`--allow-end-io-write` 与
+  `--ack-platform-recovery`；缺少任一参数返回 `2`，不连接设备；
+- 计划必须只有 end_io、目标与配置一致、状态为 `READY` 或 `SKIPPED`；
+  `READY` 必须携带唯一包；
+- 预览显示 `board_id=9`、`boot_id` 与 `boot_id_source`。Boot ID 由预检读到
+  的**当前**末端版本决定：1.x → `AA 01`，2.x/3.x → `AA 09`；其它 major
+  在预览阶段返回 `2`，不猜测默认值；
+- 末端板烧写**不要求断使能**：断使能门禁只用于 Servo/关节（板号 1-7）。
+  但预检需要读取版本，仍然**不要按急停**：急停 state 4 会让版本读取返回
+  code 10；
+- 失败后生产编排停止当前设备，不重试、不继续其它板、不自动重启；操作员
+  手动重启控制器恢复驱动/服务，仍不行再硬重启（H23）；
+- 成功后控制器重启一次并复检末端版本；重启窗口内需要完成急停释放与
+  **授权使能**（Studio Enable），否则复检会因读版本失败（code 10）而
+  `FAILED`；工具不会自动使能或运动。
+
+退出码：`0` 预览成功、无需升级或烧写并复检成功；`1` 设备/预检/烧写/重启/
+复检失败；`2` 参数、配置、资源或计划契约错误（未执行烧写）。
+
+当前测试台只有新版末端板（3.x），`3.1.7 → 3.1.6` 的 Boot ID 9 路径已在
+§3.18 真机验证；V1.x → Boot ID 1 需要另一块 V1.x 末端板，受 H40 阻塞。

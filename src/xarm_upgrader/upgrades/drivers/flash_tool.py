@@ -202,9 +202,12 @@ class ControllerFlashTool:
                 ),
             )
 
-        disabled = self._check_motors_disabled(device, context)
-        if disabled is not None:
-            return disabled
+        if _needs_motor_gate(boards):
+            # 断使能只是关节（Servo，板号 1-7）烧写的前置条件；末端/安全/
+            # 电源板不在生产“断开电机”流程内，不读取也不阻断。
+            disabled = self._check_motors_disabled(device, context)
+            if disabled is not None:
+                return disabled
 
         io_text = self._resolve_io_version(boards, io_version)
         if isinstance(io_text, _InvalidIoVersion):
@@ -301,7 +304,7 @@ class ControllerFlashTool:
                     "procedure requires the arm to be disabled before flashing. "
                     "Disable the arm from the controller/Studio (motion enable off) "
                     "while keeping the controller in its normal state; do not press "
-                    "the emergency stop, because the controller cannot read servo "
+                    "the emergency stop, because the controller cannot read driver "
                     "versions in that state and the next preflight fails with code "
                     "10. Verify the arm is still disabled, then retry"
                 ),
@@ -540,6 +543,11 @@ def _tail(result: RemoteCommandResult, limit: int = _OUTPUT_TAIL_LINES) -> tuple
         if line.strip()
     ]
     return tuple(redact_text(line) for line in lines[-limit:])
+
+
+def _needs_motor_gate(boards: list[BoardRequest]) -> bool:
+    """只有 Servo（板号 1-7）需要烧写前断使能。"""
+    return any(board.item is UpgradeItemType.SERVO for board in boards)
 
 
 def _duplicate_board_ids(boards: list[BoardRequest]) -> list[int]:

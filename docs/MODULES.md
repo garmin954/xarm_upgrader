@@ -59,10 +59,11 @@ class BaseUpgrader(ABC):
 - 机械臂必须断使能；`ControllerFlashTool` 在上传任何文件前读取 SDK rich
   上报的 `motor_enable_states`（0=断使能，1=使能）。任一轴使能、为 `-1`
   （上报未到）或读取失败都拒绝烧写（`DEVICE_NOT_DISABLED` /
-  `DEVICE_READ_FAILED`）。2026-12-04 真机确认：仍使能时烧写返回
-  `ALL_SUCCEED_FLAG:F`。断使能必须是**可读状态**（state 0，在控制器/
-  Studio 中 motion enable off）；急停 state 4 会让 `get_servo_version`
-  返回 code 10，预检无法读取版本。
+  `DEVICE_READ_FAILED`）。该门禁**只对 Servo（板号 1-7）生效**；末端
+  （9）、安全（10）、电源（11）板不要求断使能。2026-12-04 真机确认：
+  仍使能时烧写返回 `ALL_SUCCEED_FLAG:F`。断使能必须是**可读状态**
+  （state 0，在控制器/Studio 中 motion enable off）；急停 state 4 会让
+  `get_servo_version` 返回 code 10，预检无法读取版本。
 - 版本从文件名 `split('_')[1][1:]` 提取。
 - 模块为 `READY` 时烧写全部轴 1..N，不做同版本跳过；全部轴都等于目标
   版本时由预检判为 `SKIPPED`，不进入安装阶段。

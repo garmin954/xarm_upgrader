@@ -72,6 +72,14 @@ H18 全轴升级用 `python scripts/hardware_servo_full_upgrade.py --preview-onl
 成功后才重启一次并复检全部轴，
 失败即停且不继续烧剩余轴。预览显示 `motor-enable-states`，用于授权前
 确认机械臂是否已断使能。
+H19 End IO（板号 9）烧写用 `python scripts/hardware_end_io_upgrade.py
+--preview-only` 先做只读预览（默认读取 `configs/.h19_config.ini`、目标
+`3.1.6`、默认 IP `192.168.1.76`）；实际烧写必须再加 `--confirm-version
+3.1.6`、`--allow-end-io-write` 与 `--ack-platform-recovery`。预览显示
+`board_id=9`、`boot_id` 与来源版本：1.x → `AA 01`，2.x/3.x → `AA 09`，
+其它 major 直接阻断。末端板烧写**不要求断使能**（该门禁只用于 Servo/
+关节）；预检仍需版本可读，不要按急停。成功后重启一次并复检末端版本，
+失败即停、由操作员手动重启恢复（H23）。
 
 至少覆盖：
 - XS1305 + DG1000 目标验收组合。
@@ -80,7 +88,7 @@ H18 全轴升级用 `python scripts/hardware_servo_full_upgrade.py --preview-onl
 - 末端板 V1.x / 新版 Boot ID 兼容。
 - ARM 与 x86 架构（若两者均纳入交付）。
 - 升级、降级、同版本跳过。
-- 驱动板烧写前断使能校验：任一轴使能时拒绝且不写设备。
+- 驱动板烧写前断使能校验（仅 Servo/关节板 1-7）：任一轴使能时拒绝且不写设备。
 - 控制器重启后六类版本复检。
 - 失败恢复与人工恢复流程。
 

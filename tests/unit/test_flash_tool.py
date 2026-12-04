@@ -46,10 +46,12 @@ class FakeDevice:
         #: 轴 1..N 的使能状态；默认全部断使能（满足烧写前置条件）。
         self.motor_enable_states: tuple[bool | int, ...] = (False,) * 6
         self.fail_motor_enable_read = False
+        self.motor_enable_reads = 0
         #: 命令片段 -> 返回结果；先匹配先返回。
         self.responses: list[tuple[str, RemoteCommandResult]] = []
 
     def read_motor_enable_states(self) -> tuple[bool, ...]:
+        self.motor_enable_reads += 1
         if self.fail_motor_enable_read:
             raise DeviceReadError("motor enable states unavailable", stage="sdk")
         return tuple(bool(state) for state in self.motor_enable_states)
@@ -362,6 +364,39 @@ def test_enabled_motor_blocks_flash_before_any_upload(tmp_path: Path) -> None:
     assert "do not press the emergency stop" in (session.reason or "")
     assert device.uploads == []
     assert device.commands == []
+    assert device.motor_enable_reads == 1
+
+
+def test_end_io_flash_does_not_require_disabled_arm(tmp_path: Path) -> None:
+    """断使能只约束关节烧写；末端板不读取、也不因使能而阻断。"""
+    device = FakeDevice()
+    device.motor_enable_states = (True,) * 6
+    tool = _tool(tmp_path)
+
+    session = tool.flash(
+        device,
+        _context(tmp_path),
+        [_board(9, tmp_path)],
+        io_version=Version.parse("3.1.7"),
+    )
+
+    assert session.succeeded is True
+    assert device.motor_enable_reads == 0
+
+
+def test_safe_and_pwr_flash_do_not_require_disabled_arm(tmp_path: Path) -> None:
+    device = FakeDevice()
+    device.motor_enable_states = (True,) * 6
+    tool = _tool(tmp_path)
+
+    session = tool.flash(
+        device,
+        _context(tmp_path),
+        [_board(10, tmp_path), _board(11, tmp_path)],
+    )
+
+    assert session.succeeded is True
+    assert device.motor_enable_reads == 0
 
 
 def test_unknown_motor_enable_state_blocks_flash(tmp_path: Path) -> None:

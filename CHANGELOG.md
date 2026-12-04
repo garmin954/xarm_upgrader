@@ -1,5 +1,47 @@
 # CHANGELOG
 
+## v1.56 — 2026-12-04
+
+主题：断使能门禁限定为 Servo 模块。
+
+### 变更
+
+- `ControllerFlashTool` 只在包含 Servo 板（板号 1-7）时读取
+  `motor_enable_states` 并拒绝使能状态；末端（9）、安全（10）、电源（11）
+  板不在该门禁范围内，使能状态下也可烧写。
+- 新增回归测试：末端/安全/电源烧写不读取使能状态、不会因使能而阻断；
+  Servo 行为不变。
+- `hardware_end_io_upgrade.py` 移除预览的 `motor-enable-states` 探针，
+  更新说明：末端烧写不要求断使能，但预检仍需版本可读（不要按急停）。
+- 文档同步：`MODULES.md`、`DRIVER_FLASH.md §8`、`TESTING.md`、
+  `HARDWARE_TESTS.md §13/§3.17`、`TASKS.md`。
+
+### 验证结果
+
+- 2026-12-04 使能状态下完成 End IO `3.1.7 → 3.1.6`：模块 INSTALLED、批次
+  50.29s、控制器重启；自动复检因机械臂未使能返回 code 10（不是烧写失败），
+  操作员使能后只读复检 `end_io 3.1.6`，其它模块版本未变。
+- 新版末端板 Boot ID 9 路径通过；V1.x → Boot ID 1 待 V1.x 板（H40），
+  H19 记 `[~]`。
+
+## v1.55 — 2026-12-04
+
+主题：H19 End IO（板号 9）烧写联调脚本与只读预览。
+
+### 变更
+
+- 新增 `scripts/hardware_end_io_upgrade.py`：复用生产 `run_upgrade()`，只
+  启用 `end_io`，由生产 `EndIOUpgrader` 烧写 9 号板；预览显示 `board_id`、
+  `boot_id`（1.x → 1，2.x/3.x → 9，其它 major 阻断）与使能状态。
+- 新增 `configs/.h19_config.ini`：只启用 end_io，目标 `3.1.6`（当前
+  `3.1.7`，同 major 降级）。
+- 新增 24 例单元测试：计划契约、Boot ID 展示、授权前置、生产批次接线与
+  失败语义。
+- 真机只读预览通过：`end_io READY 3.1.7 → 3.1.6`、唯一包（SHA256
+  `7b1708f2…`，52,348 bytes）、`boot_id=9`；`enabled_axes=[1..7]`，实际
+  烧写待操作员断使能后执行。
+- `docs/HARDWARE_TESTS.md §13`、`docs/TESTING.md`、`docs/TASKS.md` 同步。
+
 ## v1.54 — 2026-12-04
 
 主题：测试脚本的 INI 配置集中到仓库根目录 `configs/`。
