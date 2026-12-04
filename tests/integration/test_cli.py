@@ -100,12 +100,93 @@ def test_check_does_not_duplicate_resource_warnings(
     assert output.count("servo candidates") == 1
 
 
-def test_run_with_ip_stops_before_device_io(
+def test_run_reports_the_batch_result_and_exit_code(
     config_file: Path,
     resource_tree: Path,
     capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """Phase 5 起 CLI 真正执行批次；这里用替身批次验证输出与退出码。"""
     del resource_tree
-    assert main(["--config", str(config_file), "--ip", "192.168.1.101"]) == 1
-    assert "NOT_IMPLEMENTED" in capsys.readouterr().err
+    from xarm_upgrader.domain.enums.states import DeviceState
+    from xarm_upgrader.domain.models.results import BatchResult, DeviceUpgradeResult
+
+    class Manager:
+        def run(self, request, *, cancellation=None):
+            del request, cancellation
+            return BatchResult(
+                devices=(DeviceUpgradeResult(ip="192.168.1.101", state=DeviceState.SUCCESS),)
+            )
+
+    monkeypatch.setattr("xarm_upgrader.api._build_batch_manager", lambda: Manager())
+    assert main(["--config", str(config_file)]) == 0
+    output = capsys.readouterr().out
+    assert "1/1 device(s) successful" in output
+    assert "192.168.1.101: SUCCESS" in output
     assert (config_file.parent / "log" / "upgrade.log").exists()
+
+
+def test_run_returns_one_when_a_device_failed(
+    config_file: Path,
+    resource_tree: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from xarm_upgrader.domain.enums.states import DeviceState
+    from xarm_upgrader.domain.models.results import BatchResult, DeviceUpgradeResult
+
+    del resource_tree
+
+    class Manager:
+        def run(self, request, *, cancellation=None):
+            del request, cancellation
+            return BatchResult(
+                devices=(
+                    DeviceUpgradeResult(
+                        ip="192.168.1.101",
+                        state=DeviceState.FAILED,
+                        message="flash failed",
+                    ),
+                )
+            )
+
+    monkeypatch.setattr("xarm_upgrader.api._build_batch_manager", lambda: Manager())
+    assert main(["--config", str(config_file), "--ip", "192.168.1.101"]) == 1
+    assert "192.168.1.101: FAILED" in capsys.readouterr().out
+
+
+def test_ctrl_c_sets_the_token_instead_of_killing_the_run(
+    config_file: Path,
+    resource_tree: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """CLI 安装 SIGINT 处理器；取消只设置令牌，由批次在安全边界停止。"""
+    import signal
+
+    from xarm_upgrader.domain.enums.states import DeviceState
+    from xarm_upgrader.domain.models.results import BatchResult, DeviceUpgradeResult
+
+    del resource_tree
+    previous = signal.getsignal(signal.SIGINT)
+    seen: list[bool] = []
+
+    class Manager:
+        def run(self, request, *, cancellation=None):
+            del request
+            signal.raise_signal(signal.SIGINT)
+            seen.append(cancellation.is_cancelled)
+            return BatchResult(
+                devices=(DeviceUpgradeResult(ip="192.168.1.101", state=DeviceState.STOPPED),),
+                cancelled=True,
+            )
+
+    monkeypatch.setattr("xarm_upgrader.api._build_batch_manager", lambda: Manager())
+
+    assert main(["--config", str(config_file), "--ip", "192.168.1.101"]) == 1
+
+    assert seen == [True]
+    assert signal.getsignal(signal.SIGINT) is previous, "处理器必须恢复"
+    output = capsys.readouterr().out
+    assert "cancelled by the operator" in output
+    assert "STOPPED" in output

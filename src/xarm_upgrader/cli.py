@@ -8,12 +8,13 @@ from collections.abc import Sequence
 
 from xarm_upgrader._version import __version__
 from xarm_upgrader.api import run_upgrade
+from xarm_upgrader.application.cancellation_service import CancellationService
 from xarm_upgrader.application.preflight_service import PreflightService
 from xarm_upgrader.config.ips import normalize_ip, parse_ip_file
 from xarm_upgrader.config.loader import DEFAULT_CONFIG_PATH, load_config
 from xarm_upgrader.config.models import AppConfig
 from xarm_upgrader.domain.exceptions import UpgradeError
-from xarm_upgrader.domain.models.results import BatchResult
+from xarm_upgrader.domain.models.results import BatchResult, ModuleResult
 from xarm_upgrader.exit_codes import (
     ExitCode,
     exit_code_for_batch,
@@ -67,11 +68,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.check:
             return _run_check(config, args.ip, args.ip_file)
         configure_logging(config.common.log_dir)
-        result = run_upgrade(
-            ips=[args.ip] if args.ip else None,
-            ip_file=args.ip_file,
-            config=config,
-        )
+        # Ctrl+C 只设置取消标志；真正的停止发生在应用层定义的安全边界
+        # （模块之间、重启之前）。烧写中的远端进程不会被客户端中断。
+        cancellation = CancellationService()
+        with cancellation.install_sigint_handler() as token:
+            result = run_upgrade(
+                ips=[args.ip] if args.ip else None,
+                ip_file=args.ip_file,
+                config=config,
+                cancellation=token,
+            )
         _print_result(result)
         return int(exit_code_for_batch(result))
     except UpgradeError as exc:
@@ -134,6 +140,24 @@ def _print_result(result: BatchResult) -> None:
     total = len(result.devices)
     failed = len(result.failed_devices)
     print(f"Batch result: {total - failed}/{total} device(s) successful")
+    if result.cancelled:
+        print("  the batch was cancelled by the operator; remaining devices were not started")
     for device in result.devices:
         suffix = f" - {device.message}" if device.message else ""
         print(f"  {device.ip}: {device.state.value}{suffix}")
+        for module in device.modules:
+            detail = _module_detail(module)
+            print(f"    {module.item.value}: {module.state.value}{detail}")
+    if result.warnings:
+        print("Warnings:")
+        for warning in result.warnings:
+            print(f"  - {warning}")
+
+
+def _module_detail(module: ModuleResult) -> str:
+    """模块行的附加信息：复检版本优先，其次错误码。"""
+    if module.verified_version is not None:
+        return f" ({module.verified_version.normalized})"
+    if module.error_code is not None:
+        return f" [{module.error_code.value}]"
+    return ""

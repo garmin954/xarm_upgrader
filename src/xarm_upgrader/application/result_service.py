@@ -4,9 +4,20 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
+from xarm_upgrader.domain.enums.errors import ErrorCode
 from xarm_upgrader.domain.enums.states import DeviceState
-from xarm_upgrader.domain.exceptions import UpgradeCancelled, UpgradeError
-from xarm_upgrader.domain.models.results import BatchResult, DeviceUpgradeResult
+from xarm_upgrader.domain.exceptions import (
+    ConnectionError as DeviceConnectionError,
+)
+from xarm_upgrader.domain.exceptions import (
+    UpgradeCancelled,
+    UpgradeError,
+)
+from xarm_upgrader.domain.models.results import (
+    BatchResult,
+    DeviceUpgradeResult,
+    ModuleResult,
+)
 
 
 def utcnow() -> datetime:
@@ -17,20 +28,41 @@ def utcnow() -> datetime:
 class ResultService:
     """Build immutable result objects without performing device I/O."""
 
+    def device(
+        self,
+        ip: str,
+        state: DeviceState,
+        *,
+        modules: tuple[ModuleResult, ...] = (),
+        error_code: ErrorCode | None = None,
+        message: str | None = None,
+        started_at: datetime | None = None,
+    ) -> DeviceUpgradeResult:
+        return DeviceUpgradeResult(
+            ip=ip,
+            state=state,
+            modules=modules,
+            error_code=error_code,
+            message=message,
+            started_at=started_at or utcnow(),
+            finished_at=utcnow(),
+        )
+
     def failed_device(
         self,
         ip: str,
         error: UpgradeError,
         *,
+        modules: tuple[ModuleResult, ...] = (),
         started_at: datetime | None = None,
     ) -> DeviceUpgradeResult:
-        return DeviceUpgradeResult(
-            ip=ip,
-            state=DeviceState.FAILED,
+        return self.device(
+            ip,
+            DeviceState.FAILED,
+            modules=modules,
             error_code=error.code,
             message=str(error),
-            started_at=started_at or utcnow(),
-            finished_at=utcnow(),
+            started_at=started_at,
         )
 
     def stopped_device(
@@ -38,15 +70,16 @@ class ResultService:
         ip: str,
         error: UpgradeError,
         *,
+        modules: tuple[ModuleResult, ...] = (),
         started_at: datetime | None = None,
     ) -> DeviceUpgradeResult:
-        return DeviceUpgradeResult(
-            ip=ip,
-            state=DeviceState.STOPPED,
+        return self.device(
+            ip,
+            DeviceState.STOPPED,
+            modules=modules,
             error_code=error.code,
             message=str(error),
-            started_at=started_at or utcnow(),
-            finished_at=utcnow(),
+            started_at=started_at,
         )
 
     def blocked_device(
@@ -54,16 +87,65 @@ class ResultService:
         ip: str,
         error: UpgradeError,
         *,
+        modules: tuple[ModuleResult, ...] = (),
         started_at: datetime | None = None,
     ) -> DeviceUpgradeResult:
-        return DeviceUpgradeResult(
-            ip=ip,
-            state=DeviceState.BLOCKED,
+        return self.device(
+            ip,
+            DeviceState.BLOCKED,
+            modules=modules,
             error_code=error.code,
             message=str(error),
-            started_at=started_at or utcnow(),
-            finished_at=utcnow(),
+            started_at=started_at,
         )
+
+    def success_device(
+        self,
+        ip: str,
+        modules: tuple[ModuleResult, ...],
+        *,
+        started_at: datetime | None = None,
+        message: str | None = None,
+    ) -> DeviceUpgradeResult:
+        return self.device(
+            ip,
+            DeviceState.SUCCESS,
+            modules=modules,
+            message=message,
+            started_at=started_at,
+        )
+
+    def no_upgrade_device(
+        self,
+        ip: str,
+        modules: tuple[ModuleResult, ...],
+        *,
+        started_at: datetime | None = None,
+    ) -> DeviceUpgradeResult:
+        return self.device(
+            ip,
+            DeviceState.NO_UPGRADE_REQUIRED,
+            modules=modules,
+            started_at=started_at,
+        )
+
+    def device_for_error(
+        self,
+        ip: str,
+        error: UpgradeError,
+        *,
+        started_at: datetime | None = None,
+    ) -> DeviceUpgradeResult:
+        """把设备外层的异常映射成设备状态。
+
+        连接失败说明设备不可达（``FAILED``）；其余前置校验类错误说明设备
+        被阻断（``BLOCKED``）；取消单独记为 ``STOPPED``。
+        """
+        if is_cancellation(error):
+            return self.stopped_device(ip, error, started_at=started_at)
+        if isinstance(error, DeviceConnectionError):
+            return self.failed_device(ip, error, started_at=started_at)
+        return self.blocked_device(ip, error, started_at=started_at)
 
     def batch(
         self,
@@ -72,12 +154,14 @@ class ResultService:
         started_at: datetime,
         finished_at: datetime,
         warnings: tuple[str, ...] = (),
+        cancelled: bool = False,
     ) -> BatchResult:
         return BatchResult(
             devices=devices,
             started_at=started_at,
             finished_at=finished_at,
             warnings=warnings,
+            cancelled=cancelled,
         )
 
 

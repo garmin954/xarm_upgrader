@@ -55,10 +55,14 @@ class BatchResult:
     started_at: datetime | None = None
     finished_at: datetime | None = None
     warnings: tuple[str, ...] = field(default=())
+    #: 操作员取消（Ctrl+C）。取消不是设备失败，但批次**没有完成**：
+    #: 未尝试的 IP 不在 ``devices`` 里，因此不能只靠"所有设备都成功"判断
+    #: 整体成功——否则取消也可能返回退出码 0。
+    cancelled: bool = False
 
     @property
     def succeeded(self) -> bool:
-        return all(device.succeeded for device in self.devices)
+        return not self.cancelled and all(device.succeeded for device in self.devices)
 
     @property
     def successful_devices(self) -> tuple[DeviceUpgradeResult, ...]:

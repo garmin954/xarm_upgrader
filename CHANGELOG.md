@@ -1,5 +1,39 @@
 # CHANGELOG
 
+## v1.38 — 2026-12-04
+
+主题：Phase 5 剩余项 —— 单设备生命周期、批次串行、复检、取消与汇总。
+
+### 变更
+
+- `application/upgrade_orchestrator.py`：实现 `upgrade_device()`（前置 → 加锁 → 模块 → 单次重启 → 复检 → 清理）。
+- `application/batch_manager.py`：实现 `run()`（逐台串行、失败隔离、取消停止、会话关闭）。
+- `application/verification_service.py`：实现重启后六类版本复检。
+- `application/result_service.py`：新增 `success_device` / `no_upgrade_device` / `device_for_error`，失败类结果可带模块明细。
+- `upgrades/base.py`：新增可选的 `cleanup_after_verification()` 钩子；Studio 覆盖以清理 `software-bak`。
+- `domain/models/results.py`：`BatchResult` 增加 `cancelled`。
+- `api.py`：`run_upgrade(..., cancellation=...)` 可选参数；CLI 安装 SIGINT 处理器。
+- `cli.py`：输出逐模块状态、复检版本、错误码与批次警告。
+- 新增 `tests/unit/test_upgrade_orchestrator.py`（17 例）、`test_verification_service.py`（17 例）、`test_batch_manager.py`（14 例）、`test_cancellation_service.py`（4 例）。
+
+### 为什么取消要进 BatchResult
+
+取消时未尝试的 IP 根本不在 `devices` 里。若 `succeeded` 仍只检查"所有已尝试设备都成功"，在"第一台成功、第二台尚未开始就取消"时批次会返回 0。新增
+`cancelled` 字段后，`succeeded` 要求 `not cancelled`——与 `UPGRADE_FLOW.md §7`
+"存在异常跳过返回 1"一致。
+
+### 取消只设标志
+
+SIGINT 处理器只翻转令牌。`raise_if_cancelled()` 只在模块边界、获取锁前、重启下发前调用。`flash.py` 在远端运行，客户端中断不会停止它；在烧写途中抛异常只会让本地状态与设备状态脱节。当前模块执行完毕后，下一个安全边界停止。
+
+### 复检的两个读取入口
+
+Studio 启用时用 `read_strict_versions()`：Studio 读不到不能当作"无需升级"。Studio 禁用时用 `read_versions()`：一个禁用模块的读取失败不应让整台设备失败。这个区别如果不写下来，后面很容易被"统一成严格读取"顺手改掉。
+
+### Studio 备份的清理时机
+
+`software-bak` 是失败时唯一的回滚点，安装阶段必须保留。复检通过后由编排层调用新增的 `cleanup_after_verification()` 钩子删除。清理失败只记警告（设备已复检通过），但备份残留会阻断下一次 Studio 安装——所以警告必须显示给操作员。
+
 ## v1.37 — 2026-12-04
 
 主题：Phase 5 第一项 —— 固定顺序编排。

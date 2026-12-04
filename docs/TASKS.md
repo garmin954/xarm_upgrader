@@ -266,13 +266,39 @@
   - `ModuleInstallError` 保留底层错误码（`FLASH_PROTOCOL_FAILED` / `FIRMWARE_INSTALL_FAILED` 等），不压成通用码，批次汇总才能区分失败类型。为此 `UpgradeError.code` 从 `ClassVar` 改为可实例覆盖。
   - 新增 `UpgradePlan.versions`：安装阶段需要的版本快照随计划传入，安装时**不重新读设备**，避免出现第二个版本来源。
   - 新增 `tests/unit/test_device_upgrade_runner.py`（18 例）：顺序、跳过、首个失败即停、错误码保留、异常转报告、取消边界、上下文来源、注册表完整性。
-- [ ] 完成失败隔离和批次串行（客户已确认：单台失败不阻断后续 IP；下一台重新建会话，见 `UPGRADE_FLOW.md §5`）。
-- [ ] 完成单次控制器整机重启。
-- [ ] 完成重启后六类版本复检。
-- [ ] 完成 Ctrl+C 安全取消。
-- [ ] 完成批次和单设备结果汇总。
+- [x] 完成失败隔离和批次串行（客户已确认：单台失败不阻断后续 IP；下一台重新建会话，见 `UPGRADE_FLOW.md §5`）。
+  - **2026-12-04 完成**：`BatchManager.run(request, cancellation=...)` 按输入顺序逐台处理；每台 `factory.open()` 新会话，`finally` 关闭。
+  - 单台失败/阻断/停止只影响该设备，下一台继续；下一台重新建会话、重新识别、重新读版本（AGENTS.md 规则 11）。会话关闭失败（如锁释放失败）只记批次警告，不推翻设备结果。
+  - 新增 `BatchResult.cancelled`：取消时未尝试的 IP 不在 `devices` 里，若只看"所有设备都成功"会把取消误判为成功；`succeeded` 现在要求 `not cancelled`。
+  - 新增 `tests/unit/test_batch_manager.py`（14 例）。
+- [x] 完成单次控制器整机重启。
+  - **2026-12-04 完成**：`UpgradeOrchestrator.upgrade_device()` 在全部启用模块安装成功后才调用一次 `RebootService.reboot_once_and_wait()`；失败、阻断、取消路径**不重启**（AGENTS.md 规则 7/8）。
+  - 设备锁只在计划构建成功后、进入写操作前获取；全部跳过时不获取、不重启。
+  - 新增 `tests/unit/test_upgrade_orchestrator.py`（17 例）。
+- [x] 完成重启后六类版本复检。
+  - **2026-12-04 完成**：`VerificationService.verify()` 在重启后会话上重新读取；使用规则见 `UPGRADE_FLOW.md §9`。
+  - 启用且需要升级的模块必须等于目标；正常跳过的模块也必须仍在目标（变化即失败）；禁用模块只记录。Servo 逐轴比对，任一轴不符即失败并指出轴号。
+  - Studio 启用时用 `read_strict_versions()`（Studio 读不到不能当成"无需升级"）；Studio 禁用时用 `read_versions()`，避免禁用模块的读取失败拖垮设备。
+  - 复检通过后调用模块的 `cleanup_after_verification()` 清理 Studio `software-bak`；清理失败只记警告，不把已复检通过的设备判为失败。
+  - 新增 `tests/unit/test_verification_service.py`（17 例）。
+- [x] 完成 Ctrl+C 安全取消。
+  - **2026-12-04 完成**：CLI 安装 SIGINT 处理器，取消只设置令牌；`CancellationToken.raise_if_cancelled()` 只在模块边界、获取锁前、重启下发前检查。
+  - 烧写中的远端 `flash.py` 不会被客户端中断；当前模块执行完毕后，下一个边界停止。取消后不重启、不开始后续 IP，设备记 `STOPPED`。
+  - `run_upgrade(..., cancellation=...)` 新增可选参数（向后兼容的 API 增量）。
+  - 新增 `tests/unit/test_cancellation_service.py`（4 例）与 CLI 的 SIGINT 集成测试。
+- [x] 完成批次和单设备结果汇总。
+  - **2026-12-04 完成**：`DeviceUpgradeResult.modules` 覆盖计划中每个模块；失败后未执行的模块记 `PENDING` 并注明原因。
+  - `ResultService` 增加 `success_device` / `no_upgrade_device` / `device_for_error`，失败/停止/阻断都带模块明细。
+  - CLI 输出批次计数、取消说明、每台设备状态与逐模块状态/复检版本/错误码、批次警告。
 
 验收：全流程测试覆盖成功、失败、中断、跳过和重跑。
+
+验收记录（2026-12-04，编排部分）：
+
+- `python scripts/check.py` → `702 passed`，ruff/format/mypy 全部通过。
+- **未在真机执行任何升级、重启或复检。** 全部使用替身会话与服务；`VerificationService` 的读取入口与判定规则来自 `UPGRADE_FLOW.md §9`。
+- 故障注入与目标硬件测试仍未完成。
+- 重跑语义：每次 `run_upgrade` 都新建会话并重新构建设备状态，不存在"续跑"路径。
 
 ## Phase 6：交付
 

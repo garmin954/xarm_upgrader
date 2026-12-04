@@ -28,7 +28,7 @@ from typing import ClassVar
 from xarm_upgrader.domain.enums.modules import UpgradeItemType
 from xarm_upgrader.domain.exceptions import UpgradeNotImplementedError
 from xarm_upgrader.domain.models.packages import Package
-from xarm_upgrader.domain.models.upgrade import InstallReport, UpgradeContext
+from xarm_upgrader.domain.models.upgrade import InstallReport, InstallStep, UpgradeContext
 from xarm_upgrader.domain.ports import DeviceSession
 
 
@@ -50,6 +50,20 @@ class BaseUpgrader(ABC):
         package: Package,
     ) -> InstallReport:
         """Install one module. Must not reboot the whole controller."""
+
+    def cleanup_after_verification(
+        self,
+        device: DeviceSession,
+        context: UpgradeContext,
+    ) -> tuple[InstallStep, ...]:
+        """重启复检通过后的模块专属清理；默认无操作。
+
+        只有确实需要保留回滚点、又必须在复检成功后释放的模块才覆盖它
+        （目前只有 Studio 的 ``software-bak``）。清理失败不应把已经复检
+        通过的设备判为失败，调用方记录为警告。
+        """
+        del device, context
+        return ()
 
 
 class NotPortedUpgrader(BaseUpgrader):

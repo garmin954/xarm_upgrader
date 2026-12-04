@@ -608,6 +608,20 @@ class StudioUpgrader(BaseUpgrader):
     ) -> InstallReport:
         return self._installer.install(device, context, package)
 
+    def cleanup_after_verification(
+        self,
+        device: DeviceSession,
+        context: UpgradeContext,
+    ) -> tuple[InstallStep, ...]:
+        """重启复检通过后删除 ``software-bak``。
+
+        安装阶段**不**清理：备份是失败时唯一的回滚点，必须保留到确认新版本
+        真的启动成功。若清理失败，备份会残留，下一次 Studio 安装会被
+        ``_ensure_no_stale_backup`` 阻断——调用方应把失败记录为警告，让操作员
+        人工删除，而不是悄悄忽略。
+        """
+        return (self._installer.cleanup_backup(device, context),)
+
 
 __all__ = [
     "INSTALL_SCRIPT",

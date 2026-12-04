@@ -1,10 +1,25 @@
-"""Post-reboot version verification boundary."""
+"""Post-reboot version verification.
+
+重启后**必须重新连接**并重新读取六类版本；本服务不接受重启前的任何缓存
+值。判定规则来自 ``docs/UPGRADE_FLOW.md §9``：
+
+* 启用且需要升级的模块：复检值必须等于目标版本；
+* 正常跳过的模块：复检值必须仍等于目标版本（升级前它就在目标上，
+  变化说明有意外改动）；
+* 禁用模块：只记录，不作要求；
+* 任一启用模块不匹配 → 该模块 ``FAILED``，设备最终状态由编排层记为
+  ``FAILED``。
+"""
 
 from __future__ import annotations
 
-from xarm_upgrader.domain.exceptions import UpgradeNotImplementedError
+from xarm_upgrader.domain.enums.errors import ErrorCode
+from xarm_upgrader.domain.enums.modules import UpgradeItemType
+from xarm_upgrader.domain.enums.states import ModuleState
+from xarm_upgrader.domain.models.device import AxisVersion, DeviceVersions
 from xarm_upgrader.domain.models.results import ModuleResult
-from xarm_upgrader.domain.models.upgrade import UpgradePlan
+from xarm_upgrader.domain.models.upgrade import UpgradeItem, UpgradePlan
+from xarm_upgrader.domain.policies.ordering import UPGRADE_ORDER
 from xarm_upgrader.domain.ports import DeviceSession
 
 
@@ -16,12 +31,162 @@ class VerificationService:
         session: DeviceSession,
         plan: UpgradePlan,
     ) -> tuple[ModuleResult, ...]:
-        """Verify all enabled modules against target versions.
+        """按固定顺序复检六类版本。
 
-        A fresh connection and a fresh version read are mandatory; historical
-        state from before the reboot is never reused.
+        Studio 启用时使用 ``read_strict_versions()``：Studio 读不到时不能
+        当作"无需升级"。Studio 禁用时用 ``read_versions()``——一个禁用模块
+        读取失败不应让整台设备失败。
+
+        会话必须已经由 ``RebootService.wait_until_ready()`` 重新建立；本服务
+        不做重连，也不重试读取。
         """
-        raise UpgradeNotImplementedError(
-            "post-reboot verification is not implemented in the Phase 1 skeleton",
-            stage="verification",
+        versions = self._read_versions(session, plan)
+        results: list[ModuleResult] = []
+        for item in UPGRADE_ORDER:
+            planned = _planned_item(plan, item)
+            if item is UpgradeItemType.SERVO:
+                results.append(_verify_servo(planned, versions, axis_count=plan.device.axis_count))
+            else:
+                results.append(_verify_single(item, planned, versions))
+        return tuple(results)
+
+    def _read_versions(
+        self,
+        session: DeviceSession,
+        plan: UpgradePlan,
+    ) -> DeviceVersions:
+        studio_enabled = any(planned.item is UpgradeItemType.STUDIO for planned in plan.items)
+        if studio_enabled:
+            return session.read_strict_versions()
+        return session.read_versions()
+
+
+def _planned_item(plan: UpgradePlan, item: UpgradeItemType) -> UpgradeItem | None:
+    for planned in plan.items:
+        if planned.item is item:
+            return planned
+    return None
+
+
+def _verify_single(
+    item: UpgradeItemType,
+    planned: UpgradeItem | None,
+    versions: DeviceVersions,
+) -> ModuleResult:
+    current = versions.single_item_version(item)
+    if planned is None:
+        return ModuleResult(
+            item=item,
+            state=ModuleState.SKIPPED,
+            current_version=current,
+            message="module is not enabled in configuration; version recorded for audit",
         )
+
+    target = planned.target_version
+    if current is None:
+        return ModuleResult(
+            item=item,
+            state=ModuleState.FAILED,
+            current_version=planned.current_version,
+            target_version=target,
+            error_code=ErrorCode.VERIFICATION_FAILED,
+            message=f"{item.value} version could not be read after the reboot",
+        )
+    if not current.same_as(target):
+        return ModuleResult(
+            item=item,
+            state=ModuleState.FAILED,
+            current_version=planned.current_version,
+            target_version=target,
+            verified_version=current,
+            error_code=ErrorCode.VERIFICATION_FAILED,
+            message=(
+                f"{item.value} is {current.raw} after the reboot, expected {target.normalized}"
+            ),
+        )
+    if planned.state is ModuleState.SKIPPED:
+        # 升级前它就在目标版本上；重启后仍是目标版本才算"没有意外变化"。
+        return ModuleResult(
+            item=item,
+            state=ModuleState.SKIPPED,
+            current_version=planned.current_version,
+            target_version=target,
+            verified_version=current,
+            message="already at the target version; unchanged after the reboot",
+        )
+    return ModuleResult(
+        item=item,
+        state=ModuleState.VERIFIED,
+        current_version=planned.current_version,
+        target_version=target,
+        verified_version=current,
+    )
+
+
+def _verify_servo(
+    planned: UpgradeItem | None,
+    versions: DeviceVersions,
+    *,
+    axis_count: int,
+) -> ModuleResult:
+    servo = versions.servo
+    if planned is None:
+        return ModuleResult(
+            item=UpgradeItemType.SERVO,
+            state=ModuleState.SKIPPED,
+            message=(
+                "module is not enabled in configuration; versions recorded for audit: "
+                + _format_axes(servo)
+            ),
+        )
+
+    target = planned.target_version
+    unknown = {axis.axis for axis in servo}
+    expected = set(range(1, axis_count + 1))
+    if unknown != expected:
+        return ModuleResult(
+            item=UpgradeItemType.SERVO,
+            state=ModuleState.FAILED,
+            current_version=planned.current_version,
+            target_version=target,
+            error_code=ErrorCode.VERIFICATION_FAILED,
+            message=(
+                f"servo versions cover axes {sorted(unknown)} but the device reports "
+                f"axes {sorted(expected)}"
+            ),
+        )
+    mismatched = [axis for axis in servo if not axis.version.same_as(target)]
+    if mismatched:
+        detail = ", ".join(f"axis {axis.axis}={axis.version.raw}" for axis in mismatched)
+        return ModuleResult(
+            item=UpgradeItemType.SERVO,
+            state=ModuleState.FAILED,
+            current_version=planned.current_version,
+            target_version=target,
+            error_code=ErrorCode.VERIFICATION_FAILED,
+            message=(f"servo axes {detail}; expected {target.normalized} on every axis"),
+        )
+
+    state = ModuleState.SKIPPED if planned.state is ModuleState.SKIPPED else ModuleState.VERIFIED
+    return ModuleResult(
+        item=UpgradeItemType.SERVO,
+        state=state,
+        current_version=planned.current_version,
+        target_version=target,
+        # 所有轴都等于目标版本时，单一代表值才是真实的。
+        verified_version=target,
+        message=(
+            "already at the target version; unchanged after the reboot"
+            if state is ModuleState.SKIPPED
+            else None
+        ),
+    )
+
+
+def _format_axes(servo: tuple[AxisVersion, ...]) -> str:
+    if not servo:
+        return "<none>"
+    return ", ".join(f"axis {axis.axis}={axis.version.raw}" for axis in servo)
+
+
+__all__ = ["VerificationService"]

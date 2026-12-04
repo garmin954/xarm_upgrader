@@ -33,6 +33,7 @@ from xarm_upgrader.domain.exceptions import (
 )
 from xarm_upgrader.domain.models.upgrade import (
     InstallReport,
+    InstallStep,
     UpgradeContext,
     UpgradeItem,
     UpgradePlan,
@@ -126,18 +127,7 @@ class DeviceUpgradeRunner:
                 f"plan item {planned.item.value} is READY but has no package",
                 stage=planned.item.value,
             )
-        context = UpgradeContext(
-            device=plan.device,
-            # 版本快照来自计划阶段，安装阶段不重新读设备。
-            versions=plan.versions,
-            target_version=planned.target_version,
-            package_root=request.config.paths.package_root,
-            flash_tool_dir=request.config.paths.flash_tool_dir,
-            command_timeout_s=request.config.common.command_timeout_s,
-            transfer_timeout_s=request.config.common.command_timeout_s,
-            flash_retry=request.config.common.flash_retry,
-            cancellation=cancellation,
-        )
+        context = self.context_for(request, plan, planned, cancellation)
         upgrader = self._upgrader_for(planned.item)
 
         try:
@@ -155,6 +145,55 @@ class DeviceUpgradeRunner:
         if report.failure_step is not None or report.error_code is not None:
             return ModuleRun(item=planned.item, state=ModuleState.FAILED, report=report)
         return ModuleRun(item=planned.item, state=ModuleState.INSTALLED, report=report)
+
+    def context_for(
+        self,
+        request: BatchRequest,
+        plan: UpgradePlan,
+        planned: UpgradeItem,
+        cancellation: CancellationCheck,
+    ) -> UpgradeContext:
+        """构造一次模块安装的上下文。
+
+        ``versions`` 来自计划快照；``flash_retry`` 来自配置（加载器已强制为 0）。
+        安装器与清理钩子共用同一个构造函数，避免两处出现不同的超时值。
+        """
+        return UpgradeContext(
+            device=plan.device,
+            # 版本快照来自计划阶段，安装阶段不重新读设备。
+            versions=plan.versions,
+            target_version=planned.target_version,
+            package_root=request.config.paths.package_root,
+            flash_tool_dir=request.config.paths.flash_tool_dir,
+            command_timeout_s=request.config.common.command_timeout_s,
+            transfer_timeout_s=request.config.common.command_timeout_s,
+            flash_retry=request.config.common.flash_retry,
+            cancellation=cancellation,
+        )
+
+    def cleanup_after_verification(
+        self,
+        session: DeviceSession,
+        request: BatchRequest,
+        plan: UpgradePlan,
+        run: DeviceUpgradeRun,
+        *,
+        cancellation: CancellationCheck,
+    ) -> tuple[InstallStep, ...]:
+        """对**本次实际安装成功**的模块执行复检后清理。
+
+        跳过与失败的模块不调用：跳过没有产生清理对象，失败时回滚点必须保留。
+        """
+        steps: list[InstallStep] = []
+        installed = {module.item for module in run.modules if module.state is ModuleState.INSTALLED}
+        for planned in plan.items:
+            if planned.item not in installed:
+                continue
+            context = self.context_for(request, plan, planned, cancellation)
+            steps.extend(
+                self._upgrader_for(planned.item).cleanup_after_verification(session, context)
+            )
+        return tuple(steps)
 
     def _upgrader_for(self, item: UpgradeItemType) -> BaseUpgrader:
         for upgrader in self._upgraders:
