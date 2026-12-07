@@ -47,6 +47,25 @@ class RecordingCancellation:
         del stage
 
 
+class StageCancelling:
+    """在指定 stage 首次被检查时置位并抛出，模拟期间的 Ctrl+C。"""
+
+    def __init__(self, stage: str) -> None:
+        self.stage = stage
+        self.cancelled = False
+        self.checked: list[str] = []
+
+    @property
+    def is_cancelled(self) -> bool:
+        return self.cancelled
+
+    def raise_if_cancelled(self, stage: str) -> None:
+        self.checked.append(stage)
+        if stage == self.stage:
+            self.cancelled = True
+            raise UpgradeCancelled("operator pressed Ctrl+C", stage=stage)
+
+
 def _device() -> DeviceInfo:
     return DeviceInfo(
         ip=IP,
@@ -406,6 +425,21 @@ def test_unexecuted_modules_are_recorded_as_pending(config_file: Path) -> None:
 
     pending = [module for module in result.modules if module.state is ModuleState.PENDING]
     assert [module.item for module in pending] == [UpgradeItemType.SAFE]
+
+
+def test_cancellation_before_lock_stops_without_locking(config_file: Path) -> None:
+    """预检期间收到取消：不得先加锁再停，直接在写阶段入口前 STOPPED。"""
+    orchestrator, _, runner, reboot, verification = _orchestrator()
+    session = FakeSession()
+    cancellation = StageCancelling("lock")
+
+    result = orchestrator.upgrade_device(session, _request(config_file), cancellation=cancellation)
+
+    assert result.state is DeviceState.STOPPED
+    assert session.calls == [], "取消后不得创建设备锁"
+    assert runner.run_calls == []
+    assert reboot.calls == []
+    assert verification.calls == 0
 
 
 def test_cancellation_during_modules_stops_without_reboot(config_file: Path) -> None:

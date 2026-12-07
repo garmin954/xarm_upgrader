@@ -98,7 +98,7 @@ H12 已用 `scripts/hardware_all_skipped.py` 在 `192.168.1.76` 验证：六项�
 |---|---|---|---|---|
 | H18 | [x] | Servo 逐轴烧写（1..N），同一时间一轴 | `upgrades/drivers/servo/upgrader.py`、`upgrades/drivers/flash_tool.py:163`、`scripts/hardware_servo_single_axis.py`（§11）、`scripts/hardware_servo_full_upgrade.py`（§12） | 每轴各执行一次；轴号与日志一致；失败即停；**烧写前必须断使能**。单轴 axis 1 `5.0.19→5.0.18` 通过；断使能门禁反例实机通过（§3.15）；全轴以目标 `5.0.19` 完成 7 轴烧写并重启，人工复检 7 轴全部 `5.0.19`（§3.16）。自动复检因使能时机失败，属 H11 范畴 |
 | H19 | [~] | End IO 板号 9：Boot ID 1 与 9 | `flash_tool.py`、`DRIVER_FLASH.md §5`、`scripts/hardware_end_io_upgrade.py`（§13） | 新版 3.x → `AA 09` 路径已真机通过（§3.18：`3.1.7 → 3.1.6`，模块 INSTALLED，人工复检版本正确）；V1.x → `AA 01` 待 V1.x 末端板（H40） |
-| H20 | [~] | Safe 板 10 / PWR 板 11 | `upgrades/drivers/safe`、`pwr`、`scripts/hardware_safe_pwr_upgrade.py`（§14）、`scripts/hardware_pwr_recovery.py`（§15） | Safe `5.6.15 → 5.6.14` 通过并复检；PWR `5.6.11 → 5.5.4` 后控制器 state 5，经应急恢复烧回 `5.6.11`（§3.20、§3.21）。PWR 5.5.4 兼容性问题待平台确认 |
+| H20 | [~] | Safe 板 10 / PWR 板 11 | `upgrades/drivers/safe`、`pwr`、`scripts/hardware_safe_pwr_upgrade.py`（§14）、`scripts/hardware_pwr_recovery.py`（§15） | Safe `5.6.15 → 5.6.14` 通过并复检；PWR `5.6.11 → 5.5.4` 后控制器 state 5，经应急恢复烧回 `5.6.11`（§3.20、§3.21）。PWR 5.5.4 兼容性问题待平台确认；平台提示 Safe/PWR 驱动应保持次版本一致 |
 | H21 | [ ] | 真实输出解析（stdout/stderr、`SINGLE_SUCCEED_FLAG`） | `upgrades/drivers/flash_tool.py` | 退出码 0 但标记 F 仍判失败 |
 | H22 | [ ] | 驱动切换：kill → `rmmod` → `insmod` → `chmod` | 归档内 `flash.py`（客户端只调用） | `.ko` 成功加载；服务按预期停止/恢复 |
 | H23 | [ ] | 烧写失败后的现场与人工恢复 | `flash_tool.py`、`docs/DRIVER_FLASH.md §9.2` | 2026-12-04 已确认流程：失败即停、不烧剩余关节；操作员手动重启控制器恢复驱动/服务；仍不行则硬重启，最后汇总失败板卡。**流程已确认，失败场景未实际触发** |
@@ -699,6 +699,9 @@ Studio 中断使能、保持 state 0，不要按急停（急停 state 4 会让
 偏差与风险：
 - PWR 5.5.4 烧写后电源板版本上报全 0，控制器停留在 not ready；
   根因待平台/硬件确认（PWR 固件兼容性问题需重点排查）
+- 2026-12-07 平台反馈：Safe 与 PWR 驱动应尽量保持**次版本相同**，
+  版本差距过大可能不兼容；本事故的 Safe 5.6.14 / PWR 5.5.4 正是
+  次版本 6 vs 5，与此提示吻合，但仍待平台最终确认根因
 - 控制器仍可通过 SSH/SDK 连接，tgpio 可读，但 servo/safe/pwr 版本不可读
 - 由于预检无法完成版本校验，PWR 升回 5.6.11 未执行任何写操作（AGENTS 规则 2）
 后续动作：按 H23 停止工具写操作，交给平台/硬件恢复；恢复后先只读确认

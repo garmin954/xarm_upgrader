@@ -201,6 +201,7 @@ class PreflightService:
             )
             items.append(planned)
 
+        _append_safe_pwr_minor_warning(items, versions, warnings)
         requires_reboot = any(item.state is ModuleState.READY for item in items)
         return UpgradePlan(
             device=device,
@@ -370,6 +371,49 @@ def _plan_servo(
         package=resolved.package,
         state=ModuleState.READY,
         axis_versions=axis_versions,
+    )
+
+
+def _append_safe_pwr_minor_warning(
+    items: list[UpgradeItem],
+    versions: DeviceVersions,
+    warnings: list[str],
+) -> None:
+    """Safe 与 PWR 应保持同一 ``major.minor``，不一致时只写警告。
+
+    平台在 2026-12-07 指出两块电源管理板属于同一固件族，次版本差距过大
+    可能不兼容；H20 中 Safe 5.6.14 / PWR 5.5.4 的组合随后让控制器进入
+    not ready。当前证据还不足以硬阻断（根因待平台确认），因此只在本次运行
+    涉及 Safe/PWR 至少一项时，比较**升级后的生效版本**并写 ``warnings``。
+
+    生效版本：模块为 ``READY`` 时取配置目标，``SKIPPED`` 时取当前版本，
+    未启用的模块取设备当前版本——这样"只升一块、另一块留在旧次版本"的
+    组合也会被提示，而不是只看配置目标。
+    """
+    planned = {item.item: item for item in items}
+    if UpgradeItemType.SAFE not in planned and UpgradeItemType.PWR not in planned:
+        return
+
+    effective: dict[UpgradeItemType, Version | None] = {}
+    for item in (UpgradeItemType.SAFE, UpgradeItemType.PWR):
+        planned_item = planned.get(item)
+        if planned_item is None:
+            effective[item] = versions.single_item_version(item)
+        elif planned_item.state is ModuleState.READY:
+            effective[item] = planned_item.target_version
+        else:
+            effective[item] = planned_item.current_version
+
+    safe = effective[UpgradeItemType.SAFE]
+    pwr = effective[UpgradeItemType.PWR]
+    if safe is None or pwr is None or safe.major is None or pwr.major is None:
+        return
+    if (safe.major, safe.minor) == (pwr.major, pwr.minor):
+        return
+    warnings.append(
+        f"safe {safe.normalized} and pwr {pwr.normalized} differ in major.minor; "
+        "Safe and PWR driver firmware should share the same minor version and a "
+        "large gap may be incompatible (platform confirmation pending)"
     )
 
 

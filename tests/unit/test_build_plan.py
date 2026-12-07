@@ -155,6 +155,50 @@ def test_all_modules_at_target_means_no_reboot(
     assert plan.requires_reboot is False
 
 
+def test_build_plan_warns_when_safe_and_pwr_minors_differ(
+    resource_tree: Path,
+    app_config: AppConfig,
+) -> None:
+    """Safe/PWR 次版本不一致只提示、不阻断；比对的是升级后的生效版本。"""
+    del resource_tree
+    common = dataclasses.replace(
+        app_config.common,
+        enabled_items=(UpgradeItemType.SAFE,),
+    )
+    config = dataclasses.replace(app_config, common=common)
+    # Safe 升到目标 5.6.15，PWR 未启用、保持设备当前 5.5.4；次版本 6 vs 5。
+    versions = DeviceVersions(
+        safe=Version.parse("5.6.14"),
+        pwr=Version.parse("5.5.4"),
+    )
+
+    plan = PreflightService().build_plan(_session(versions), _request(config))
+
+    assert plan.item_for(UpgradeItemType.SAFE).state is ModuleState.READY
+    assert any("differ in major.minor" in warning for warning in plan.warnings)
+
+
+def test_build_plan_does_not_warn_when_safe_and_pwr_share_minor(
+    resource_tree: Path,
+    app_config: AppConfig,
+) -> None:
+    """同属 5.6.x 时不产生 Safe/PWR 配对警告。"""
+    del resource_tree
+    common = dataclasses.replace(
+        app_config.common,
+        enabled_items=(UpgradeItemType.SAFE,),
+    )
+    config = dataclasses.replace(app_config, common=common)
+    versions = DeviceVersions(
+        safe=Version.parse("5.6.14"),
+        pwr=Version.parse("5.6.10"),
+    )
+
+    plan = PreflightService().build_plan(_session(versions), _request(config))
+
+    assert plan.warnings == ()
+
+
 @pytest.mark.parametrize(
     ("arm_sn", "arm_model", "axis"),
     [

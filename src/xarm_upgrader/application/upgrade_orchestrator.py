@@ -89,6 +89,13 @@ class UpgradeOrchestrator:
             return self._results.no_upgrade_device(ip, _planned_modules(plan), started_at=started)
 
         try:
+            # 获取设备锁是进入写阶段的第一个动作；取消若发生在预检期间，
+            # 必须在这里停下，不能先写锁文件再等模块边界。
+            cancellation.raise_if_cancelled("lock")
+        except UpgradeCancelled as exc:
+            return self._results.stopped_device(ip, exc, started_at=started)
+
+        try:
             session.acquire_upgrade_lock()
         except DeviceBusyError as exc:
             return self._results.blocked_device(ip, exc, started_at=started)
