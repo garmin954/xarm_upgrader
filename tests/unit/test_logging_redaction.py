@@ -106,6 +106,13 @@ def test_progress_logger_adds_ip_and_module_context() -> None:
     assert "[192.168.1.76] [servo] flashing board 1" in formatted
 
 
+def test_configure_logging_silences_paramiko_tracebacks(tmp_path: Path) -> None:
+    """连接失败的结构化错误由本工具输出，paramiko 不再重复打印 traceback。"""
+    configure_logging(tmp_path / "logs", console=False)
+
+    assert logging.getLogger("paramiko").level == logging.CRITICAL
+
+
 def test_configure_logging_redacts_file_output(tmp_path: Path) -> None:
     logger = configure_logging(tmp_path / "logs", console=False)
     adapter = device_logger(logger, ip="192.168.1.10", upgrade_module="studio")

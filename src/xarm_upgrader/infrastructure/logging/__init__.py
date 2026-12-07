@@ -89,6 +89,10 @@ def configure_logging(
         logger.addHandler(handler)
     logger.setLevel(level)
     logger.propagate = False
+    # Paramiko 在连接失败时会用 logger.exception 把整段 traceback 打到
+    # stderr；本工具已在 Application 层输出带 stage 的结构化错误，这里压低
+    # paramiko 的日志，避免控制台被重复 traceback 淹没。
+    logging.getLogger("paramiko").setLevel(logging.CRITICAL)
     logger.info(
         "logging configured: console=%s file=%s",
         console,

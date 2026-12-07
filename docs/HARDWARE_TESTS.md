@@ -68,8 +68,8 @@ H6 会对 `/run` 写锁文件，必须在维护窗口执行。
 | H10 | [x] | 单次整机重启 + 重连等待 | `session.py:481`、`session.py:532` | 只重启一次；`reboot_wait_s` 内恢复；未恢复记 `FAILED` |
 | H11 | [~] | 重启后六类版本复检 | `application/verification_service.py:29` | 安装项等于目标；跳过项未变；禁用项只记录 |
 | H12 | [x] | 全部跳过路径 | `application/upgrade_orchestrator.py:69`、`scripts/hardware_all_skipped.py`（§10） | `NO_UPGRADE_REQUIRED`，不获取锁、不重启 |
-| H13 | [ ] | Ctrl+C 四个安全边界 | `cli.py`、`application/cancellation_service.py` | 烧写不被强杀；当前模块结束后停止；不重启；记 `STOPPED` |
-| H14 | [ ] | 多 IP 串行 + 单台失败继续 | `application/batch_manager.py` | 时间线不重叠；下一台重新建会话、重新读版本 |
+| H13 | [x] | Ctrl+C 四个安全边界 | `cli.py`、`application/cancellation_service.py` | 烧写不被强杀；当前模块结束后停止；不重启；记 `STOPPED`。2026-12-07 三轮手动真实 Ctrl+C 全部通过（§3.22） |
+| H14 | [~] | 多 IP 串行 + 单台失败继续 | `application/batch_manager.py` | 时间线不重叠；下一台重新建会话、重新读版本。2026-12-07 单台机械臂场景通过：不可达 IP 失败后继续真实设备（§3.23）；两台真实机械臂时间线待补 |
 | H15 | [ ] | 重跑：重连、重识别、重读版本、重生成计划 | `api.py` | 达到目标的模块跳过；不按旧状态续烧 |
 | H16 | [ ] | 退出码与汇总 | `exit_codes.py`、`cli.py` | 成功/无需升级 `0`；失败/阻断/停止 `1`；配置/资源 `2` |
 | H17 | [ ] | 真实并发锁冲突 | `devices/lock.py` | 第二个客户端 `DEVICE_BUSY`；不删锁 |
@@ -742,6 +742,88 @@ Studio 中断使能、保持 state 0，不要按急停（急停 state 4 会让
   禁止再次执行的警告
 后续动作：PWR 已恢复 5.6.11；2026-12-07 项目负责人决定暂停，Safe 保持
       5.6.14、End IO 保持 3.1.6，不再写设备；后续需要时再安排恢复
+```
+
+### 3.22 2026-12-07 H13 Ctrl+C 四个安全边界
+
+```text
+日期 / 执行人：2026-12-07 / 项目负责人
+设备：XI1305（SN XI130504F56A13，6 轴）+ DG1000（SN DG100022050L01）
+环境：192.168.1.76 / configs/.h13_config.ini（六项全开，allow_arm_models=XI1305）
+执行项：H13 手动真实 Ctrl+C；每轮都使用完整六项流程
+命令：
+  python -m xarm_upgrader --config configs/.h13_config.ini --ip 192.168.1.76
+结果：三轮全部符合预期；H13 通过
+
+第 1 轮：预检/加锁前边界
+- Ctrl+C 在预检期间按下（stage: lock）
+- 3.5s 后 STOPPED；未加锁、未上传、未安装、未重启
+- 锁文件 LOCK_ABSENT；六类版本未变
+
+第 2 轮：模块边界（Studio 安装期间）
+- 12:09:04 按 Ctrl+C；Studio 安装继续，12:10:10 安装完成
+- 模块结果：studio INSTALLED（79.9s）；safe STOPPED（未开始）
+- 设备 STOPPED（83.9s），未重启；software-bak 保留
+- 证明：远端安装不会被客户端 Ctrl+C 强杀，当前模块结束后才停止
+
+第 3 轮：烧写中 + 重启前边界（Safe 板 10）
+- 12:20:10 开始烧写 Safe；12:20:11 按 Ctrl+C
+- flash.py 继续执行，board 10 在 21.0s 烧写成功；模块 INSTALLED（21.4s）
+- 随后在重启检查处 STOPPED（stage: reboot，23.2s）；未重启
+- 证明：驱动烧写不被强杀；当前模块结束后停止；不重启
+- 复检：firmware 2.8.2 / studio 2.8.2 / servo 6×5.0.19 /
+  end_io 3.1.7 / safe 5.6.15 / pwr 5.6.11（strict smoke 通过）
+
+偏差与风险：
+- 首次尝试时根分区仅剩 164M，Studio 2.8.2 解包因 No space left on device
+  失败；安装器已回滚、software-bak 不存在。清理 /tmp/linux 与 2025 年旧
+  Studio 轮转日志后重跑成功。失败路径未自动重启（H23）。
+- Studio 安装期间 Ctrl+C 会让客户端等待当前模块完成；本次等待约 66s，
+  属预期行为，不是卡死。
+- Studio 安装完成后安装器停止的服务未自动重启；随后一次连接因 18330
+  探测落空而误选旧固件密码，SSH 认证失败；Studio 恢复后正常。该探测
+  回退策略需后续评估（不要在没有 18330 响应时直接认定老固件）。
+- Safe 烧写后按要求未重启；servo/end_io 在急停或未使能状态下返回 code 10，
+  操作员使能后 strict smoke 通过。
+- software-bak 已通过生产 `StudioInstaller.cleanup_backup()` 清理（exit 0），
+  清理后 strict smoke 仍通过；根分区可用约 1.1G。
+
+后续动作：H13 标记通过；补记探测回退风险并评估是否需要双密码尝试。
+```
+
+### 3.23 2026-12-07 H14 多 IP 串行 + 单台失败继续（单台机械臂）
+
+```text
+日期 / 执行人：2026-12-07 / 项目负责人
+设备：只有一台 XI1305（SN XI130504F56A13）+ DG1000
+目标：configs/.h14_ips.txt
+  192.168.1.199（不可达，模拟第 1 台失败）
+  192.168.1.76（真实机械臂）
+配置：configs/.h14_config.ini，六项全开且全部等于当前版本（应全 SKIPPED）
+命令：
+  python -m xarm_upgrader --config configs/.h14_config.ini \
+      --ip-file configs/.h14_ips.txt
+结果：失败隔离与串行边界通过；H14 记 [~]
+
+证据：
+- 12:27:41 device 1/2 开始；SSH banner 读取失败，8.4s 后
+  FAILED [CONNECTION_FAILED]，未重试
+- 12:27:50 device 2/2 才开始；重新建立会话、重新读架构/身份/版本
+- 12:27:51 计划全部 SKIPPED，NO_UPGRADE_REQUIRED（0.9s），
+  未加锁、未写设备、未重启
+- 批次 1/2 成功，退出码 1；真实机械臂版本未变
+- 日志时间线：第 1 台结束后才出现第 2 台开始，无重叠
+
+局限：
+- 只有一台机械臂，第 1 台用不可达 IP 模拟连接失败；无法验证两台真实
+  机械臂同时在线时的串行执行与时间线
+- “下一台重新建会话、重新读版本”已由真实第 2 台覆盖
+
+偏差与风险：
+- Paramiko 连接失败时曾向 stderr 打印原始 traceback；已在
+  configure_logging() 中压低 paramiko 日志，本工具保留结构化错误。
+
+后续动作：具备第二台机械臂时补测两台真机串行；H14 在此之前保持 [~]。
 ```
 
 ## 4. 判定原则

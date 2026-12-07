@@ -1,5 +1,44 @@
 # CHANGELOG
 
+## v1.64 — 2026-12-07
+
+主题：H14 单台机械臂下的失败隔离验证。
+
+### 变更
+
+- 新增 `configs/.h14_config.ini`（六项全等于当前版本）与
+  `configs/.h14_ips.txt`（不可达 IP + 真实 IP）。
+- 真机验证：第 1 台连接失败 8.4s 后 `FAILED [CONNECTION_FAILED]`，批次继续；
+  第 2 台重新建会话、重读身份/版本，全部 `SKIPPED`、`NO_UPGRADE_REQUIRED`；
+  批次 1/2 成功、退出码 1，真实机械臂未加锁/未写/未重启。
+- `configure_logging()` 将 `paramiko` logger 设为 `CRITICAL`，避免连接失败时
+  原始 traceback 污染控制台；工具自身的结构化错误保留。
+- `docs/HARDWARE_TESTS.md §3.23` 记录结果；H14 记 `[~]`（两台真实机械臂
+  的时间线待补）。
+
+## v1.63 — 2026-12-07
+
+主题：H13 Ctrl+C 四个安全边界真机通过。
+
+### 变更
+
+- 无功能代码变更；补充 `docs/HARDWARE_TESTS.md §3.22` 真机记录，H13 标记 `[x]`。
+- 三轮手动真实 Ctrl+C 使用完整六项流程：
+  - 预检期间取消 → `STOPPED (stage: lock)`，无锁、无写；
+  - Studio 安装期间取消 → 当前模块完成后停止，不重启；
+  - Safe 烧写期间取消 → 烧写仍完成，重启检查处 `STOPPED (stage: reboot)`，不重启。
+- 复检通过：firmware 2.8.2 / studio 2.8.2 / servo 6×5.0.19 /
+  end_io 3.1.7 / safe 5.6.15 / pwr 5.6.11。
+
+### 风险与后续
+
+- 首次尝试因根分区空间不足导致 Studio 解包失败；安装器已回滚，清理
+  `/tmp/linux` 与 2025 年旧 Studio 轮转日志后重跑成功。
+- Studio 安装后服务未自动重启；18330 探测落空时会误选旧固件密码并导致
+  SSH 认证失败，需评估双密码尝试或更可靠的固件代际判断。
+- `software-bak` 已通过生产 `StudioInstaller.cleanup_backup()` 清理（exit 0），
+  清理后 strict smoke 仍通过；根分区可用约 1.1G。
+
 ## v1.62 — 2026-12-07
 
 主题：控制台逐步进度日志。

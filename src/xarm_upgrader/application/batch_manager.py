@@ -129,6 +129,17 @@ def _log_device_result(
     """输出设备级最终状态；失败时带错误码与原因。"""
     duration = result.duration_s
     duration_text = "-" if duration is None else f"{duration:.1f}s"
+    if result.state is DeviceState.STOPPED:
+        # 操作员取消不是设备故障；用 WARNING，避免控制台误读为失败。
+        device_log.warning(
+            "device %d/%d: %s (%s): %s",
+            index,
+            total,
+            result.state.value,
+            duration_text,
+            result.message or "cancellation requested",
+        )
+        return
     if result.succeeded:
         device_log.info(
             "device %d/%d: %s (%s)",
