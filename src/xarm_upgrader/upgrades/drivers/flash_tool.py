@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import re
 import tarfile
+import time
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
@@ -47,6 +48,7 @@ from xarm_upgrader.domain.models.upgrade import InstallStep, UpgradeContext
 from xarm_upgrader.domain.models.version import Version
 from xarm_upgrader.domain.policies.boot import end_io_boot_id
 from xarm_upgrader.domain.ports import DeviceSession
+from xarm_upgrader.infrastructure.logging import progress_logger
 from xarm_upgrader.infrastructure.logging.redaction import redact_text
 
 REMOTE_HOME = "/home/uf"
@@ -205,8 +207,14 @@ class ControllerFlashTool:
         if _needs_motor_gate(boards):
             # 断使能只是关节（Servo，板号 1-7）烧写的前置条件；末端/安全/
             # 电源板不在生产“断开电机”流程内，不读取也不阻断。
+            progress_logger(str(getattr(device, "ip", "-")), boards[0].item.value).info(
+                "checking that every joint is disabled before flashing"
+            )
             disabled = self._check_motors_disabled(device, context)
             if disabled is not None:
+                progress_logger(str(getattr(device, "ip", "-")), boards[0].item.value).error(
+                    "motor enable gate refused flashing: %s", disabled.reason
+                )
                 return disabled
 
         io_text = self._resolve_io_version(boards, io_version)
@@ -222,18 +230,28 @@ class ControllerFlashTool:
             )
 
         steps: list[InstallStep] = []
+        ip = str(getattr(device, "ip", "-"))
+        prepare_log = progress_logger(ip, boards[0].item.value)
         try:
+            prepare_log.info("preparing the flash tool archive")
             steps.append(self._upload_tool(device, context))
             steps.append(self._extract_tool(device, context))
+            prepare_log.info("flash tool ready")
             # 同一远端名只上传一次：7 个关节共用 uf_servo_app.bin，
             # 逐板上传会把同一个文件重复传输 7 次（最大 122 KB × 7）。
             uploaded: set[str] = set()
             for board in boards:
                 if board.remote_bin_name in uploaded:
                     continue
+                progress_logger(ip, board.item.value).info(
+                    "uploading board %d binary %s",
+                    board.board_id,
+                    board.remote_bin_name,
+                )
                 steps.append(self._upload_bin(device, context, board))
                 uploaded.add(board.remote_bin_name)
         except (TransferError, ResourceValidationError, RemoteCommandError) as exc:
+            prepare_log.error("flash preparation failed: %s", exc)
             return FlashSession(
                 boards=(),
                 prepare_steps=tuple(steps),
@@ -244,9 +262,21 @@ class ControllerFlashTool:
 
         results: list[BoardFlashResult] = []
         for board in boards:
+            board_log = progress_logger(ip, board.item.value)
+            board_log.info("flashing board %d", board.board_id)
+            board_started = time.monotonic()
             result = self._flash_one(device, context, board, io_text)
+            elapsed = time.monotonic() - board_started
             results.append(result)
-            if not result.succeeded:
+            if result.succeeded:
+                board_log.info("board %d flashed in %.1fs", board.board_id, elapsed)
+            else:
+                board_log.error(
+                    "board %d failed in %.1fs: %s",
+                    board.board_id,
+                    elapsed,
+                    result.reason or "no detail",
+                )
                 # 任一板失败立即停止，不继续后续板卡（DRIVER_FLASH §8）。
                 break
         return FlashSession(

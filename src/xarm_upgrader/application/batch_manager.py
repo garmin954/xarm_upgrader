@@ -12,6 +12,7 @@ from xarm_upgrader.domain.enums.states import DeviceState
 from xarm_upgrader.domain.exceptions import UpgradeCancelled, UpgradeError
 from xarm_upgrader.domain.models.results import BatchResult, DeviceUpgradeResult
 from xarm_upgrader.domain.ports import DeviceSession
+from xarm_upgrader.infrastructure.logging import DeviceLoggerAdapter, progress_logger
 
 
 class BatchManager:
@@ -55,11 +56,25 @@ class BatchManager:
         warnings: list[str] = []
         cancelled = False
 
-        for ip in request.ips:
+        total = len(request.ips)
+        progress_logger("-").info(
+            "batch start: %d device(s), config=%s",
+            total,
+            request.config.config_path,
+        )
+
+        for index, ip in enumerate(request.ips, start=1):
+            device_log = progress_logger(ip)
             if token.is_cancelled:
                 cancelled = True
+                device_log.warning(
+                    "device %d/%d: not started because cancellation was requested",
+                    index,
+                    total,
+                )
                 break
             session = None
+            device_log.info("device %d/%d: connecting and building the plan", index, total)
             try:
                 session = self._factory.open(ip, config=request.config)
                 result = self._orchestrator.upgrade_device(session, request, cancellation=token)
@@ -76,8 +91,10 @@ class BatchManager:
                             f"{ip}: closing the session or releasing the device lock "
                             f"failed: {close_error}"
                         )
+                        device_log.warning("session close or lock release failed: %s", close_error)
 
             devices.append(result)
+            _log_device_result(device_log, index, total, result)
             if result.state is DeviceState.STOPPED:
                 # 取消是唯一会阻止后续 IP 启动的情况。
                 cancelled = True
@@ -85,13 +102,52 @@ class BatchManager:
 
         if token.is_cancelled:
             cancelled = True
-        return self._results.batch(
+        finished = utcnow()
+        batch = self._results.batch(
             tuple(devices),
             started_at=started,
-            finished_at=utcnow(),
+            finished_at=finished,
             warnings=tuple(warnings),
             cancelled=cancelled,
         )
+        progress_logger("-").info(
+            "batch finished: %d/%d device(s) succeeded, cancelled=%s, duration=%.1fs",
+            len(batch.successful_devices),
+            len(devices),
+            batch.cancelled,
+            batch.duration_s or 0.0,
+        )
+        return batch
+
+
+def _log_device_result(
+    device_log: DeviceLoggerAdapter,
+    index: int,
+    total: int,
+    result: DeviceUpgradeResult,
+) -> None:
+    """输出设备级最终状态；失败时带错误码与原因。"""
+    duration = result.duration_s
+    duration_text = "-" if duration is None else f"{duration:.1f}s"
+    if result.succeeded:
+        device_log.info(
+            "device %d/%d: %s (%s)",
+            index,
+            total,
+            result.state.value,
+            duration_text,
+        )
+        return
+    code = "" if result.error_code is None else f" [{result.error_code.value}]"
+    device_log.error(
+        "device %d/%d: %s%s (%s): %s",
+        index,
+        total,
+        result.state.value,
+        code,
+        duration_text,
+        result.message or "no detail",
+    )
 
 
 def _close_quietly(session: DeviceSession) -> UpgradeError | None:

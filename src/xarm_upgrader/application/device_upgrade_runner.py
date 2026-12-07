@@ -13,6 +13,7 @@ Phase 5 第一项：把六个升级器按固定顺序串起来。本层只做三
 
 from __future__ import annotations
 
+import time
 from collections.abc import Iterable
 from datetime import datetime, timezone
 from pathlib import Path
@@ -40,6 +41,7 @@ from xarm_upgrader.domain.models.upgrade import (
 )
 from xarm_upgrader.domain.policies.ordering import UPGRADE_ORDER
 from xarm_upgrader.domain.ports import DeviceSession
+from xarm_upgrader.infrastructure.logging import DeviceLoggerAdapter, progress_logger
 from xarm_upgrader.upgrades.base import BaseUpgrader
 
 
@@ -76,9 +78,16 @@ class DeviceUpgradeRunner:
         （``UPGRADE_FLOW.md §4``）。
         """
         modules: list[ModuleRun] = []
+        ip = getattr(session, "ip", "-")
+        total = len(plan.items)
 
-        for planned in plan.items:
+        for position, planned in enumerate(plan.items, start=1):
+            module_log = progress_logger(str(ip), planned.item.value)
             if planned.state is ModuleState.SKIPPED:
+                current = (
+                    "-" if planned.current_version is None else planned.current_version.normalized
+                )
+                module_log.info("module %d/%d: skipped, already at %s", position, total, current)
                 modules.append(ModuleRun(item=planned.item, state=ModuleState.SKIPPED))
                 continue
             if planned.state is not ModuleState.READY:
@@ -92,11 +101,28 @@ class DeviceUpgradeRunner:
                 cancellation.raise_if_cancelled(planned.item.value)
             except UpgradeCancelled as exc:
                 # 取消不是设备失败：保留已完成的模块，由调用方记为 STOPPED。
+                module_log.warning(
+                    "module %d/%d: cancelled before it started; no write performed",
+                    position,
+                    total,
+                )
                 modules.append(ModuleRun(item=planned.item, state=ModuleState.STOPPED))
                 return DeviceUpgradeRun(modules=tuple(modules), failure=exc)
 
-            modules.append(self._install_one(session, request, plan, planned, cancellation))
-            if modules[-1].state is ModuleState.STOPPED:
+            current = "-" if planned.current_version is None else planned.current_version.normalized
+            module_log.info(
+                "module %d/%d: installing %s -> %s",
+                position,
+                total,
+                current,
+                planned.target_version.normalized,
+            )
+            module_started = time.monotonic()
+            module = self._install_one(session, request, plan, planned, cancellation)
+            elapsed = time.monotonic() - module_started
+            _log_module_result(module_log, planned, module, elapsed, position, total)
+            modules.append(module)
+            if module.state is ModuleState.STOPPED:
                 return DeviceUpgradeRun(
                     modules=tuple(modules),
                     failure=UpgradeCancelled(
@@ -104,10 +130,10 @@ class DeviceUpgradeRunner:
                         stage=planned.item.value,
                     ),
                 )
-            if modules[-1].state is not ModuleState.INSTALLED:
+            if module.state is not ModuleState.INSTALLED:
                 return DeviceUpgradeRun(
                     modules=tuple(modules),
-                    failure=_failure_for(planned, modules[-1]),
+                    failure=_failure_for(planned, module),
                 )
 
         return DeviceUpgradeRun(modules=tuple(modules))
@@ -200,6 +226,44 @@ class DeviceUpgradeRunner:
             if upgrader.item is item:
                 return upgrader
         raise ValueError(f"no upgrader registered for {item.value}")
+
+
+def _log_module_result(
+    module_log: DeviceLoggerAdapter,
+    planned: UpgradeItem,
+    module: ModuleRun,
+    elapsed_s: float,
+    position: int,
+    total: int,
+) -> None:
+    """输出单模块结果；失败时带错误码和安装器给出的原因。"""
+    if module.state is ModuleState.INSTALLED:
+        module_log.info("module %d/%d: installed in %.1fs", position, total, elapsed_s)
+        return
+    if module.state is ModuleState.STOPPED:
+        module_log.warning(
+            "module %d/%d: stopped after cancellation (%.1fs)",
+            position,
+            total,
+            elapsed_s,
+        )
+        return
+    report = module.report
+    code = ""
+    if report is not None and report.error_code is not None:
+        code = f" [{report.error_code.value}]"
+    reason = ""
+    if report is not None and report.reason:
+        reason = f": {report.reason}"
+    module_log.error(
+        "module %d/%d: failed in %.1fs%s (target %s)%s",
+        position,
+        total,
+        elapsed_s,
+        code,
+        planned.target_version.normalized,
+        reason,
+    )
 
 
 def _failure_for(planned: UpgradeItem, module: ModuleRun) -> UpgradeError:

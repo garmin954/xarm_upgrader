@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import contextlib
 import tempfile
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -31,6 +32,7 @@ from xarm_upgrader.domain.exceptions import RemoteCommandError, TransferError
 from xarm_upgrader.domain.models.packages import Package
 from xarm_upgrader.domain.models.upgrade import InstallReport, InstallStep, UpgradeContext
 from xarm_upgrader.domain.ports import DeviceSession
+from xarm_upgrader.infrastructure.logging import progress_logger
 
 REMOTE_WORK_DIR = "/home/uf/xArm"
 REMOTE_PACKAGE_NAME = "tmp-xArmController"
@@ -186,9 +188,21 @@ class FirmwareInstaller:
             )
 
         try:
+            progress_logger(str(getattr(device, "ip", "-")), "firmware").info(
+                "uploading package %.1f MB",
+                package_path.stat().st_size / (1024 * 1024),
+            )
+            upload_started = time.monotonic()
             steps.append(self._upload_package(device, context, package_path))
+            progress_logger(str(getattr(device, "ip", "-")), "firmware").info(
+                "package uploaded in %.1fs; running install script",
+                time.monotonic() - upload_started,
+            )
             steps.append(self._upload_script(device, context))
             steps.append(self._run_install(device, context))
+            progress_logger(str(getattr(device, "ip", "-")), "firmware").info(
+                "firmware files installed; the version is confirmed after the controller reboot"
+            )
         except (TransferError, RemoteCommandError) as exc:
             return _failed(
                 started,

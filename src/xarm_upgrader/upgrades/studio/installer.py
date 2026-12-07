@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import json
 import tempfile
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -42,6 +43,7 @@ from xarm_upgrader.domain.models.commands import RemoteCommandResult
 from xarm_upgrader.domain.models.packages import Package
 from xarm_upgrader.domain.models.upgrade import InstallReport, InstallStep, UpgradeContext
 from xarm_upgrader.domain.ports import DeviceSession
+from xarm_upgrader.infrastructure.logging import progress_logger
 from xarm_upgrader.upgrades.base import BaseUpgrader
 from xarm_upgrader.upgrades.studio.package import KEY_FILES, StudioPackageInfo, read_package_info
 from xarm_upgrader.upgrades.studio.script import INSTALL_SCRIPT
@@ -76,6 +78,7 @@ class StudioInstaller:
         started = datetime.now(timezone.utc)
         steps: list[InstallStep] = []
         package_path = Path(package.path)
+        studio_log = progress_logger(str(getattr(device, "ip", "-")), "studio")
 
         try:
             package_info = read_package_info(package_path)
@@ -146,20 +149,37 @@ class StudioInstaller:
         backup_created = False
         config_step: InstallStep | None = None
         try:
+            studio_log.info("stopping Studio processes")
             steps.append(self._stop_studio(device, context))
+            studio_log.info(
+                "uploading package %.1f MB", package_path.stat().st_size / (1024 * 1024)
+            )
+            upload_started = time.monotonic()
             steps.append(self._upload_package(device, context, package_path, remote_package))
+            studio_log.info("package uploaded in %.1fs", time.monotonic() - upload_started)
+            studio_log.info("backing up the current software directory")
             steps.append(self._backup_software(device, context))
             backup_created = True
+            studio_log.info("running the Studio install script")
             steps.append(self._upload_script(device, context))
             steps.append(self._run_install(device, context, remote_package))
+            studio_log.info("install script finished; verifying key files")
             steps.append(self._verify_key_files(device, context, package_info))
+            studio_log.info("key files verified; writing release_config.json")
             config_step = self._write_release_config(
                 device, context, package_info.version, previous_config
             )
             steps.append(config_step)
         except (RemoteCommandError, TransferError, ResourceValidationError) as exc:
             if backup_created:
+                studio_log.warning("install failed; rolling back: %s", exc)
                 rollback_step = self._rollback(device, context)
+                if rollback_step.succeeded:
+                    studio_log.info(
+                        "rollback completed; the previous software directory was restored"
+                    )
+                else:
+                    studio_log.error("rollback failed: %s", rollback_step.message or "no detail")
             else:
                 rollback_step = InstallStep(
                     name="rollback",
@@ -187,6 +207,10 @@ class StudioInstaller:
             warnings.append(
                 f"release_config.json was not updated: {config_step.message or 'unknown reason'}"
             )
+        studio_log.info(
+            "Studio %s files installed; a controller reboot is required to activate them",
+            package_info.version,
+        )
         return InstallReport(
             item=UpgradeItemType.STUDIO,
             started_at=started,

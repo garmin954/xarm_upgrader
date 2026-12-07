@@ -46,6 +46,7 @@ from xarm_upgrader.domain.exceptions import (
 from xarm_upgrader.domain.models.results import DeviceUpgradeResult, ModuleResult
 from xarm_upgrader.domain.models.upgrade import UpgradeItem, UpgradePlan
 from xarm_upgrader.domain.ports import DeviceSession
+from xarm_upgrader.infrastructure.logging import DeviceLoggerAdapter, progress_logger
 
 
 class UpgradeOrchestrator:
@@ -76,16 +77,22 @@ class UpgradeOrchestrator:
         """执行一台设备的完整流程；所有预期错误都转成结果，不向外抛。"""
         started = utcnow()
         ip = session.ip
+        device_log = progress_logger(ip)
 
         try:
+            device_log.info("preflight: connecting and reading identity/versions")
             plan = self._preflight.build_plan(session, request)
         except UpgradeCancelled as exc:
+            device_log.warning("preflight cancelled: %s", exc)
             return self._results.stopped_device(ip, exc, started_at=started)
         except UpgradeError as exc:
+            device_log.error("preflight blocked [%s]: %s", exc.code.value, exc)
             return self._results.device_for_error(ip, exc, started_at=started)
 
+        _log_plan(device_log, plan)
         if not plan.requires_reboot:
             # 全部模块都在目标版本上：不获取锁、不重启、不复检。
+            device_log.info("nothing to upgrade; no lock, no reboot, no verification")
             return self._results.no_upgrade_device(ip, _planned_modules(plan), started_at=started)
 
         try:
@@ -93,41 +100,62 @@ class UpgradeOrchestrator:
             # 必须在这里停下，不能先写锁文件再等模块边界。
             cancellation.raise_if_cancelled("lock")
         except UpgradeCancelled as exc:
+            device_log.warning("cancellation requested before the device lock; no write performed")
             return self._results.stopped_device(ip, exc, started_at=started)
 
         try:
+            device_log.info("lock: acquiring the device upgrade lock")
             session.acquire_upgrade_lock()
         except DeviceBusyError as exc:
+            device_log.error("lock: device is busy: %s", exc)
             return self._results.blocked_device(ip, exc, started_at=started)
         except UpgradeError as exc:
+            device_log.error("lock: acquisition failed: %s", exc)
             return self._results.failed_device(ip, exc, started_at=started)
+        device_log.info("lock: acquired")
 
         try:
             run = self._runner.run(session, request, plan, cancellation=cancellation)
         except UpgradeCancelled as exc:
+            device_log.warning("modules cancelled: %s", exc)
             return self._results.stopped_device(ip, exc, started_at=started)
         except UpgradeError as exc:
+            device_log.error("module execution failed: %s", exc)
             return self._results.failed_device(ip, exc, started_at=started)
 
         modules = _run_modules(plan, run)
         if run.failure is not None:
             if isinstance(run.failure, UpgradeCancelled):
+                device_log.warning("modules cancelled; the controller will not be rebooted")
                 return self._results.stopped_device(
                     ip, run.failure, modules=modules, started_at=started
                 )
+            device_log.error("module execution failed: %s", run.failure)
             return self._results.failed_device(ip, run.failure, modules=modules, started_at=started)
 
         try:
+            device_log.info(
+                "reboot: all modules installed; sending the single controller reboot "
+                "(wait up to %ss)",
+                request.config.common.reboot_wait_s,
+            )
             outcome = self._reboot.reboot_once_and_wait(
                 session,
                 timeout_s=request.config.common.reboot_wait_s,
                 cancellation=cancellation,
             )
         except UpgradeCancelled as exc:
+            device_log.warning("cancellation requested before the reboot; no reboot performed")
             return self._results.stopped_device(ip, exc, modules=modules, started_at=started)
         except UpgradeError as exc:
+            device_log.error("reboot failed: %s", exc)
             return self._results.failed_device(ip, exc, modules=modules, started_at=started)
         if not outcome.succeeded:
+            device_log.error(
+                "reboot: the controller did not become ready after %.1fs: %s",
+                outcome.waited_s,
+                outcome.reason or "no detail",
+            )
             return self._results.failed_device(
                 ip,
                 DeviceConnectionError(
@@ -137,24 +165,37 @@ class UpgradeOrchestrator:
                 modules=modules,
                 started_at=started,
             )
+        device_log.info("reboot: controller ready after %.1fs", outcome.waited_s)
 
         try:
+            device_log.info("verification: re-reading all module versions")
             verified = self._verification.verify(session, plan)
         except UpgradeError as exc:
             # 复检失败时仍要保留已执行的模块结果；否则报告里只剩一个设备级
             # 错误，无法判断烧写是否已经完成（2026-12-04 H18 实际踩坑）。
+            device_log.error("verification failed: %s", exc)
             return self._results.failed_device(ip, exc, modules=modules, started_at=started)
 
         mismatched = [module for module in verified if module.state is ModuleState.FAILED]
         if mismatched:
+            device_log.error(
+                "verification: %d module(s) did not match the target: %s",
+                len(mismatched),
+                ", ".join(module.item.value for module in mismatched),
+            )
             return self._results.failed_device(
                 ip,
                 VerificationError(_verification_message(mismatched), stage="verification"),
                 modules=verified,
                 started_at=started,
             )
+        device_log.info("verification: every enabled module matches its target version")
 
         warnings = self._cleanup(session, request, plan, run, cancellation)
+        for warning in warnings:
+            device_log.warning("cleanup: %s", warning)
+        if not warnings:
+            device_log.info("cleanup: post-verification cleanup completed")
         return self._results.success_device(
             ip,
             verified,
@@ -186,6 +227,25 @@ class UpgradeOrchestrator:
                     f"{step.message or 'no detail'}"
                 )
         return warnings
+
+
+def _log_plan(device_log: DeviceLoggerAdapter, plan: UpgradePlan) -> None:
+    """一行输出计划摘要，便于控制台直接看到哪些模块会写设备。"""
+    parts: list[str] = []
+    for item in plan.items:
+        current = "-" if item.current_version is None else item.current_version.normalized
+        target = item.target_version.normalized
+        if item.state is ModuleState.SKIPPED:
+            parts.append(f"{item.item.value}={current}(skip)")
+        else:
+            parts.append(f"{item.item.value}:{current}->{target}")
+    device_log.info(
+        "plan: %s; requires_reboot=%s",
+        "; ".join(parts),
+        plan.requires_reboot,
+    )
+    for warning in plan.warnings:
+        device_log.warning("plan warning: %s", warning)
 
 
 def _planned_modules(plan: UpgradePlan) -> tuple[ModuleResult, ...]:

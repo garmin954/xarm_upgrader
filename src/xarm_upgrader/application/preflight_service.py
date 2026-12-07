@@ -31,6 +31,7 @@ from xarm_upgrader.domain.policies.identity import (
 from xarm_upgrader.domain.policies.ordering import canonical_order
 from xarm_upgrader.domain.policies.version_policy import assess_version
 from xarm_upgrader.domain.ports import DeviceSession
+from xarm_upgrader.infrastructure.logging import progress_logger
 from xarm_upgrader.upgrades.drivers.package_rules import driver_package_directory
 from xarm_upgrader.upgrades.firmware.package import read_declared_version
 from xarm_upgrader.upgrades.package_rules import (
@@ -157,10 +158,23 @@ class PreflightService:
         准备进入写操作之前才获取。
         """
         config = request.config
+        device_log = progress_logger(str(getattr(session, "ip", "-")))
+        device_log.info("connect: opening the device session")
         session.connect(timeout_s=config.common.connect_timeout_s)
+        device_log.info("connect: session established")
 
         architecture = ensure_supported_architecture(session.read_architecture())
+        device_log.info("architecture: %s", architecture.value)
         device = session.read_identity()
+        device_log.info(
+            "identity: arm_sn=%s model=%s controller_sn=%s controller=%s axes=%d device_type=%s",
+            device.arm_sn,
+            device.arm_model.value,
+            device.controller_sn,
+            device.controller_model.value,
+            device.axis_count,
+            device.device_type,
+        )
         _ensure_identity_matches_session(
             device,
             architecture=architecture,
@@ -183,10 +197,23 @@ class PreflightService:
                 "allow_arm_models; official support remains XS1305 + DG1000"
             )
         versions = session.read_versions()
+        device_log.info(
+            "versions: firmware=%s studio=%s end_io=%s safe=%s pwr=%s servo_axes=%d",
+            _version_text(versions.firmware),
+            _version_text(versions.studio),
+            _version_text(versions.end_io),
+            _version_text(versions.safe),
+            _version_text(versions.pwr),
+            len(versions.servo),
+        )
 
         resolver = PackageResolver()
         items: list[UpgradeItem] = []
         notes: list[str] = []
+        device_log.info(
+            "plan: resolving packages for %d enabled module(s)",
+            len(config.common.enabled_items),
+        )
 
         for item in canonical_order(config.common.enabled_items):
             target = config.target_for(item)
@@ -415,6 +442,10 @@ def _append_safe_pwr_minor_warning(
         "Safe and PWR driver firmware should share the same minor version and a "
         "large gap may be incompatible (platform confirmation pending)"
     )
+
+
+def _version_text(version: Version | None) -> str:
+    return "-" if version is None else version.normalized
 
 
 def _ensure_directory(path: Path, label: str) -> None:

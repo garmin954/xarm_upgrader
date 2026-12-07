@@ -36,6 +36,16 @@ def get_logger() -> logging.Logger:
     return logging.getLogger(LOGGER_NAME)
 
 
+def progress_logger(ip: str, upgrade_module: str = "-") -> DeviceLoggerAdapter:
+    """返回带 IP/模块上下文的进度日志适配器。
+
+    控制台与文件 handler 的级别由 ``configure_logging()`` 统一决定；本函数
+    只补上下文，不做任何 handler 配置，便于 Application/Upgrade 层在任意
+    步骤输出同格式的进度行。
+    """
+    return device_logger(get_logger(), ip=ip, upgrade_module=upgrade_module)
+
+
 def configure_logging(
     log_dir: Path,
     *,
@@ -79,6 +89,11 @@ def configure_logging(
         logger.addHandler(handler)
     logger.setLevel(level)
     logger.propagate = False
+    logger.info(
+        "logging configured: console=%s file=%s",
+        console,
+        log_dir / LOG_FILENAME,
+    )
     return logger
 
 
@@ -93,6 +108,7 @@ __all__ = [
     "configure_logging",
     "device_logger",
     "get_logger",
+    "progress_logger",
     "redact_mapping",
     "redact_text",
 ]

@@ -7,7 +7,9 @@
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -582,3 +584,62 @@ def test_config_fixture_enables_all_modules(config_file: Path) -> None:
     config: AppConfig = load_config(config_file)
     assert len(config.common.enabled_items) == 6
     assert "flash_retry = 0" in BASE_CONFIG
+
+
+# ---------------------------------------------------------------------------
+# 进度日志
+# ---------------------------------------------------------------------------
+
+
+class _CollectingHandler(logging.Handler):
+    def __init__(self) -> None:
+        super().__init__()
+        self.records: list[logging.LogRecord] = []
+
+    def emit(self, record: logging.LogRecord) -> None:
+        self.records.append(record)
+
+
+def test_runner_emits_console_progress_for_skip_and_install(
+    tmp_path: Path, config_file: Path
+) -> None:
+    """控制台进度：跳过、开始安装、安装完成各有一条带 IP/模块的日志。"""
+    from xarm_upgrader.infrastructure.logging import get_logger
+
+    logger = get_logger()
+    handler = _CollectingHandler()
+    old_level = logger.level
+    old_propagate = logger.propagate
+    logger.addHandler(handler)
+    logger.setLevel(logging.INFO)
+    logger.propagate = False
+    try:
+        calls: list[UpgradeItemType] = []
+        runner = DeviceUpgradeRunner(_upgraders(calls))
+        plan = _plan(
+            tmp_path,
+            ready=(UpgradeItemType.STUDIO,),
+            skipped=(UpgradeItemType.FIRMWARE,),
+        )
+        runner.run(
+            SimpleNamespace(ip=IP),  # type: ignore[arg-type]
+            _request(config_file),
+            plan,
+            cancellation=RecordingCancellation(),
+        )
+    finally:
+        logger.removeHandler(handler)
+        logger.setLevel(old_level)
+        logger.propagate = old_propagate
+
+    messages = [(record.upgrade_module, record.getMessage()) for record in handler.records]
+    assert ("firmware", "module 1/2: skipped, already at -") in messages
+    assert any(
+        module == "studio" and message.startswith("module 2/2: installing ")
+        for module, message in messages
+    )
+    assert any(
+        module == "studio" and message.startswith("module 2/2: installed in ")
+        for module, message in messages
+    )
+    assert all(record.ip == IP for record in handler.records)

@@ -13,6 +13,7 @@ from xarm_upgrader.infrastructure.logging import (
     configure_logging,
     device_logger,
     get_logger,
+    progress_logger,
     redact_mapping,
     redact_text,
 )
@@ -73,6 +74,36 @@ def test_redact_mapping() -> None:
         "password": "***",
         "note": "ok",
     }
+
+
+def test_progress_logger_adds_ip_and_module_context() -> None:
+    """进度日志必须带上 IP 与模块，控制台才能区分是哪台设备/哪一步。"""
+    logger = get_logger()
+    records: list[logging.LogRecord] = []
+
+    class _Handler(logging.Handler):
+        def emit(self, record: logging.LogRecord) -> None:
+            records.append(record)
+
+    handler = _Handler()
+    old_level = logger.level
+    old_propagate = logger.propagate
+    logger.addHandler(handler)
+    logger.setLevel(logging.INFO)
+    logger.propagate = False
+    try:
+        progress_logger("192.168.1.76", "servo").info("flashing board %d", 1)
+    finally:
+        logger.removeHandler(handler)
+        logger.setLevel(old_level)
+        logger.propagate = old_propagate
+
+    assert len(records) == 1
+    record = records[0]
+    assert record.ip == "192.168.1.76"
+    assert record.upgrade_module == "servo"
+    formatted = build_formatter().format(record)
+    assert "[192.168.1.76] [servo] flashing board 1" in formatted
 
 
 def test_configure_logging_redacts_file_output(tmp_path: Path) -> None:

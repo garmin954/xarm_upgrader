@@ -21,6 +21,7 @@ from xarm_upgrader.domain.models.results import ModuleResult
 from xarm_upgrader.domain.models.upgrade import UpgradeItem, UpgradePlan
 from xarm_upgrader.domain.policies.ordering import UPGRADE_ORDER
 from xarm_upgrader.domain.ports import DeviceSession
+from xarm_upgrader.infrastructure.logging import DeviceLoggerAdapter, progress_logger
 
 
 class VerificationService:
@@ -41,13 +42,16 @@ class VerificationService:
         不做重连，也不重试读取。
         """
         versions = self._read_versions(session, plan)
+        ip = str(getattr(session, "ip", "-"))
         results: list[ModuleResult] = []
         for item in UPGRADE_ORDER:
             planned = _planned_item(plan, item)
             if item is UpgradeItemType.SERVO:
-                results.append(_verify_servo(planned, versions, axis_count=plan.device.axis_count))
+                result = _verify_servo(planned, versions, axis_count=plan.device.axis_count)
             else:
-                results.append(_verify_single(item, planned, versions))
+                result = _verify_single(item, planned, versions)
+            _log_verify_result(progress_logger(ip, item.value), result)
+            results.append(result)
         return tuple(results)
 
     def _read_versions(
@@ -59,6 +63,19 @@ class VerificationService:
         if studio_enabled:
             return session.read_strict_versions()
         return session.read_versions()
+
+
+def _log_verify_result(module_log: DeviceLoggerAdapter, result: ModuleResult) -> None:
+    """输出单个模块的复检结果。"""
+    if result.state is ModuleState.FAILED:
+        module_log.error("verification failed: %s", result.message or "no detail")
+        return
+    version = result.verified_version or result.current_version
+    text = "-" if version is None else version.normalized
+    if result.state is ModuleState.VERIFIED:
+        module_log.info("verified %s", text)
+    else:
+        module_log.info("unchanged %s (skipped)", text)
 
 
 def _planned_item(plan: UpgradePlan, item: UpgradeItemType) -> UpgradeItem | None:
