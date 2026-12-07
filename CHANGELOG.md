@@ -1,5 +1,181 @@
 # CHANGELOG
 
+## v1.75 — 2026-12-07
+
+主题：H30 包损坏本地预检；SHA256 防篡改按生产工具行为不实现。
+
+### 变更
+
+- 新增 `scripts/hardware_corrupt_package.py`：
+  - 截断真实固件包，验证本地预检、CLI `--check` 与 `run_upgrade()`
+    都在连接设备前失败；
+  - 重新打包并修改控制器二进制，记录“结构合法、SHA 不同”的包会被
+    接受，与生产工具一致；
+  - 用 `SpyFactory` 记录并拒绝任何连接，真实设备零 I/O。
+- 修复 `src/xarm_upgrader/api.py`：`run_upgrade()` 在创建批次、连接设备
+  之前调用 `validate_local_resources()`，坏包不再等到连接后才发现。
+- 修复包读取边界：`infrastructure/filesystem/archive.py`、驱动工具归档、
+  固件包、Studio 包读取都捕获 `EOFError`，截断 gzip 统一转成
+  `ResourceValidationError`，不再抛裸异常。
+- 新增 `tests/unit/test_hardware_corrupt_package.py`（11 例），并补充
+  `test_api.py`、`test_package_resolver.py`、`test_studio_package.py`
+  回归。
+- `docs/HARDWARE_TESTS.md §3.34` 记录结果，H30 标记 `[x]`。
+
+### 结果
+
+- 截断归档：`RESOURCE_INVALID`，CLI exit 2，`run_upgrade` 在
+  `open_calls=0` 时阻断。
+- 重新打包的合法改动包：本地预检通过、解析器接受，行为与生产工具一致；
+  SHA256 由 `e4a8f4f4…` 变为 `d4e7a5a8…`，仅作记录。
+
+### 说明
+
+- 生产工具审计：`xarm_new_product_tool` 没有 SHA256/MD5 包防篡改校验；
+  `common/transport/ssh.py:289` 只比上传后的文件大小，
+  `handlers/tools/cmds/remote_cmd.py:383-401` 只检查 Studio 关键文件
+  非空，大小相等检查已被注释。按用户 2026-12-07 指示，本工具保持
+  一致：SHA256 只用于报告留痕。
+- 现有校验能阻断截断/不可读归档，但不防篡改；发布包仍需受信渠道。
+- 探针未连接设备、未获取锁、未上传、未安装、未烧写、未重启。
+
+## v1.74 — 2026-12-07
+
+主题：H29 控制器磁盘不足真机通过，上传失败不进入安装。
+
+### 变更
+
+- 新增 `scripts/hardware_disk_full.py`：
+  - 用 `/dev/full` 触发真实内核 `ENOSPC`，不填满控制器真实分区；
+  - 预检 `/dev/full` 可写、是字符设备，并用 `dd` 确认写入返回
+    `No space left on device`；
+  - 用真实固件包走真实 SFTP 上传，预期安装器返回 `TRANSFER_FAILED`；
+  - 校验步骤只有 `check_package`，没有 `upload_script` / `run_install`；
+  - 包装器只允许清理命令，`chmod` 与安装脚本即使被意外调用也会被阻断；
+  - 测试前后复核安装日志未变化、测试脚本不存在、设备锁已释放。
+- 新增 `tests/unit/test_hardware_disk_full.py`（15 例）。
+- `docs/HARDWARE_TESTS.md §3.33` 记录结果，H29 标记 `[x]`。
+
+### 真机结果（XI1305 + DG1000）
+
+- `/dev/full` 预检：字符设备、可写、`dd` 返回 ENOSPC；
+- 19,476,480 bytes 固件包上传失败，`error_code=TRANSFER_FAILED`；
+- 安装步骤只有 `check_package`，无 `chmod`/安装脚本/烧写/重启；
+- 安装日志 stat 前后一致；测试脚本不存在；设备锁已释放。
+
+### 说明
+
+- paramiko 对 SFTP 写失败只报告笼统的 `Failure`，因此额外用 `dd` 预检
+  证明 `/dev/full` 确实返回 ENOSPC。
+- 本次覆盖上传阶段磁盘不足；解压阶段失败会走 `run_install` 非零分支，
+  由 H31 覆盖。
+- 本次未修改生产代码；唯一真实写入是设备锁，已释放。
+
+## v1.73 — 2026-12-07
+
+主题：H28 重启等待中网络中断真机通过，修复重启路径对
+`RemoteCommandError` 的处理。
+
+### 变更
+
+- 新增 `scripts/hardware_reboot_wait_interrupt.py`：
+  - 重启前校验 aarch64、身份与全部轴断使能；
+  - 只下发一次真实 `sudo reboot`；
+  - 等待阶段注入客户端网络中断（0.5s 后 `wait_until_ready()` 抛
+    `ConnectionError`）；
+  - 独立等待设备恢复，并以 journal 新增启动数必须为 1 判定未重复重启。
+- 修复 `src/xarm_upgrader/devices/dg1000/session.py`：
+  - `reboot()` 与 boot_id 读取把 `RemoteCommandError` 视为预期断连；
+  - `wait_until_ready()` 的 SSH 探测与 connect 阶段捕获
+    `RemoteCommandError`，端口刚开但服务未稳定时返回“未就绪”而不是抛出。
+- 修复 `src/xarm_upgrader/application/reboot_service.py`：
+  - `_REBOOT_DROP_EXCEPTIONS` 加入 `RemoteCommandError`；
+  - 等待失败原因保留异常文本，便于区分网络中断与超时。
+- 新增 `tests/unit/test_hardware_reboot_wait_interrupt.py`（19 例），
+  并补充 `test_device_session.py`、`test_reboot_service.py` 回归。
+- `docs/HARDWARE_TESTS.md §3.32` 记录结果，H28 标记 `[x]`。
+
+### 真机结果（XI1305 + DG1000）
+
+- 一次 `sudo reboot`；等待阶段 `ready=false`，`waited_s=0.834`；
+- 未重发重启；SSH 端口 3.0s 后关闭；
+- 设备自行恢复，`boot_id` 改变，journal 只增加 1 次启动；
+- 全程不升级、不上传、不烧写、不使能。
+
+### 说明
+
+- H27 的传输层加固使断连稳定抛 `RemoteCommandError`，本次 H28 发现
+  重启路径未捕获它，会把正常重启误判为失败；已修复。
+- 实机确认关机时 rsyslog 可能来不及写入 `sudo reboot` 的 `auth.log`
+  记录；重启次数以 journal 启动列表为准。
+- 网络中断为客户端注入，不是物理断网；未覆盖“等待预算耗尽”分支（H36）。
+
+## v1.72 — 2026-12-07
+
+主题：H27 执行命令中网络中断真机通过，传输层异常归一化。
+
+### 变更
+
+- 新增 `scripts/hardware_command_interrupt.py`：
+  - `timeout` 用例：`sleep 30` + 1s 超时；
+  - `drop` 用例：`sleep 30` + 0.5s 后关闭底层 SSH；
+  - 两个用例都必须抛 `RemoteCommandError`（`REMOTE_COMMAND_FAILED`）；
+  - 结束后用新会话确认设备仍可连接。
+- 真机结果（XI1305 + DG1000）：
+  - timeout：1.041s，`remote command timed out after 1s while reading
+    output`；
+  - drop：0.504s，`remote command did not return an exit status; the
+    connection may have been closed`；
+  - 设备随后重连成功；全程只执行 `sleep`，无写操作。
+- 修复 `src/xarm_upgrader/infrastructure/ssh/paramiko_transport.py`：
+  - `recv` 抛 `TimeoutError` 时输出明确超时信息（paramiko 的
+    `socket.timeout` 文本通常为空）；
+  - `recv` / stderr / exit-status 阶段的 `SSHException`、`OSError`、
+    `EOFError` 统一转 `RemoteCommandError`；
+  - `recv_exit_status() < 0` 时抛 `RemoteCommandError`，不再把 `-1`
+    当普通退出码。
+- 新增 `tests/unit/test_hardware_command_interrupt.py`（8 例）与
+  `test_ssh_transport.py` 4 例传输层回归。
+- `docs/HARDWARE_TESTS.md §3.31` 记录结果，H27 标记 `[x]`。
+
+### 说明
+
+- 第一次真机运行中，drop 用例返回 `exit_status=-1` 的“普通结果”，
+  被探针判为 unexpected success；修复后复测通过。
+- 断连由客户端定时器关闭真实 SSH 连接模拟，不是物理断网。
+- 远程 `sleep 30` 可能短暂残留，随后自行退出。
+
+## v1.71 — 2026-12-07
+
+主题：L3 故障注入开始，H26 上传中网络中断真机通过。
+
+### 变更
+
+- 新增 `scripts/hardware_upload_interrupt.py`：
+  - 正常会话读取身份、获取设备锁，并确认测试专用远端路径不存在；
+  - 故障会话用 `InterruptingTransport` 包装真实 `ParamikoSshTransport`；
+  - `sftp.put` 进度到 25% 时抛错并关闭底层连接，模拟上传中断；
+  - 注入后阻断所有远端命令，安装脚本不可能执行；
+  - 测试使用 `tmp-h26-upload-interrupt` 与 `install_firmware_h26.sh`，
+    不覆盖生产临时文件。
+- 真机结果（XI1305 + DG1000）：
+  - 19,476,480 bytes 上传到 4,882,432 bytes 时中断；
+  - 安装报告 `failure_step=transfer`、`error_code=TRANSFER_FAILED`；
+  - 步骤只有 `check_package`，无 `upload_script`/`run_install`；
+  - 安装日志 stat 前后一致；无 reboot 命令；
+  - 测试残包已删除；锁已获取并释放。
+- 新增 `tests/unit/test_hardware_upload_interrupt.py`（15 例）。
+- `docs/HARDWARE_TESTS.md §3.30` 记录结果，H26 标记 `[x]`。
+
+### 说明
+
+- 中断由客户端在 SFTP 进度回调处主动触发并关闭连接，不是物理断网；
+  应用侧看到的是同一种 `TransferError`。
+- 本测试直接调用生产 `FirmwareInstaller`，不经过完整批次编排；编排层
+  失败停机与不重启已由 H13/H14/H16 覆盖。
+- 测试确实写入了一个 4.88 MB 的部分临时包，随后删除；未安装、未使能、
+  未重启。
+
 ## v1.70 — 2026-12-07
 
 主题：H25 板号 8/12 范围拒绝真机通过。

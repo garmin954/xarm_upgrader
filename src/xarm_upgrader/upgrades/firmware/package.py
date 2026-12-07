@@ -120,7 +120,7 @@ def read_firmware_package_info(
                     stage="firmware_package",
                 )
             version = _read_version_member(archive, path)
-    except (tarfile.TarError, OSError) as exc:
+    except (tarfile.TarError, OSError, EOFError) as exc:
         raise ResourceValidationError(
             f"cannot read firmware package {path}: {exc}",
             stage="firmware_package",
@@ -179,7 +179,7 @@ def read_declared_version(package_path: Path) -> Version:
                     stage="firmware_package",
                 )
             return _read_version_member(archive, path)
-    except (tarfile.TarError, OSError) as exc:
+    except (tarfile.TarError, OSError, EOFError) as exc:
         raise ResourceValidationError(
             f"cannot read firmware package {path}: {exc}",
             stage="firmware_package",

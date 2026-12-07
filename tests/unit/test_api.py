@@ -11,11 +11,13 @@ from pathlib import Path
 
 import pytest
 
+from tests.support import BASE_CONFIG, FIRMWARE_PACKAGE, write_firmware_package
 from xarm_upgrader.api import run_upgrade
 from xarm_upgrader.application.cancellation_service import CancellationToken
 from xarm_upgrader.application.models import BatchRequest
 from xarm_upgrader.config.models import AppConfig
-from xarm_upgrader.domain.exceptions import ConfigurationError
+from xarm_upgrader.domain.enums.errors import ErrorCode
+from xarm_upgrader.domain.exceptions import ConfigurationError, ResourceValidationError
 from xarm_upgrader.domain.models.results import BatchResult
 
 
@@ -53,8 +55,10 @@ def test_api_passes_the_selected_targets_to_the_batch(
 
 def test_explicit_string_ip_is_accepted(
     app_config: AppConfig,
+    resource_tree: Path,
     manager: RecordingManager,
 ) -> None:
+    del resource_tree
     run_upgrade("192.168.1.50", config=app_config)
     assert manager.requests[0].ips == ("192.168.1.50",)
 
@@ -82,9 +86,11 @@ def test_empty_ip_file_fails_before_batch(
 
 def test_explicit_ip_overrides_empty_file(
     app_config: AppConfig,
+    resource_tree: Path,
     manager: RecordingManager,
     tmp_path: Path,
 ) -> None:
+    del resource_tree
     empty = tmp_path / "empty-ips.txt"
     empty.write_text("# no addresses\n", encoding="utf-8")
 
@@ -95,10 +101,30 @@ def test_explicit_ip_overrides_empty_file(
 
 def test_api_forwards_the_cancellation_token(
     app_config: AppConfig,
+    resource_tree: Path,
     manager: RecordingManager,
 ) -> None:
+    del resource_tree
     token = CancellationToken()
 
     run_upgrade("192.168.1.50", config=app_config, cancellation=token)
 
     assert manager.cancellations == [token]
+
+
+def test_corrupt_package_blocks_the_batch_before_any_device(
+    tmp_path: Path,
+    manager: RecordingManager,
+) -> None:
+    """H30：坏包必须在本地预检阻断，不能先连接设备再报错。"""
+    package = tmp_path / FIRMWARE_PACKAGE
+    write_firmware_package(package)
+    package.write_bytes(package.read_bytes()[:128])  # 截断成不可读归档
+    config_path = tmp_path / "upgrade_config.ini"
+    config_path.write_text(BASE_CONFIG, encoding="utf-8")
+
+    with pytest.raises(ResourceValidationError) as caught:
+        run_upgrade("192.168.1.50", config_path=config_path)
+
+    assert caught.value.code is ErrorCode.RESOURCE_INVALID
+    assert manager.requests == [], "本地预检失败时不得创建批次或连接设备"

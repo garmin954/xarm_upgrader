@@ -125,6 +125,13 @@ def test_rejects_non_tar_file(tmp_path: Path) -> None:
         read_package_info(_write(tmp_path, b"not a tar file"))
 
 
+def test_rejects_truncated_gzip(tmp_path: Path) -> None:
+    """H30：截断 gzip 抛 EOFError 时必须包装成 ResourceValidationError。"""
+    data = _outer_tar()
+    with pytest.raises(ResourceValidationError, match="cannot read studio package"):
+        read_package_info(_write(tmp_path, data[:64]))
+
+
 def test_rejects_missing_package(tmp_path: Path) -> None:
     with pytest.raises(ResourceValidationError, match="does not exist"):
         read_package_info(tmp_path / "missing.tar.gz")

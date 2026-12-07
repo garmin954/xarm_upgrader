@@ -119,7 +119,7 @@ def extract_tar_to_temp(archive: Path, parent_dir: Path) -> Path:
     except ResourceValidationError:
         shutil.rmtree(temp_dir, ignore_errors=True)
         raise
-    except (tarfile.TarError, OSError) as exc:
+    except (tarfile.TarError, OSError, EOFError) as exc:
         shutil.rmtree(temp_dir, ignore_errors=True)
         raise ResourceValidationError(
             f"cannot extract archive {archive}: {exc}",

@@ -31,6 +31,7 @@ from xarm_upgrader.domain.exceptions import (
     DeviceBusyError,
     DeviceIdentityError,
     DeviceReadError,
+    RemoteCommandError,
 )
 from xarm_upgrader.domain.exceptions import ConnectionError as DeviceConnectionError
 from xarm_upgrader.domain.models.commands import RemoteCommandResult
@@ -495,6 +496,23 @@ def test_reboot_tolerates_a_dropped_connection() -> None:
     def _drop(command: str, *, timeout_s: float, sudo: bool = False) -> RemoteCommandResult:
         del command, timeout_s, sudo
         raise EOFError("connection closed by peer")
+
+    harness.transport.execute = _drop  # type: ignore[method-assign]
+    harness.session.connect(timeout_s=10)
+    harness.session.reboot()  # 不抛异常
+    assert harness.transport.connected is False
+
+
+def test_reboot_tolerates_missing_exit_status() -> None:
+    """H28：H27 加固后，断开连接会抛 RemoteCommandError，重启同样不得当成失败。"""
+    harness = Harness()
+
+    def _drop(command: str, *, timeout_s: float, sudo: bool = False) -> RemoteCommandResult:
+        del command, timeout_s, sudo
+        raise RemoteCommandError(
+            "remote command did not return an exit status; the connection may have been closed",
+            stage="ssh",
+        )
 
     harness.transport.execute = _drop  # type: ignore[method-assign]
     harness.session.connect(timeout_s=10)

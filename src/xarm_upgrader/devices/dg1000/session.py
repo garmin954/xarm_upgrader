@@ -48,6 +48,7 @@ from xarm_upgrader.domain.exceptions import (
     ConfigurationError,
     DeviceIdentityError,
     DeviceReadError,
+    RemoteCommandError,
     UpgradeError,
 )
 from xarm_upgrader.domain.exceptions import ConnectionError as DeviceConnectionError
@@ -510,7 +511,7 @@ class Dg1000DeviceSession:
         """
         try:
             self._boot_id_before_reboot = self._read_boot_id()
-        except (DeviceConnectionError, OSError, EOFError, TimeoutError):
+        except (DeviceConnectionError, RemoteCommandError, OSError, EOFError, TimeoutError):
             self._boot_id_before_reboot = None
         try:
             self._release_lock_before_reboot()
@@ -524,7 +525,15 @@ class Dg1000DeviceSession:
                         timeout_s=self._options.command_timeout_s,
                         sudo=True,
                     )
-            except (DeviceConnectionError, OSError, EOFError, TimeoutError):
+            except (
+                DeviceConnectionError,
+                RemoteCommandError,
+                OSError,
+                EOFError,
+                TimeoutError,
+            ):
+                # 重启会主动断开 SSH；传输层在拿不到退出码时抛
+                # RemoteCommandError（H27 实机确认），也属于预期断连。
                 pass
             finally:
                 self._drop_session_state()
@@ -538,7 +547,7 @@ class Dg1000DeviceSession:
                 BOOT_ID_COMMAND,
                 timeout_s=min(10.0, self._options.command_timeout_s),
             )
-        except (DeviceConnectionError, OSError, EOFError, TimeoutError):
+        except (DeviceConnectionError, RemoteCommandError, OSError, EOFError, TimeoutError):
             return None
         if not result.succeeded:
             return None
@@ -601,7 +610,13 @@ class Dg1000DeviceSession:
         def _ssh() -> bool:
             try:
                 return self._probe_ssh(expected_boot_id=expected_boot_id)
-            except (DeviceConnectionError, OSError, EOFError, TimeoutError):
+            except (
+                DeviceConnectionError,
+                RemoteCommandError,
+                OSError,
+                EOFError,
+                TimeoutError,
+            ):
                 return False
 
         def _studio() -> bool:
@@ -629,7 +644,14 @@ class Dg1000DeviceSession:
 
         try:
             self.connect(timeout_s=min(10.0, timeout_s))
-        except (DeviceConnectionError, OSError, EOFError, TimeoutError):
+        except (
+            DeviceConnectionError,
+            RemoteCommandError,
+            OSError,
+            EOFError,
+            TimeoutError,
+        ):
+            # 端口探测通过不代表 SSH/SDK 已稳定；连接阶段仍可能断开。
             return False
 
         if expected_boot_id is not None:

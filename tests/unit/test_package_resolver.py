@@ -20,6 +20,7 @@ from xarm_upgrader.domain.models.device import AxisVersion, DeviceInfo, DeviceVe
 from xarm_upgrader.domain.models.version import Version
 from xarm_upgrader.upgrades.firmware.package import (
     controller_member_names,
+    read_declared_version,
     read_firmware_package_info,
 )
 from xarm_upgrader.upgrades.resolver import PackageResolver, ResolvedPackage
@@ -161,6 +162,17 @@ def test_firmware_requires_device_type() -> None:
             package_root=Path("packages"),
         )
     assert "device_type" in str(caught.value)
+
+
+def test_truncated_firmware_package_is_a_validation_error(tmp_path: Path) -> None:
+    """H30：截断 gzip 抛 EOFError 时必须包装成 ResourceValidationError。"""
+    package = _write_firmware_package(tmp_path / "fw")
+    package.write_bytes(package.read_bytes()[:64])
+
+    with pytest.raises(ResourceValidationError, match="cannot read firmware package"):
+        read_declared_version(package)
+    with pytest.raises(ResourceValidationError):
+        read_firmware_package_info(package, axis=7, device_type=7)
 
 
 def test_firmware_version_mismatch_is_rejected(tmp_path: Path) -> None:

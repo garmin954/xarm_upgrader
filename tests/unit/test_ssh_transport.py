@@ -276,6 +276,81 @@ def test_execute_timeout_raises_and_closes_channel(
     assert channel.closed is True
 
 
+def test_execute_reports_clear_timeout_when_recv_times_out(
+    fake_paramiko: types.SimpleNamespace,
+) -> None:
+    """socket.timeout 的文本通常为空；必须给出明确超时信息（H27）。"""
+    del fake_paramiko
+    _connect(transport := ParamikoSshTransport())
+    channel = FakeSSHClient.instances[-1].transport.channel
+
+    def timed_out(_size: int) -> bytes:
+        raise TimeoutError()
+
+    channel.recv = timed_out  # type: ignore[method-assign]
+
+    with pytest.raises(RemoteCommandError) as caught:
+        transport.execute("sleep 30", timeout_s=1.0)
+
+    assert "timed out after 1s while reading output" in str(caught.value)
+    assert caught.value.code.value == "REMOTE_COMMAND_FAILED"
+
+
+def test_execute_rejects_missing_exit_status(
+    fake_paramiko: types.SimpleNamespace,
+) -> None:
+    """通道关闭后 recv_exit_status=-1 不能当成普通退出码（H27）。"""
+    del fake_paramiko
+    _connect(transport := ParamikoSshTransport())
+    channel = FakeSSHClient.instances[-1].transport.channel
+    channel._exit_status = -1
+
+    with pytest.raises(RemoteCommandError) as caught:
+        transport.execute("sleep 30", timeout_s=5.0)
+
+    assert "did not return an exit status" in str(caught.value)
+    assert caught.value.code.value == "REMOTE_COMMAND_FAILED"
+
+
+def test_execute_wraps_ssh_exception_while_reading_stdout(
+    fake_paramiko: types.SimpleNamespace,
+) -> None:
+    """命令执行中连接中断必须转成稳定的 RemoteCommandError（H27）。"""
+    _connect(transport := ParamikoSshTransport())
+    channel = FakeSSHClient.instances[-1].transport.channel
+
+    def connection_lost(_size: int) -> bytes:
+        raise fake_paramiko.SSHException("connection lost")
+
+    channel.recv = connection_lost  # type: ignore[method-assign]
+
+    with pytest.raises(RemoteCommandError) as caught:
+        transport.execute("sleep 30", timeout_s=5.0)
+
+    assert "cannot read remote output" in str(caught.value)
+    assert caught.value.code.value == "REMOTE_COMMAND_FAILED"
+    assert channel.closed is True
+
+
+def test_execute_wraps_ssh_exception_while_reading_exit_status(
+    fake_paramiko: types.SimpleNamespace,
+) -> None:
+    """读取退出码时连接中断同样必须可判定。"""
+    _connect(transport := ParamikoSshTransport())
+    channel = FakeSSHClient.instances[-1].transport.channel
+
+    def connection_lost() -> int:
+        raise fake_paramiko.SSHException("channel closed")
+
+    channel.recv_exit_status = connection_lost  # type: ignore[method-assign]
+
+    with pytest.raises(RemoteCommandError) as caught:
+        transport.execute("uname -m", timeout_s=5.0)
+
+    assert "cannot read remote command result" in str(caught.value)
+    assert caught.value.code.value == "REMOTE_COMMAND_FAILED"
+
+
 def test_execute_waits_for_late_data_before_returning(
     fake_paramiko: types.SimpleNamespace,
 ) -> None:

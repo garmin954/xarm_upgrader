@@ -26,7 +26,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from xarm_upgrader.domain.cancellation import CancellationCheck
-from xarm_upgrader.domain.exceptions import ConfigurationError
+from xarm_upgrader.domain.exceptions import ConfigurationError, RemoteCommandError
 from xarm_upgrader.domain.exceptions import ConnectionError as DeviceConnectionError
 from xarm_upgrader.domain.ports import DeviceSession
 from xarm_upgrader.infrastructure.logging import progress_logger
@@ -36,6 +36,7 @@ from xarm_upgrader.infrastructure.logging import progress_logger
 #: ConnectionError/TimeoutError；这些都属于"预期内的连接中断"。
 _REBOOT_DROP_EXCEPTIONS: tuple[type[BaseException], ...] = (
     DeviceConnectionError,
+    RemoteCommandError,
     OSError,
     TimeoutError,
     EOFError,
@@ -119,12 +120,15 @@ class RebootService:
             ready = session.wait_until_ready(remaining)
         except _REBOOT_DROP_EXCEPTIONS as exc:
             # 等待期间仍连不上：不重试重启，直接返回失败。
+            # 保留异常文本，便于区分网络中断、超时等不同原因。
+            detail = str(exc).strip()
+            cause = type(exc).__name__ if not detail else f"{type(exc).__name__}: {detail}"
             return RebootOutcome(
                 attempted=True,
                 ready=False,
                 waited_s=self._clock() - started,
                 connection_dropped=dropped,
-                reason=f"device did not become ready ({type(exc).__name__})",
+                reason=f"device did not become ready ({cause})",
             )
 
         waited = self._clock() - started

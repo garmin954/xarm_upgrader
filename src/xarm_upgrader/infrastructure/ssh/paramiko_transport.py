@@ -309,6 +309,7 @@ class ParamikoSshTransport:
         ``channel.settimeout()`` 已由调用方设置为本次超时，单次 ``recv``
         阻塞不会超过它；这里再叠加墙钟 deadline 防止整体超时。
         """
+        paramiko = _import_paramiko()
         deadline = self._clock() + timeout_s
         stdout = bytearray()
         while True:
@@ -319,7 +320,15 @@ class ParamikoSshTransport:
                 )
             try:
                 chunk = channel.recv(_READ_CHUNK_BYTES)
-            except (OSError, EOFError) as exc:
+            except (paramiko.SSHException, OSError, EOFError) as exc:
+                if isinstance(exc, TimeoutError):
+                    # paramiko 的 socket.timeout 往往没有文本；给出明确超时信息，
+                    # 避免报告里只剩 "cannot read remote output: "。
+                    raise RemoteCommandError(
+                        f"remote command timed out after {timeout_s:g}s while reading output",
+                        stage="ssh",
+                        cause=exc,
+                    ) from exc
                 raise RemoteCommandError(
                     f"cannot read remote output: {exc}",
                     stage="ssh",
@@ -333,18 +342,31 @@ class ParamikoSshTransport:
                     f"remote command output exceeded {_MAX_OUTPUT_BYTES} bytes",
                     stage="ssh",
                 )
-        stderr = bytearray()
-        while channel.recv_stderr_ready():
-            stderr += channel.recv_stderr(_READ_CHUNK_BYTES)
+        # 连接中断时，读取 stderr 或退出码也可能抛 paramiko 异常；统一转成
+        # RemoteCommandError，保证上层只处理稳定的错误码，不依赖底层异常类型。
+        try:
+            stderr = bytearray()
+            while channel.recv_stderr_ready():
+                stderr += channel.recv_stderr(_READ_CHUNK_BYTES)
+            exit_status = int(channel.recv_exit_status())
+        except (paramiko.SSHException, OSError, EOFError) as exc:
+            raise RemoteCommandError(
+                f"cannot read remote command result: {exc}",
+                stage="ssh",
+                cause=exc,
+            ) from exc
+        if exit_status < 0:
+            # paramiko 在通道关闭、未取得退出码时返回 -1。不能把这种情况
+            # 当成普通失败退出码，否则上层只能看到 "exit status -1"，
+            # 无法区分命令失败与连接中断。
+            raise RemoteCommandError(
+                "remote command did not return an exit status; the connection may have been closed",
+                stage="ssh",
+            )
         return (
             bytes(stdout).decode("utf-8", errors="replace"),
             bytes(stderr).decode("utf-8", errors="replace"),
-            int(channel.recv_exit_status()),
-        )
-        return (
-            bytes(stdout).decode("utf-8", errors="replace"),
-            bytes(stderr).decode("utf-8", errors="replace"),
-            int(channel.recv_exit_status()),
+            exit_status,
         )
 
     @staticmethod

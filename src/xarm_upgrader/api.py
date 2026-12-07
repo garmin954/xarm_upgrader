@@ -64,6 +64,9 @@ def run_upgrade(
             stage="targets",
         )
     request = BatchRequest(ips=targets, config=app_config)
+    # 本地预检必须在任何设备连接之前完成：缺包、坏包或包自述版本不一致
+    # 不应通过连接设备才发现（docs/CONFIGURATION.md §7）。
+    PreflightService().validate_local_resources(app_config)
     return _build_batch_manager().run(request, cancellation=cancellation)
 
 

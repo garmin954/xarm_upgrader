@@ -38,7 +38,10 @@ L0 只读项可在上述 1–4 之外的普通调试环境执行，但**不得**
 H20 Safe/PWR（PWR 5.5.4 异常后已应急恢复）与 H21 真实输出解析已部分通过；
 自动复检仍受重启后使能窗口影响（H11）。H24 已用控制器 `auth.log` 回查
 证明失败板只调用一次；H25 已在真机验证板号 8/12 在远端 I/O 前拒绝；
-驱动切换与烧写失败恢复（H22、H23）仍未验证。**
+L3 已开始，H26 上传中断、H27 命令执行中断、H28 重启等待中断、H29 磁盘
+不足注入与 H30 坏包本地预检均已通过；H30 的 SHA 防篡改按生产工具行为
+不实现（SHA256 仅报告留痕）；驱动切换与烧写失败恢复（H22、H23）仍未
+验证。**
 
 ---
 
@@ -129,11 +132,11 @@ Studio 中断使能、保持 state 0，不要按急停（急停 state 4 会让
 
 | 编号 | 状态 | 故障 | 验证点 |
 |---|---|---|---|
-| H26 | [ ] | 上传中网络中断 | 传输失败、不执行安装、不重启 |
-| H27 | [ ] | 执行命令中网络中断 | 超时、结果可判定 |
-| H28 | [ ] | 重启等待中网络中断 | 记 `FAILED`，不重复重启 |
-| H29 | [ ] | 控制器磁盘不足 | 上传/解压失败，不进入烧写 |
-| H30 | [ ] | 包损坏 / SHA256 不匹配 | 本地预检阻断，不连接设备 |
+| H26 | [x] | 上传中网络中断 | 传输失败、不执行安装、不重启。2026-12-07 真机注入：19,476,480 bytes 上传到 4,882,432 bytes 时中断，`TRANSFER_FAILED`；只执行 `check_package`，无 `upload_script`/`run_install`；安装日志未变；测试残包已清理（§3.30） |
+| H27 | [x] | 执行命令中网络中断 | 超时、结果可判定。2026-12-07 真机注入：`sleep 30` + 1s 超时 → `RemoteCommandError`（1.04s）；执行 0.5s 后关闭连接 → `RemoteCommandError`“did not return an exit status”（0.50s）；设备随后仍可连接（§3.31） |
+| H28 | [x] | 重启等待中网络中断 | 记 `FAILED`，不重复重启。2026-12-07 真机注入：只下发一次 `sudo reboot`；等待阶段注入 `ConnectionError`，`RebootService` 返回 `attempted=true/ready=false`，仅调用 `wait` 一次；设备 3.0s 后关闭 SSH 并自行恢复，journal 只增加 1 次启动（§3.32） |
+| H29 | [x] | 控制器磁盘不足 | 上传/解压失败，不进入烧写。2026-12-07 真机注入：真实固件包上传到 `/dev/full`，内核返回 ENOSPC（预检 `dd` 确认）；安装器 `TRANSFER_FAILED`、步骤只有 `check_package`，无 `chmod`/安装脚本/烧写/重启；安装日志未变、锁已释放（§3.33） |
+| H30 | [x] | 包损坏 / SHA256 不匹配 | 本地预检阻断，不连接设备。2026-12-07 探针：截断归档 → `RESOURCE_INVALID`，CLI `--check` exit 2，`run_upgrade` 在 `open_calls=0` 时阻断。生产工具无 SHA 防篡改校验，本工具一致：SHA256 仅报告留痕，不拦截结构合法但内容被改动的包（§3.34） |
 | H31 | [ ] | 安装脚本返回非零 | 记失败，不重启 |
 | H32 | [ ] | Studio 回滚失败 | `STUDIO_ROLLBACK_FAILED`，标记半安装 |
 | H33 | [ ] | MCU 未进入 Boot / Ymodem 异常 | 结果判失败，标记人工检查 |
@@ -1088,6 +1091,295 @@ F 停止（1）：
 后续动作：无需补测。
 ```
 
+### 3.30 2026-12-07 H26 上传中网络中断（故障注入）
+
+```text
+日期 / 执行人：2026-12-07 / 项目负责人
+设备：XI1305（SN XI130504F56A13，6 轴）+ DG1000（SN DG100022050L01）
+环境：192.168.1.76 / 固件包 xarmcontroller-aarch64-2.8.2.tar.gz（19,476,480 bytes）
+执行项：H26 上传中网络中断
+命令：
+  python scripts/hardware_upload_interrupt.py --ip 192.168.1.76 \
+      --allow-interrupt-test --json
+结果：通过
+
+注入方式与安全边界：
+- 使用真实 SSH/SFTP；ParamikoSshTransport 被 InterruptingTransport 包装；
+- sftp.put 进度回调到 25% 时抛错并关闭底层连接，模拟上传中断；
+- 测试专用远端名：/home/uf/xArm/tmp-h26-upload-interrupt 与
+  /home/uf/install_firmware_h26.sh，不使用生产临时文件；
+- 注入前确认两个测试路径都不存在；
+- 正常会话先获取设备锁，结束后释放；
+- 注入后所有命令被阻断，安装脚本不可能执行；
+- 测试后用正常会话删除残包；不删除安装日志。
+
+证据：
+- 上传：attempted=true，interrupted=true，
+  sent_at_abort=4,882,432 / total=19,476,480 bytes；
+  upload_completed=false；
+- 安装报告：failure_step=transfer，error_code=TRANSFER_FAILED，
+  reason="injected network interruption during upload after
+  4882432/19476480 bytes (stage: transfer)"；
+  steps 只有 ["check_package"]，没有 upload_script/run_install；
+- 注入会话尝试的命令只有 ["uname -m", "rm -f ...install_firmware_h26.sh"]；
+  后者在中断后被阻断，未执行；
+- 安装日志 stat 前后一致（1796358211 853），说明安装脚本未运行；
+- 远端残包大小 4,882,432 bytes，随后 cleanup 返回 0，测试路径均不存在；
+- 没有 reboot 命令；会话与锁均正常关闭/释放。
+
+判据：
+  transfer_failed        = true
+  install_not_started    = true
+  no_reboot              = true
+  install_log_unchanged  = true
+  partial_file_removed   = true
+  succeeded              = true
+
+偏差与风险：
+- 中断由客户端在 SFTP 进度回调处主动触发并关闭连接，不是物理断网；
+  应用侧看到的是同一种 TransferError；
+- 本测试直接调用生产 FirmwareInstaller，不经过完整批次编排；编排层的
+  失败停机和“不重启”已在 H13/H14/H16 覆盖；
+- 测试确实向设备写入了一个 4.88 MB 的部分临时文件，随后删除；
+  除此之外没有安装、使能或重启。
+
+原始报告：log/h26_upload_interrupt_20261207.out
+后续动作：无需补测。
+```
+
+### 3.31 2026-12-07 H27 执行命令中网络中断（故障注入）
+
+```text
+日期 / 执行人：2026-12-07 / 项目负责人
+设备：XI1305（SN XI130504F56A13，6 轴）+ DG1000（SN DG100022050L01）
+环境：192.168.1.76 / 命令 sleep 30
+执行项：H27 执行命令中网络中断
+命令：
+  python scripts/hardware_command_interrupt.py --ip 192.168.1.76 \
+      --allow-command-interrupt-test --json
+结果：通过（第一次运行暴露传输层边界，修复后复测通过）
+
+用例 1：超时
+- command=sleep 30，timeout=1s，无主动断连；
+- 结果：RemoteCommandError，error_code=REMOTE_COMMAND_FAILED，
+  message="remote command timed out after 1s while reading output"，
+  elapsed=1.041s，drop_fired=false。
+
+用例 2：执行中关闭连接
+- command=sleep 30，timeout=5s，执行 0.5s 后由测试包装器关闭底层 SSH；
+- 结果：RemoteCommandError，error_code=REMOTE_COMMAND_FAILED，
+  message="remote command did not return an exit status; the connection
+  may have been closed"，elapsed=0.504s，drop_fired=true。
+
+设备状态：
+- 中断后用新会话重连成功，架构 aarch64；
+- 全程只执行 sleep，不写设备、不获取锁、不安装、不烧写、不重启；
+  writes_performed=false。
+
+第一次运行的实际结果与修复：
+- 用例 1 的消息为空："cannot read remote output: "（paramiko 的
+  socket.timeout 无文本）；已改为明确超时信息。
+- 用例 2 返回了 exit_status=-1 的“普通结果”，走成 unexpected_success；
+  这是 paramiko 在通道关闭、未取得退出码时的哨兵值，不是真实退出码。
+- 修复 src/xarm_upgrader/infrastructure/ssh/paramiko_transport.py：
+  1. recv 抛 TimeoutError 时输出 "timed out after Xs while reading output"；
+  2. recv/stderr/exit-status 阶段的 SSHException/OSError/EOFError 统一转
+     RemoteCommandError；
+  3. recv_exit_status() < 0 时抛 RemoteCommandError，不把 -1 当普通退出码。
+
+判据：
+  timeout_determinable    = true
+  drop_determinable       = true
+  device_reachable_after  = true
+  no_writes               = true
+  succeeded               = true
+
+偏差与风险：
+- 断连由客户端定时器关闭真实 SSH 连接模拟，不是物理断网；应用侧只看到
+  传输层异常。
+- 远程 sleep 30 在通道关闭后可能短暂残留，随后自行退出，无设备影响。
+- 本次未验证“命令已执行但结果不可知”的业务恢复；按现有策略失败即停，
+  不自动重试。
+
+原始报告：log/h27_command_interrupt_20261207.out
+后续动作：无需补测。
+```
+
+### 3.32 2026-12-07 H28 重启等待中网络中断（故障注入）
+
+```text
+日期 / 执行人：2026-12-07 / 项目负责人
+设备：XI1305（SN XI130504F56A13，6 轴）+ DG1000（SN DG100022050L01）
+环境：192.168.1.76 / 维护窗口 / 6 轴断使能
+执行项：H28 重启等待中网络中断
+命令：
+  python scripts/hardware_reboot_wait_interrupt.py --ip 192.168.1.76 \
+      --allow-reboot-wait-interrupt
+结果：通过（前两轮暴露重启路径回归与恢复时机问题，修复后复测通过）
+
+过程：
+- 重启前：架构 aarch64、身份可读、read_motor_enable_states 全部 False；
+  记录 boot_id、journal 启动列表与 auth.log 重启计数。
+- 只下发一次 sudo reboot（reboot_calls=1）。
+- 等待阶段注入客户端网络中断：0.5s 后 wait_until_ready() 抛
+  ConnectionError。
+- RebootService 结果：
+    attempted=true, ready=false, succeeded=false, waited_s=0.834
+    reason="device did not become ready (ConnectionError: injected: the
+    client lost network access while waiting for the reboot
+    (stage: reboot-wait))"
+    reboot_calls=1, wait_calls=1
+- 未重发重启。SSH 端口在 3.0s 后关闭，确认设备确实进入重启。
+- 独立用新会话等待恢复：attempts=1、ready=true；boot_id 变为
+  ffd3f86f-f33f-4285-bb57-270a1dff744d，架构仍为 aarch64。
+- journal 启动列表只增加 1 个新 boot；auth.log 在关机时未落盘本次
+  sudo reboot 记录，因此只作后备证据。
+- 全程只下发 sudo reboot；不升级、不上传、不烧写、不使能。
+
+判据：
+  reboot_wait_failed             = true
+  reboot_command_sent_once       = true
+  wait_called_once               = true
+  controller_went_down           = true
+  controller_recovered           = true
+  boot_id_changed                = true
+  device_reported_one_new_boot   = true
+  reboot_count_source_available  = true
+  exactly_one_reboot             = true
+  succeeded                      = true
+
+本次真机暴露并修复：
+1. H27 加固后，sudo reboot 断开连接会抛 RemoteCommandError；
+   Dg1000Session.reboot() 与 RebootService 原本只把 ConnectionError/
+   OSError/EOFError/TimeoutError 当预期断连，导致正常重启被当成异常
+   上抛，RebootService 无法进入等待和失败判定。两处均加入
+   RemoteCommandError；会话的 boot_id 读取、wait_until_ready() 的 SSH
+   探测与 connect 阶段也纳入，避免重启/重连抛未处理异常。
+2. 恢复阶段端口刚开时 SSH 可能尚未稳定（实机出现 "Timeout opening
+   channel"）；探针改为在总时限内换新会话重试，而不是一次失败即判
+   设备未恢复。
+3. 关机会让 rsyslog 来不及写入 sudo reboot 的 auth.log 记录；重启次数
+   改以 journal 启动列表为准，auth.log 仅在后备时使用。
+
+偏差与风险：
+- 网络中断在客户端注入（等待阶段直接抛连接错误），不是物理断网。
+- 注入点在“等待开始后 0.5s”，未覆盖“等待预算耗尽”分支（H36）。
+- 重启会丢弃控制器内存状态；本次未持锁，锁不存在残留。
+- 第一次运行因 6 轴处于使能状态被安全门禁拒绝，未重启、零写操作。
+
+原始报告：log/h28_reboot_wait_interrupt_20261207.out
+后续动作：H29 已通过；H30、H31、H35、H36、H37 待执行。
+```
+
+### 3.33 2026-12-07 H29 控制器磁盘不足（故障注入）
+
+```text
+日期 / 执行人：2026-12-07 / 项目负责人
+设备：XI1305（SN XI130504F56A13，6 轴）+ DG1000（SN DG100022050L01）
+环境：192.168.1.76；/dev/full 可写；未填满真实分区
+执行项：H29 控制器磁盘不足
+命令：
+  python scripts/hardware_disk_full.py --ip 192.168.1.76 \
+      --allow-disk-full-test
+结果：通过
+
+过程：
+- 预检：架构 aarch64、身份可读；/dev/full 是字符设备且可写；dd 写入
+  返回 "No space left on device"（rc=1），确认内核 ENOSPC 语义；
+  测试脚本不存在、设备锁不存在。
+- 获取设备锁；把安装器 REMOTE_WORK_DIR 临时指向 /dev、包名改为 full。
+- 用真实 19,476,480 bytes 固件包走真实 SFTP 上传；内核 ENOSPC 使
+  sftp.put 失败。
+- 安装器返回 failure_step=ssh、error_code=TRANSFER_FAILED，reason=
+  "upload of xarmcontroller-aarch64-2.8.2.tar.gz to /dev/full failed:
+  Failure"；步骤只有 check_package。
+- 没有 upload_script / run_install，没有 chmod、烧写或重启；测试包装器
+  还会阻断除清理命令外的任何远端命令（本次未触发阻断）。
+- 安装日志 stat 前后一致（853 1796358211）；测试脚本不存在；/dev/full
+  仍是字符设备；设备锁已释放；安装器模块常量已恢复。
+
+判据：
+  transfer_failed              = true
+  install_not_started          = true
+  no_reboot                    = true
+  no_flash_command             = true
+  install_log_unchanged        = true
+  dev_full_still_present       = true
+  enospc_device_confirmed      = true
+  cleanup_complete             = true
+  upload_reached_enospc_target = true
+  succeeded                    = true
+
+偏差与风险：
+- 用 /dev/full 触发真实内核 ENOSPC，而不是填满控制器分区；paramiko 对
+  SFTP 写失败只报告笼统的 "Failure"，因此额外用 dd 预检证明该设备确实
+  返回 ENOSPC。
+- 本次覆盖“上传阶段磁盘不足”；“解压阶段磁盘不足”会走 run_install
+  非零分支，由 H31 覆盖。
+- 设备锁是本次唯一的真实写入（/run/xarm_upgrade.lock），已释放。
+
+原始报告：log/h29_disk_full_20261207.out
+后续动作：H30 已执行（`[~]`）；H31、H35、H36、H37 待执行。
+```
+
+### 3.34 2026-12-07 H30 包损坏（本地预检）
+
+```text
+日期 / 执行人：2026-12-07 / 项目负责人
+设备：未连接设备；使用真实发布包
+      packages/firmware/xarmcontroller-aarch64-2.8.2.tar.gz
+环境：本地 Windows；探针用 SpyFactory 记录并阻止一切连接
+执行项：H30 包损坏 / SHA256 不匹配
+命令：
+  python scripts/hardware_corrupt_package.py --ip 192.168.1.76 \
+      --allow-package-integrity-test
+结果：通过
+
+范围确认：
+- 生产工具 xarm_new_product_tool 没有 SHA256/MD5 包防篡改校验：
+  grep sha256/md5/hashlib/checksum 只命中 WebSocket 握手；
+  common/transport/ssh.py:289 只比对上传后的文件大小；
+  handlers/tools/cmds/remote_cmd.py:383-401 只检查 Studio 关键文件非空，
+  大小相等检查已被注释掉。
+- 因此本工具与生产工具保持一致：SHA256 只用于报告留痕，不做防篡改；
+  H30 只要求“损坏归档在连接设备前被本地预检阻断”。
+
+用例 1：截断归档
+- 把真实包截断为 64 bytes；
+- 本地预检：RESOURCE_INVALID，"cannot read firmware package ...:
+  ReadError('truncated header')"；
+- 真实 CLI `--check`：exit=2，输出包含 RESOURCE_INVALID；
+- run_upgrade：抛 RESOURCE_INVALID，SpyFactory open_calls=0；
+- 结论：坏包在连接设备之前被阻断。
+
+用例 2：重新打包并修改控制器二进制（行为记录，非判据）
+- 解包真实包，给控制器二进制追加 1 byte 后重新打包；归档结构合法；
+- SHA256 由 e4a8f4f4... 变为 d4e7a5a8...，文件大小 6,925,092 bytes；
+- 本地预检：passed=true；
+- 生产 PackageResolver：accepted=true，返回新 SHA；
+- run_upgrade：SpyFactory open_calls=1（探针立即阻断，未接触真实设备）；
+- 结论：与生产工具一致，不做 SHA 防篡改；该结果只记录，不判失败。
+
+判据：
+  corrupt_archive_blocked        = true
+  corrupt_cli_blocks             = true
+  corrupt_blocked_before_connect = true
+  succeeded                      = true
+
+本次修复：
+1. run_upgrade() 在创建批次、连接设备之前调用
+   validate_local_resources()，坏包不再等到连接后才发现；
+2. 固件/Studio/驱动工具归档读取捕获 EOFError，截断 gzip 不再抛裸异常。
+
+风险：
+- 现有校验能阻断截断/不可读归档，但不防篡改，也不保证发现所有位级
+  损坏；发布包仍需通过受信渠道分发。
+- 若后续平台要求防篡改，需要另行定义 manifest 或签名格式。
+
+原始报告：log/h30_corrupt_package_20261207.out
+后续动作：H31、H35、H36、H37 待执行。
+```
+
 ## 4. 判定原则
 
 - 任一写操作前，设备身份、SN、机型、控制器型号、架构、版本和包校验必须全部完成；
@@ -1637,3 +1929,166 @@ python scripts/hardware_board_scope_probe.py --ip 192.168.1.76 \
 参数、配置或依赖错误。
 
 真机结果见 §3.29。
+
+## 19. H26 上传中断注入脚本
+
+`scripts/hardware_upload_interrupt.py` 在真实 SSH/SFTP 上传过程中注入中断，
+验证安装器停止且不重启。
+
+```bash
+python scripts/hardware_upload_interrupt.py --ip 192.168.1.76 \
+    --allow-interrupt-test --json
+```
+
+执行内容：
+
+1. 正常会话连接并读取架构/身份，确认测试专用远端路径不存在；
+2. 正常会话获取设备锁；
+3. 故障会话使用 `InterruptingTransport` 包装真实
+   `ParamikoSshTransport`；
+4. `sftp.put` 进度到 `--abort-fraction`（默认 0.25）时抛错并关闭连接；
+5. 确认安装报告为 `TRANSFER_FAILED`，没有 `upload_script`/`run_install`；
+6. 正常会话检查安装日志未变、删除测试残包与脚本，最后释放锁。
+
+安全边界：
+
+- 只使用测试专用远端名，不覆盖生产临时文件；
+- 注入后阻断所有远端命令，安装脚本不可能执行；
+- 缺少 `--allow-interrupt-test` 时返回 `2`，不连接设备；
+- 测试会写入部分临时包，随后删除；不会安装、使能或重启。
+
+退出码：`0` 全部判据通过；`1` 注入或检查失败；`2` 参数、配置、依赖或
+授权错误。
+
+真机结果见 §3.30。
+
+## 20. H27 命令执行中断注入脚本
+
+`scripts/hardware_command_interrupt.py` 验证命令执行中的超时/断连只产生
+稳定的 `RemoteCommandError`。
+
+```bash
+python scripts/hardware_command_interrupt.py --ip 192.168.1.76 \
+    --allow-command-interrupt-test --json
+```
+
+执行内容：
+
+1. 连接真实设备，读取架构与身份；
+2. `timeout` 用例：执行 `sleep 30`，命令超时 1s；
+3. `drop` 用例：执行 `sleep 30`，0.5s 后由测试包装器关闭底层 SSH；
+4. 两个用例都必须抛 `RemoteCommandError`，错误码
+   `REMOTE_COMMAND_FAILED`；
+5. 用新会话确认设备仍可连接、架构可读。
+
+安全边界：
+
+- 只执行 `sleep`，不写设备、不获取锁、不安装、不烧写、不重启；
+- 缺少 `--allow-command-interrupt-test` 时返回 `2`，不连接设备。
+
+退出码：`0` 两个用例均可判定且设备仍可达；`1` 任一检查失败；`2` 参数、
+配置、依赖或授权错误。
+
+真机结果见 §3.31。
+
+## 21. H28 重启等待中断注入脚本
+
+`scripts/hardware_reboot_wait_interrupt.py` 验证重启后的等待阶段网络中断
+只记失败、不重复重启。
+
+```bash
+python scripts/hardware_reboot_wait_interrupt.py --ip 192.168.1.76 \
+    --allow-reboot-wait-interrupt
+```
+
+执行内容：
+
+1. 连接真实设备，校验 aarch64、身份与全部轴断使能；任一不满足即拒绝；
+2. 记录重启前 `boot_id`、journal 启动列表与 `auth.log` 重启计数；
+3. 通过包装会话下发一次真实 `sudo reboot`；
+4. 等待阶段注入客户端网络中断（0.5s 后 `wait_until_ready()` 抛
+   `ConnectionError`），确认 `RebootService` 返回失败且只等待一次；
+5. 轮询 SSH 端口关闭，确认设备进入重启；
+6. 不重发重启；用新会话等待设备自行恢复，读取重启后的 `boot_id`、
+   journal 启动列表与架构；
+7. 以 journal 新增启动数必须为 1 判定“没有重复重启”；`auth.log` 只作
+   后备证据。
+
+安全边界：
+
+- 必须显式传 `--allow-reboot-wait-interrupt`；
+- 重启前必须完成架构、身份与断使能检查；
+- 只发送一次 `sudo reboot`，不升级、不上传、不烧写、不使能、不运动；
+- 网络中断只在客户端模拟，不修改设备网络配置；
+- 恢复后只执行只读命令（`cat`、`journalctl`、`grep`）。
+
+退出码：`0` 全部判据通过；`1` 任一检查失败；`2` 参数、配置、依赖或授权错误。
+
+真机结果见 §3.32。
+
+## 22. H29 磁盘不足注入脚本
+
+`scripts/hardware_disk_full.py` 验证控制器磁盘不足时上传失败、不进入安装。
+
+```bash
+python scripts/hardware_disk_full.py --ip 192.168.1.76 \
+    --allow-disk-full-test
+```
+
+执行内容：
+
+1. 连接真实设备，校验 aarch64 与身份；
+2. 预检 `/dev/full` 是字符设备、可写，并用 `dd` 确认写入返回
+   `No space left on device`；
+3. 确认测试脚本与设备锁都不存在；
+4. 获取设备锁，把安装器远端工作目录临时指向 `/dev`、包名改为 `full`；
+5. 用真实固件包走真实 SFTP 上传，预期内核返回 ENOSPC；
+6. 校验安装报告为 `TRANSFER_FAILED`、步骤只有 `check_package`，没有
+   `upload_script` / `run_install`；
+7. 恢复安装器模块常量、释放设备锁，复核安装日志未变化、测试脚本不存在、
+   `/dev/full` 仍在。
+
+安全边界：
+
+- 必须显式传 `--allow-disk-full-test`；
+- 不填满控制器真实分区；`/dev/full` 只丢弃写入；
+- 安装器包装器只允许清理命令，`chmod` 与安装脚本即使被意外调用也会被
+  阻断；
+- 不烧写、不使能、不重启。
+
+退出码：`0` 全部判据通过；`1` 任一检查失败；`2` 参数、配置、依赖或授权错误。
+
+真机结果见 §3.33。
+
+## 23. H30 包损坏探针
+
+`scripts/hardware_corrupt_package.py` 验证坏包在连接设备前被本地预检
+阻断，并记录 SHA256 防篡改的现有边界（与生产工具一致：只报告、不拦截）。
+
+```bash
+python scripts/hardware_corrupt_package.py --ip 192.168.1.76 \
+    --allow-package-integrity-test
+```
+
+执行内容：
+
+1. 在临时目录复制真实固件包，生成 64 bytes 的截断副本；
+2. 用只启用固件的临时配置执行真实 CLI `--check`、
+   `validate_local_resources()` 与 `run_upgrade()`；后者用 `SpyFactory`
+   记录并拒绝任何 `open()`；
+3. 重新打包并给控制器二进制追加 1 byte，生成结构合法、SHA256 已变的
+   副本，作为行为记录；
+4. 再次执行本地预检、生产 `PackageResolver` 与 `run_upgrade()`；
+5. 输出两个 SHA256 与逐项判据。
+
+安全边界：
+
+- 不连接设备：SpyFactory 记录连接尝试后立即抛错，真实设备零 I/O；
+- 不获取锁、不上传、不安装、不烧写、不重启；
+- 只读真实发布包，所有修改都写入临时副本并在结束时删除；
+- 必须显式传 `--allow-package-integrity-test`。
+
+退出码：`0` 截断坏包被本地预检阻断且未连接设备；`1` 任一检查失败；
+`2` 参数、配置、依赖或授权错误。
+
+真机结果见 §3.34。

@@ -67,7 +67,7 @@ def read_package_info(package_path: Path) -> StudioPackageInfo:
                     stage="archive",
                 )
             sizes = _read_key_file_sizes(inner_file, path)
-    except (tarfile.TarError, OSError) as exc:
+    except (tarfile.TarError, OSError, EOFError) as exc:
         raise ResourceValidationError(
             f"cannot read studio package {path}: {exc}",
             stage="archive",
@@ -143,7 +143,7 @@ def _read_key_file_sizes(inner: IO[bytes], path: Path) -> dict[str, int]:
                         stage="archive",
                     )
                 sizes[name] = member.size
-    except (tarfile.TarError, OSError) as exc:
+    except (tarfile.TarError, OSError, EOFError) as exc:
         raise ResourceValidationError(
             f"cannot read inner tar of {path}: {exc}",
             stage="archive",

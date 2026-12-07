@@ -8,7 +8,7 @@ from __future__ import annotations
 import pytest
 
 from xarm_upgrader.application.reboot_service import RebootOutcome, RebootService
-from xarm_upgrader.domain.exceptions import ConfigurationError, UpgradeCancelled
+from xarm_upgrader.domain.exceptions import ConfigurationError, RemoteCommandError, UpgradeCancelled
 from xarm_upgrader.domain.exceptions import ConnectionError as DeviceConnectionError
 
 
@@ -160,6 +160,28 @@ def test_wait_exception_is_failure_without_retry(clock: FakeClock) -> None:
 
     assert outcome.ready is False
     assert "TimeoutError" in (outcome.reason or "")
+    assert "still down" in (outcome.reason or ""), "原因文本必须保留，便于现场定位"
+    assert session.reboot_calls == 1
+
+
+def test_remote_command_error_while_rebooting_is_treated_as_a_drop(
+    clock: FakeClock,
+) -> None:
+    """H28：重启命令拿不到退出码是设备断连的预期表现，继续等待恢复。"""
+    session = FakeSession(
+        clock=clock,
+        reboot_error=RemoteCommandError(
+            "remote command did not return an exit status",
+            stage="ssh",
+        ),
+        ready=True,
+    )
+
+    outcome = _service(clock).reboot_once_and_wait(session, timeout_s=120.0)  # type: ignore[arg-type]
+
+    assert outcome.attempted is True
+    assert outcome.ready is True
+    assert outcome.connection_dropped is True
     assert session.reboot_calls == 1
 
 

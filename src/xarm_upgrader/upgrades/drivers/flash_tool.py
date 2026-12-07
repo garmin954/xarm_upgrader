@@ -650,7 +650,7 @@ def _validate_archive(archive: Path) -> None:
     try:
         with tarfile.open(archive, "r:*") as handle:
             names = set(handle.getnames())
-    except (tarfile.TarError, OSError) as exc:
+    except (tarfile.TarError, OSError, EOFError) as exc:
         raise ResourceValidationError(
             f"cannot read flash tool archive {archive}: {exc}",
             stage="flash_tool",
