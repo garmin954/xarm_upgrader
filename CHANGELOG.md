@@ -1,5 +1,55 @@
 # CHANGELOG
 
+## v1.70 — 2026-12-07
+
+主题：H25 板号 8/12 范围拒绝真机通过。
+
+### 变更
+
+- 新增 `scripts/hardware_board_scope_probe.py`：
+  - 只读连接并读取架构/身份；
+  - 用 `NoIoSession` 代理阻断 `execute_command`、`upload_file` 与
+    `read_motor_enable_states`，确保拒绝路径不会触达设备；
+  - 对 `[8]`、`[12]`、`[1, 8]` 调用生产 `ControllerFlashTool.flash()`。
+- 真机结果（XI1305 + DG1000）：
+  - 三个用例均在 `check_boards` 返回 `FLASH_PROTOCOL_FAILED`；
+  - `boards_executed=0`，远端命令/上传/电机读取均为 0；
+  - 混合 `[1, 8]` 直接拒绝，未先烧写合法板 1。
+- 新增 `tests/unit/test_hardware_board_scope_probe.py`（5 例）。
+- `docs/HARDWARE_TESTS.md §3.29` 记录结果，H25 标记 `[x]`。
+
+### 说明
+
+- 本探针只验证范围拒绝，不验证板 8/12 的实际烧写（本就不在生产范围）。
+- 未写设备、未获取锁、未重启。
+
+## v1.69 — 2026-12-07
+
+主题：H24 `flash_retry=0` 真机证据（控制器 `auth.log` 回查）。
+
+### 变更
+
+- 读取控制器 `/var/log/auth.log.1`，按本工具的 sudo 包装形式
+  `/bin/sh -c python3 .../flash.py` 统计 2026-12-04 H18 两次真实失败窗口：
+  - 16:22:35 第一次失败：仅 1 条 `flash.py 7 1 0 600`；
+  - 17:27:42 第二次失败：仅 1 条 `flash.py 7 2 0 600`；
+  - 两次失败后均无第二次调用，符合“失败板只调用一次”。
+- 对比 16:55:07–16:56:16 同板 5 次调用：命令形式为
+  `COMMAND=/usr/bin/python3 ...`，不是本工具的 `/bin/sh -c` 包装；其
+  3 软 + 2 硬序列与生产工具重试一致，来自另一个客户端，不是本工具。
+- 代码审计：`_parse_flash_retry` 与 `UpgradeContext` 强制 `flash_retry=0`；
+  `ControllerFlashTool` 每板只调用一次，失败立即 `break`；单测
+  `test_flash_never_retries` 已锁定。
+- 新增证据文件 `log/h24_authlog_20261207.txt`（不入库）。
+- `docs/HARDWARE_TESTS.md §3.28` 记录结果，H24 标记 `[x]`。
+
+### 说明
+
+- 本次没有触发新的烧写失败，也没有额外写设备；证据来自控制器已有的
+  sudo 日志。
+- 2026-12-04 失败时尚未增加逐板输出日志；命令计数与 19.1s/19.15s 的单次
+  失败时长一致。
+
 ## v1.68 — 2026-12-07
 
 主题：H21 真实 `flash.py` 输出解析真机通过。

@@ -36,8 +36,9 @@ L0 只读项可在上述 1–4 之外的普通调试环境执行，但**不得**
 **结论：XS1305 的只读路径已通过 L0；H6–H9、H12 已验证设备锁、固件/Studio
 写路径与全部跳过路径；H18 单轴与全轴 7 轴 Servo 烧写均已通过；H19 End IO、
 H20 Safe/PWR（PWR 5.5.4 异常后已应急恢复）与 H21 真实输出解析已部分通过；
-自动复检仍受重启后使能窗口影响（H11）。驱动切换、烧写失败恢复与
-`flash_retry=0` 仍未验证。**
+自动复检仍受重启后使能窗口影响（H11）。H24 已用控制器 `auth.log` 回查
+证明失败板只调用一次；H25 已在真机验证板号 8/12 在远端 I/O 前拒绝；
+驱动切换与烧写失败恢复（H22、H23）仍未验证。**
 
 ---
 
@@ -104,8 +105,8 @@ H12 已用 `scripts/hardware_all_skipped.py` 在 `192.168.1.76` 验证：六项�
 | H21 | [x] | 真实输出解析（stdout/stderr、`SINGLE_SUCCEED_FLAG`） | `upgrades/drivers/flash_tool.py`、`scripts/hardware_flash_output_probe.py` | 退出码 0 但标记 F 仍判失败。2026-12-07 真机空 servo 列表探针：exit 0 + `ALL_SUCCEED_FLAG:F` → 判失败；归档真实成功输出 T + SINGLE T 判成功（§3.27） |
 | H22 | [ ] | 驱动切换：kill → `rmmod` → `insmod` → `chmod` | 归档内 `flash.py`（客户端只调用） | `.ko` 成功加载；服务按预期停止/恢复 |
 | H23 | [ ] | 烧写失败后的现场与人工恢复 | `flash_tool.py`、`docs/DRIVER_FLASH.md §9.2` | 2026-12-04 已确认流程：失败即停、不烧剩余关节；操作员手动重启控制器恢复驱动/服务；仍不行则硬重启，最后汇总失败板卡。**流程已确认，失败场景未实际触发** |
-| H24 | [ ] | `flash_retry=0`：失败不自动重试 | `flash_tool.py` | 失败板只调用一次 |
-| H25 | [ ] | 板号 8/12 不在范围 | `flash_tool.py` | 请求被拒绝且不执行命令 |
+| H24 | [x] | `flash_retry=0`：失败不自动重试 | `flash_tool.py`、`config/loader.py`、`domain/models/upgrade.py` | 失败板只调用一次。2026-12-07 回查控制器 `auth.log.1`：2026-12-04 两次全轴失败窗口内，本工具各只下发 1 条 `flash.py` 命令；配置/上下文强制 `flash_retry=0`，失败即 `break`（§3.28） |
+| H25 | [x] | 板号 8/12 不在范围 | `flash_tool.py`、`scripts/hardware_board_scope_probe.py` | 请求被拒绝且不执行命令。2026-12-07 真机探针：板 8、板 12、混合 [1,8] 均在 `check_boards` 拒绝，`FLASH_PROTOCOL_FAILED`；远端命令/上传/电机读取均为 0（§3.29） |
 
 H23 的失败恢复流程已于 2026-12-04 确认（失败即停、操作员手动重启控制器、
 仍不行再硬重启），不再阻塞写路径；但**不主动注入烧写失败**，失败场景本身
@@ -160,7 +161,7 @@ Studio 中断使能、保持 state 0，不要按急停（急停 state 4 会让
 | 阻塞 | 影响 |
 |---|---|
 | 失败场景未实际触发 | H23；驱动烧写失败后的恢复步骤已确认但未演练 |
-| 驱动烧写未验证 | H22–H25；H18/H19/H20 已部分通过，H21 已用真实输出探针覆盖；H23 流程已确认但失败场景未演练 |
+| 驱动烧写未验证 | H22、H23；H18/H19/H20 已部分通过，H21 已用真实输出探针覆盖，H24 已用 `auth.log` 回查，H25 已验证板号拒绝；H23 流程已确认但失败场景未演练 |
 | XS1305 完成 L0、H6–H9 | H39 与其余升级写路径 |
 | 无 V1.x 末端板 | H19、H40 |
 
@@ -1000,6 +1001,93 @@ F 停止（1）：
 后续动作：无需补测；若平台提供 YModem 失败原始输出，可追加回放样本。
 ```
 
+### 3.28 2026-12-07 H24 `flash_retry=0` 真机证据（auth.log 回查）
+
+```text
+日期 / 执行人：2026-12-07 / 项目负责人
+设备：XI1305（SN XI130504F56A13，6 轴）+ DG1000
+环境：192.168.1.76 / 读取控制器 /var/log/auth.log.1（2026-12-04 轮转）
+执行项：H24 失败板是否只调用一次
+方法：不回烧设备；只回查 2026-12-04 H18 全轴两次真实失败时间窗内的
+      sudo 命令记录，并按本工具的 sudo 包装形式（/bin/sh -c）筛选。
+结果：H24 通过
+
+证据：
+- 第一次全轴失败窗口（2026-12-04 16:22:35，ALL_SUCCEED_FLAG:F）：
+    Dec  4 16:22:35 ... COMMAND=/bin/sh -c python3 \
+      /home/uf/joint_lite6_flash_tool/flash.py 7 1 0 600
+  同窗口内该板命令计数 = 1；失败后没有第二次调用。
+- 第二次全轴失败窗口（2026-12-04 17:27:42，ALL_SUCCEED_FLAG:F）：
+    Dec  4 17:27:42 ... COMMAND=/bin/sh -c python3 \
+      /home/uf/joint_lite6_flash_tool/flash.py 7 2 0 600
+  同窗口内该板命令计数 = 1；失败后没有第二次调用。
+- 对比：16:55:07–16:56:16 同一板 7 1 出现 5 次调用
+  （第 3/4 参数依次为 0,0,0,1,1），命令形式为
+  COMMAND=/usr/bin/python3 ...，不是本工具的 /bin/sh -c 包装；该 3 软 +
+  2 硬序列与生产工具的 5 次重试一致，来自另一个客户端，不是本工具行为。
+- 代码审计：
+  - config/loader.py 的 _parse_flash_retry 只接受 0；
+  - UpgradeContext 构造函数拒绝 flash_retry != 0；
+  - ControllerFlashTool.flash 对每块板只调用一次 _flash_one，失败立即
+    break，没有重试循环；
+  - 单测 test_flash_never_retries 与
+    test_first_board_failure_stops_remaining_boards 锁定该行为。
+
+偏差与风险：
+- auth.log 只能证明 sudo 命令调用次数；本工具一条 flash.py 命令只带一个
+  板号，因此“一次命令”等于“一次板级调用”。
+- 2026-12-04 失败时尚未增加逐板输出日志，但命令计数与 19.1s/19.15s 的
+  单次失败时长一致。
+- 本次未触发新的烧写失败；没有额外写设备。
+
+原始证据：log/h24_authlog_20261207.txt
+后续动作：无需补测。
+```
+
+### 3.29 2026-12-07 H25 板号 8/12 范围拒绝
+
+```text
+日期 / 执行人：2026-12-07 / 项目负责人
+设备：XI1305（SN XI130504F56A13，6 轴）+ DG1000（SN DG100022050L01）
+环境：192.168.1.76 / 只读身份读取
+执行项：H25 板号 8（FT）与 12（基板）必须被拒绝且不执行命令
+命令：
+  python scripts/hardware_board_scope_probe.py --ip 192.168.1.76 \
+      --allow-scope-probe --json
+结果：通过
+
+安全边界：
+- 只连接并读取架构/身份；不获取设备锁、不上传、不烧写、不使能、不重启；
+- ControllerFlashTool 的会话被 NoIoSession 代理包住：
+  execute_command / upload_file / read_motor_enable_states 一旦被调用就
+  立即抛错，因此不会触达设备；
+- writes_performed=false。
+
+结果：
+- 板号 [8]：
+    failure_step=check_boards
+    error_code=FLASH_PROTOCOL_FAILED
+    reason="unsupported board ids: [8]; board 8 (FT) and 12 (base) are
+            outside the current production scope"
+    boards_executed=0；remote_commands=[]；uploads=[]；
+    motor_enable_reads=0
+- 板号 [12]：同上，reason 中为 [12]
+- 混合 [1, 8]：在 check_boards 直接拒绝，未先烧写合法的板 1
+- 三个用例的 no_remote_io 均为 true
+
+说明：
+- 拒绝发生在上传烧写工具、上传 BIN、读取电机使能状态之前；
+- 板号 1-7、9、10、11 的允许集合不受影响。
+
+偏差与风险：
+- 本探针不验证板号 8/12 的实际烧写行为（本就不在生产范围）；
+- 依赖源码中的 ITEM_BY_BOARD / REMOTE_BIN_BY_BOARD 白名单；若生产范围
+  变化，必须同时更新白名单与文档。
+
+原始报告：log/h25_scope_20261207.out
+后续动作：无需补测。
+```
+
 ## 4. 判定原则
 
 - 任一写操作前，设备身份、SN、机型、控制器型号、架构、版本和包校验必须全部完成；
@@ -1520,3 +1608,32 @@ python scripts/hardware_flash_output_probe.py --ip 192.168.1.76 \
 配置或依赖错误。
 
 真机结果见 §3.27。
+
+## 18. H25 板号范围探针
+
+`scripts/hardware_board_scope_probe.py` 验证板号 8/12 在远端 I/O 之前被
+`ControllerFlashTool` 拒绝。
+
+```bash
+python scripts/hardware_board_scope_probe.py --ip 192.168.1.76 \
+    --allow-scope-probe --json
+```
+
+执行内容：
+
+1. 只读连接，读取架构与身份；
+2. 用 `NoIoSession` 代理包住真实会话，阻断 `execute_command`、
+   `upload_file` 与 `read_motor_enable_states`；
+3. 对 `[8]`、`[12]`、`[1, 8]` 分别调用生产 `ControllerFlashTool.flash()`；
+4. 要求每个用例在 `check_boards` 返回 `FLASH_PROTOCOL_FAILED`，且远端
+   命令、上传、电机读取次数均为 0。
+
+安全边界：
+
+- 不获取设备锁、不上传、不烧写、不使能、不重启；
+- 缺少 `--allow-scope-probe` 时返回 `2`，不连接设备。
+
+退出码：`0` 全部拒绝且零远端 I/O；`1` 连接/读取或拒绝行为不符；`2`
+参数、配置或依赖错误。
+
+真机结果见 §3.29。
