@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
 
+from xarm_upgrader.domain.enums.device import ArmModel
 from xarm_upgrader.domain.enums.modules import UpgradeItemType
 from xarm_upgrader.domain.exceptions import ConfigurationError
 from xarm_upgrader.domain.models.version import Version
@@ -24,6 +25,9 @@ class CommonConfig:
     retry: int
     flash_retry: int
     log_dir: Path
+    #: 临时允许进入升级流程的额外 1305 机型；默认空，正式组合仍是
+    #: XS1305 + DG1000。只放宽机型门禁，不跳过 SN/控制器/架构校验。
+    allow_arm_models: frozenset[ArmModel] = frozenset()
 
 
 @dataclass(frozen=True, slots=True)

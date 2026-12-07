@@ -15,6 +15,7 @@ from xarm_upgrader.config.models import (
     VersionsConfig,
     make_targets,
 )
+from xarm_upgrader.domain.enums.device import ArmModel
 from xarm_upgrader.domain.enums.modules import UpgradeItemType
 from xarm_upgrader.domain.exceptions import (
     ConfigurationError,
@@ -22,6 +23,7 @@ from xarm_upgrader.domain.exceptions import (
     VersionParseError,
 )
 from xarm_upgrader.domain.models.version import Version
+from xarm_upgrader.domain.policies.identity import RECOGNIZED_ARM_MODELS
 from xarm_upgrader.domain.policies.ordering import canonical_order
 from xarm_upgrader.utils.paths import resolve_within
 
@@ -36,7 +38,10 @@ _COMMON_KEYS = {
     "retry",
     "flash_retry",
     "log_dir",
+    "allow_arm_models",
 }
+#: 必填键；``allow_arm_models`` 是可选的安全例外，缺省为空。
+_COMMON_REQUIRED_KEYS = _COMMON_KEYS - {"allow_arm_models"}
 _PATHS_KEYS = {"package_root", "flash_tool_dir"}
 _SSH_KEYS = {"port", "username"}
 _SSH_FORBIDDEN_KEYS = {"password", "passwd", "pwd", "secret", "token", "private_key"}
@@ -157,7 +162,7 @@ def _validate_keys(
 
 
 def _load_common(parser: configparser.ConfigParser, root: Path) -> CommonConfig:
-    _validate_keys(parser, "common", _COMMON_KEYS, _COMMON_KEYS)
+    _validate_keys(parser, "common", _COMMON_REQUIRED_KEYS, _COMMON_KEYS)
     section = parser["common"]
     enabled_items = _parse_items(section["items"])
     return CommonConfig(
@@ -181,7 +186,40 @@ def _load_common(parser: configparser.ConfigParser, root: Path) -> CommonConfig:
         retry=_parse_int(section["retry"], "common.retry", minimum=0, maximum=3),
         flash_retry=_parse_flash_retry(section["flash_retry"]),
         log_dir=_resolve_config_path(root, section["log_dir"], "common.log_dir"),
+        allow_arm_models=parse_allow_arm_models(section.get("allow_arm_models", "")),
     )
+
+
+def parse_allow_arm_models(values: str | Iterable[str]) -> frozenset[ArmModel]:
+    """解析临时允许的机型列表（逗号分隔或可迭代值）。
+
+    只接受本项目已识别的 1305 机型（XF1305/XI1305/XS1305）。该设置只放宽
+    ``ensure_upgrade_supported`` 的机型门禁；SN、控制器、架构、版本和包校验
+    仍然执行。默认空集合，正式组合仍是 XS1305 + DG1000。
+    """
+    tokens = values.split(",") if isinstance(values, str) else list(values)
+    models: set[ArmModel] = set()
+    for token in tokens:
+        cleaned = token.strip().upper()
+        if not cleaned:
+            continue
+        try:
+            model = ArmModel(cleaned)
+        except ValueError as exc:
+            allowed = ", ".join(sorted(item.value for item in RECOGNIZED_ARM_MODELS))
+            raise ConfigurationError(
+                f"unknown arm model {cleaned!r} in allow_arm_models; allowed: {allowed}",
+                stage="configuration",
+                cause=exc,
+            ) from exc
+        if model not in RECOGNIZED_ARM_MODELS:
+            allowed = ", ".join(sorted(item.value for item in RECOGNIZED_ARM_MODELS))
+            raise ConfigurationError(
+                f"arm model {cleaned!r} is not supported in allow_arm_models; allowed: {allowed}",
+                stage="configuration",
+            )
+        models.add(model)
+    return frozenset(models)
 
 
 def _load_paths(parser: configparser.ConfigParser, root: Path) -> PathsConfig:

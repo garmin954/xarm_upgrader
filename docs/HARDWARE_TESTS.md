@@ -1192,3 +1192,40 @@ python scripts/hardware_pwr_recovery.py \
 配置、包校验或授权错误（未执行烧写）。
 
 本次使用记录见 §3.21。
+
+## 16. XI1305 临时兼容（allow_arm_models）
+
+2026-12-07 实机以 **XI1305 / 6 轴**出现（SN `XI130504F56A13`，
+`axis=6`、`device_type=6`）。正常升级门禁只允许 `XS1305 + DG1000`，因此
+`hardware_smoke --plan` 在 `build_plan` 阶段返回
+`DEVICE_IDENTITY_INVALID`。为临时测试增加的兼容方式：
+
+```ini
+[common]
+allow_arm_models = XI1305
+```
+
+或 CLI：
+
+```bash
+xarm-upgrader --config <配置> --allow-arm-model XI1305
+python scripts/hardware_smoke.py --ip 192.168.1.76 --plan --allow-arm-model XI1305
+```
+
+范围与边界：
+
+- 只放宽 `ensure_upgrade_supported()` 的机型门禁；SN 格式/代际、SN→轴数
+  交叉校验、控制器 SN/型号、架构、版本、包、跨 major 与设备锁全部保留；
+- 计划 `warnings` 记录：`arm model XI1305 is allowed by explicit
+  allow_arm_models; official support remains XS1305 + DG1000`；
+- 默认不启用；`allow_arm_models` 只接受已识别的 1305 机型；
+- **XI1305 仍未完成任何真机写路径验收**，不得标记为正式支持。
+
+2026-12-07 只读验证（零写入）：
+
+- `hardware_smoke --plan --allow-arm-model XI1305` 通过；
+- 计划：firmware SKIPPED、studio READY、servo SKIPPED、end_io SKIPPED、
+  safe READY、pwr SKIPPED；
+- H18 全轴预览：`servo READY 5.0.19 → 5.0.18`，
+  `axes_to_flash=[1,2,3,4,5,6]`，证明按 6 轴处理；
+- 未执行任何锁、上传、烧写或重启。

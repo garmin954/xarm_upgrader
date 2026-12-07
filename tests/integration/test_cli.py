@@ -7,6 +7,8 @@ from pathlib import Path
 import pytest
 
 from xarm_upgrader.cli import main
+from xarm_upgrader.domain.enums.device import ArmModel
+from xarm_upgrader.domain.models.results import BatchResult
 
 
 def test_help_exits_zero(capsys: pytest.CaptureFixture[str]) -> None:
@@ -98,6 +100,53 @@ def test_check_does_not_duplicate_resource_warnings(
     assert main(["--check", "--config", str(config_file)]) == 0
     output = capsys.readouterr().out
     assert output.count("servo candidates") == 1
+
+
+def test_allow_arm_model_merges_into_config(
+    config_file: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    captured: dict[str, object] = {}
+
+    def fake_run_upgrade(**kwargs: object) -> BatchResult:
+        captured.update(kwargs)
+        return BatchResult(devices=(), cancelled=False)
+
+    monkeypatch.setattr("xarm_upgrader.cli.run_upgrade", fake_run_upgrade)
+    (config_file.parent / "log").mkdir(exist_ok=True)
+
+    code = main(
+        [
+            "--config",
+            str(config_file),
+            "--ip",
+            "192.168.1.76",
+            "--allow-arm-model",
+            "XI1305",
+        ]
+    )
+
+    assert code == 0
+    config = captured["config"]
+    assert config.common.allow_arm_models == frozenset({ArmModel.XI1305})  # type: ignore[attr-defined]
+
+
+def test_invalid_allow_arm_model_returns_2(
+    config_file: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    code = main(
+        [
+            "--check",
+            "--config",
+            str(config_file),
+            "--allow-arm-model",
+            "XI9999",
+        ]
+    )
+
+    assert code == 2
+    assert "CONFIGURATION_INVALID" in capsys.readouterr().err
 
 
 def test_run_reports_the_batch_result_and_exit_code(

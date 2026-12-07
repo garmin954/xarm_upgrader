@@ -180,6 +180,35 @@ def test_build_plan_blocks_arm_models_other_than_xs1305(
         PreflightService().build_plan(session, _request(app_config))
 
 
+def test_build_plan_allows_explicit_extra_arm_model(
+    resource_tree: Path,
+    app_config: AppConfig,
+) -> None:
+    """显式 allow_arm_models 可放行 XI1305，并在计划里留下警告。"""
+    del resource_tree
+    common = dataclasses.replace(
+        app_config.common,
+        enabled_items=(UpgradeItemType.END_IO,),
+        allow_arm_models=frozenset({ArmModel.XI1305}),
+    )
+    config = dataclasses.replace(app_config, common=common)
+    identity = _device(
+        arm_sn="XI130512345678",
+        arm_model=ArmModel.XI1305,
+        axis_count=6,
+        device_type=6,
+    )
+    session = _session(
+        DeviceVersions(end_io=Version.parse("3.1.6")),
+        identity=identity,
+    )
+
+    plan = PreflightService().build_plan(session, _request(config))
+
+    assert plan.item_for(UpgradeItemType.END_IO).state is ModuleState.READY
+    assert any("allow_arm_models" in warning for warning in plan.warnings)
+
+
 def test_skipped_module_does_not_need_a_package(
     resource_tree: Path,
     app_config: AppConfig,

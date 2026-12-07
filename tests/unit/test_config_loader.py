@@ -8,6 +8,7 @@ import pytest
 
 from tests.support import BASE_CONFIG
 from xarm_upgrader.config.loader import load_config
+from xarm_upgrader.domain.enums.device import ArmModel
 from xarm_upgrader.domain.enums.modules import UpgradeItemType
 from xarm_upgrader.domain.exceptions import ConfigurationError
 
@@ -34,6 +35,31 @@ def test_unknown_common_key_rejected(tmp_path: Path) -> None:
     text = BASE_CONFIG.replace("retry = 1", "retry = 1\nsurprise = yes")
     path = _write(tmp_path, text)
     with pytest.raises(ConfigurationError):
+        load_config(path)
+
+
+def test_allow_arm_models_defaults_to_empty(config_file: Path) -> None:
+    assert load_config(config_file).common.allow_arm_models == frozenset()
+
+
+def test_allow_arm_models_parses_recognized_models(tmp_path: Path) -> None:
+    text = BASE_CONFIG.replace(
+        "flash_retry = 0",
+        "flash_retry = 0\nallow_arm_models = XI1305, xf1305",
+    )
+    config = load_config(_write(tmp_path, text))
+
+    assert config.common.allow_arm_models == frozenset({ArmModel.XI1305, ArmModel.XF1305})
+
+
+def test_unknown_allow_arm_model_rejected(tmp_path: Path) -> None:
+    text = BASE_CONFIG.replace(
+        "flash_retry = 0",
+        "flash_retry = 0\nallow_arm_models = XI9999",
+    )
+    path = _write(tmp_path, text)
+
+    with pytest.raises(ConfigurationError, match="unknown arm model"):
         load_config(path)
 
 

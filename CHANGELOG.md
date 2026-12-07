@@ -1,5 +1,31 @@
 # CHANGELOG
 
+## v1.60 — 2026-12-07
+
+主题：XI1305 临时兼容（只放宽机型门禁）。
+
+### 变更
+
+- 新增可选配置 `[common] allow_arm_models`，默认空；只接受已识别的
+  1305 机型（XF1305/XI1305/XS1305）。
+- 新增 CLI `--allow-arm-model MODEL`（可重复），与配置中的值叠加；
+  `scripts/hardware_smoke.py` 增加同名参数。
+- `ensure_upgrade_supported()` 增加 `allowed_arm_models` 参数：只放宽
+  机型门禁；SN 格式/代际、SN→轴数交叉校验、控制器 SN/型号、架构、六类
+  版本、包唯一匹配与 SHA256、跨 major、设备锁全部保留。
+- `PreflightService` 在计划 `warnings` 中记录临时例外。
+- 测试配置 `configs/*.ini` 增加 `allow_arm_models = XI1305`（本地文件）。
+- 新增单元/集成测试：配置解析、身份门禁、计划 warning、CLI 合并与非法值。
+
+### 验证结果
+
+- 实机以 XI1305 / 6 轴出现：SN `XI130504F56A13`、`axis=6`、
+  `device_type=6`。
+- `hardware_smoke --plan --allow-arm-model XI1305` 通过；计划 warning 正确。
+- H18 预览：`servo READY 5.0.19 → 5.0.18`，`axes_to_flash=[1..6]`。
+- 未执行任何锁、上传、烧写或重启；XI1305 仍未完成真机写路径验收，
+  正式支持仍是 XS1305 + DG1000。
+
 ## v1.59 — 2026-12-07
 
 主题：PWR 应急恢复烧写（项目负责人明确授权的低层路径）。

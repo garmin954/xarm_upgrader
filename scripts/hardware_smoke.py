@@ -26,12 +26,16 @@ import json
 import sys
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Protocol
 
 from xarm_upgrader.application.models import BatchRequest
 from xarm_upgrader.application.preflight_service import PreflightService
-from xarm_upgrader.config.loader import DEFAULT_CONFIG_PATH, load_config
+from xarm_upgrader.config.loader import (
+    DEFAULT_CONFIG_PATH,
+    load_config,
+    parse_allow_arm_models,
+)
 from xarm_upgrader.config.models import AppConfig
 from xarm_upgrader.devices.device_factory import Dg1000DeviceFactory
 from xarm_upgrader.domain.exceptions import UpgradeError
@@ -369,10 +373,25 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Studio 严格读取失败也计入退出码",
     )
+    parser.add_argument(
+        "--allow-arm-model",
+        action="append",
+        metavar="MODEL",
+        help="临时允许额外 1305 机型参与计划（例如 XI1305）；只影响 --plan",
+    )
     args = parser.parse_args(argv)
 
     try:
         config = load_config(args.config)
+        if args.allow_arm_model:
+            config = replace(
+                config,
+                common=replace(
+                    config.common,
+                    allow_arm_models=config.common.allow_arm_models
+                    | parse_allow_arm_models(args.allow_arm_model),
+                ),
+            )
     except UpgradeError as exc:
         print(f"error: [{exc.code.value}] {exc}", file=sys.stderr)
         return 2

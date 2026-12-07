@@ -157,3 +157,34 @@ def test_upgrade_gate_rejects_other_1305_arm_models(
     assert validate_device_identity(device) is device
     with pytest.raises(DeviceIdentityError, match=r"only XS1305 \+ DG1000"):
         ensure_upgrade_supported(device)
+
+
+def test_upgrade_gate_accepts_explicitly_allowed_extra_model() -> None:
+    """``allow_arm_models`` 是显式临时例外，只放宽机型这一项。"""
+    device = _device(
+        arm_sn="XI130512345678",
+        arm_model=ArmModel.XI1305,
+        axis_count=6,
+    )
+
+    assert (
+        ensure_upgrade_supported(
+            device,
+            allowed_arm_models=frozenset({ArmModel.XI1305}),
+        )
+        is device
+    )
+
+
+def test_upgrade_gate_extra_model_does_not_allow_other_models() -> None:
+    device = _device(
+        arm_sn="XF130512345678",
+        arm_model=ArmModel.XF1305,
+        axis_count=5,
+    )
+
+    with pytest.raises(DeviceIdentityError, match="allowed by this configuration"):
+        ensure_upgrade_supported(
+            device,
+            allowed_arm_models=frozenset({ArmModel.XI1305}),
+        )

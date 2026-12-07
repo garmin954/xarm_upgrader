@@ -24,7 +24,10 @@ from xarm_upgrader.domain.exceptions import (
 from xarm_upgrader.domain.models.device import DeviceInfo, DeviceVersions
 from xarm_upgrader.domain.models.upgrade import UpgradeItem, UpgradePlan
 from xarm_upgrader.domain.models.version import Version
-from xarm_upgrader.domain.policies.identity import ensure_upgrade_supported
+from xarm_upgrader.domain.policies.identity import (
+    SUPPORTED_UPGRADE_ARM_MODEL,
+    ensure_upgrade_supported,
+)
 from xarm_upgrader.domain.policies.ordering import canonical_order
 from xarm_upgrader.domain.policies.version_policy import assess_version
 from xarm_upgrader.domain.ports import DeviceSession
@@ -165,7 +168,20 @@ class PreflightService:
         )
         # 识别与可升级分离：XF1305/XI1305 仍可读出身份供诊断，但只有
         # XS1305 + DG1000 允许继续读取版本、解析包并进入写操作。
-        ensure_upgrade_supported(device)
+        # ``allow_arm_models`` 是显式的临时测试例外，必须写入 warnings。
+        ensure_upgrade_supported(
+            device,
+            allowed_arm_models=config.common.allow_arm_models,
+        )
+        warnings: list[str] = []
+        if (
+            device.arm_model is not SUPPORTED_UPGRADE_ARM_MODEL
+            and device.arm_model in config.common.allow_arm_models
+        ):
+            warnings.append(
+                f"arm model {device.arm_model.value} is allowed by explicit "
+                "allow_arm_models; official support remains XS1305 + DG1000"
+            )
         versions = session.read_versions()
 
         resolver = PackageResolver()
@@ -191,6 +207,7 @@ class PreflightService:
             items=tuple(items),
             versions=versions,
             requires_reboot=requires_reboot,
+            warnings=tuple(warnings),
             notes=tuple(notes),
         )
 

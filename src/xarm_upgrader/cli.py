@@ -5,13 +5,18 @@ from __future__ import annotations
 import argparse
 import sys
 from collections.abc import Sequence
+from dataclasses import replace
 
 from xarm_upgrader._version import __version__
 from xarm_upgrader.api import run_upgrade
 from xarm_upgrader.application.cancellation_service import CancellationService
 from xarm_upgrader.application.preflight_service import PreflightService
 from xarm_upgrader.config.ips import normalize_ip, parse_ip_file
-from xarm_upgrader.config.loader import DEFAULT_CONFIG_PATH, load_config
+from xarm_upgrader.config.loader import (
+    DEFAULT_CONFIG_PATH,
+    load_config,
+    parse_allow_arm_models,
+)
 from xarm_upgrader.config.models import AppConfig
 from xarm_upgrader.domain.exceptions import UpgradeError
 from xarm_upgrader.domain.models.results import BatchResult, ModuleResult
@@ -56,6 +61,15 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="PATH",
         help="file containing one IPv4 address per line",
     )
+    parser.add_argument(
+        "--allow-arm-model",
+        action="append",
+        metavar="MODEL",
+        help=(
+            "temporarily allow an extra 1305 arm model for upgrade (e.g. XI1305); "
+            "official support remains XS1305 + DG1000"
+        ),
+    )
     return parser
 
 
@@ -65,6 +79,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         config = load_config(args.config)
+        if args.allow_arm_model:
+            extra_models = parse_allow_arm_models(args.allow_arm_model)
+            config = replace(
+                config,
+                common=replace(
+                    config.common,
+                    allow_arm_models=config.common.allow_arm_models | extra_models,
+                ),
+            )
         if args.check:
             return _run_check(config, args.ip, args.ip_file)
         configure_logging(config.common.log_dir)
