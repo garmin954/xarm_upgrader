@@ -1,5 +1,87 @@
 # CHANGELOG
 
+## v1.68 — 2026-12-07
+
+主题：H21 真实 `flash.py` 输出解析真机通过。
+
+### 变更
+
+- 新增 `evaluate_flash_output()` 与 `FlashOutputVerdict`，把“退出码 + 
+  `ALL_SUCCEED_FLAG` + `SINGLE_SUCCEED_FLAG`”判定从 `_flash_one()` 抽成
+  可用真实输出回放的纯函数；`ControllerFlashTool` 行为不变。
+- 新增 `scripts/hardware_flash_output_probe.py`：
+  - 只读连接，校验架构与身份；
+  - 确认远端 `flash.py` 已存在，不自动上传；
+  - 执行真实 `flash_joint_firmware(<axis>, [])`：空 servo 列表路径在驱动
+    切换前返回 False，不 kill、不 rmmod/insmod、不打开串口、不烧写、不重启；
+  - `logging.basicConfig(level=logging.INFO)` 让 `finally` 的
+    `ALL_SUCCEED_FLAG:F` 写入 stderr；
+  - 需要 `--allow-output-probe` 才执行。
+- 真机结果（XI1305 + DG1000）：`exit_status=0`、`flag=F`、
+  `judged_succeeded=false`、`FLASH_PROTOCOL_FAILED`，满足“退出码 0 但标记 F
+  仍判失败”。
+- 真实成功输出回放：H18 axis 1 与 PWR recovery 的归档 `output_tail`
+  （`ALL_SUCCEED_FLAG:T`、`SINGLE_SUCCEED_FLAG:T,1`）判定成功；样本固化在
+  `tests/fixtures/flash_output/`。
+- 新增 `tests/unit/test_flash_output_judgement.py`（6 例）与
+  `tests/unit/test_hardware_flash_output_probe.py`（8 例）。
+- `docs/HARDWARE_TESTS.md §3.27` 记录结果，H21 标记 `[x]`。
+
+### 说明
+
+- 本次 F 来自真实 `flash.py` 的空 servo 列表失败路径，不是 YModem 烧写
+  失败；2026-12-04 两次真实 YModem 失败同样是退出码 0 + F 并被判 FAILED，
+  但当时未保留逐板原始输出。
+- `ALL_SUCCEED_FLAG:T` 仍只表示 YModem 完成，不证明版本正确。
+
+## v1.67 — 2026-12-07
+
+主题：H17 真实并发锁冲突真机通过。
+
+### 变更
+
+- 两个独立 OS 进程争抢同一把设备锁：
+  - A（client_id=`h17-holder`）持锁 6s；
+  - B（client_id=`h17-contender`）加锁得到 `DEVICE_BUSY`（FOREIGN）；
+  - B 未删除/覆盖锁，锁内 client_id 仍为 A；
+  - A 主动释放后锁为 `LOCK_ABSENT`。
+- 同 client_id、PID 存活返回 HELD 的路径由 H6 lock smoke 覆盖。
+- `docs/HARDWARE_TESTS.md §3.26` 记录结果，H17 标记 `[x]`。
+
+## v1.66 — 2026-12-07
+
+主题：H16 退出码与汇总真机通过。
+
+### 变更
+
+- 无需升级：`NO_UPGRADE_REQUIRED`，1/1 成功，退出码 0。
+- 阻断：无 `allow_arm_models` 时 `BLOCKED [DEVICE_IDENTITY_INVALID]`，退出码 1。
+- 失败：不可达 IP `FAILED [CONNECTION_FAILED]`，退出码 1。
+- 配置错误：不存在的配置文件 `CONFIGURATION_INVALID`，退出码 2。
+- 资源错误：缺失 `package_root` 的 `--check` 返回 `RESOURCE_INVALID`，退出码 2。
+- 停止：沿用 H13 三轮取消的 `STOPPED`，退出码 1。
+- CLI 汇总输出批次成功数、设备状态、逐模块状态、错误码与 warnings。
+- `docs/HARDWARE_TESTS.md §3.25` 记录结果，H16 标记 `[x]`。
+
+### 说明
+
+- 本轮未执行新的写升级；成功升级的 0 由 `exit_code_for_batch` 单测与既有
+  H7/H8/H18–H20 的生产 `run_upgrade` 成功记录覆盖。
+
+## v1.65 — 2026-12-07
+
+主题：H15 重跑语义真机通过。
+
+### 变更
+
+- 连续两次独立 CLI 重跑，每次都重新连接、重新识别身份、重新读取六类版本、
+  重新生成计划；六项全部 `SKIPPED`，`NO_UPGRADE_REQUIRED`，各 1.2s，退出码 0。
+- 两次均未获取设备锁、未写设备、未重启；`api.run_upgrade()` 不读取任何历史
+  状态，每次新建 BatchManager 与会话。
+- H13 部分状态重跑也证明按实时版本跳过（studio 2.8.2 skip、safe 5.6.14→
+  5.6.15），没有沿用旧计划。
+- `docs/HARDWARE_TESTS.md §3.24` 记录结果，H15 标记 `[x]`。
+
 ## v1.64 — 2026-12-07
 
 主题：H14 单台机械臂下的失败隔离验证。

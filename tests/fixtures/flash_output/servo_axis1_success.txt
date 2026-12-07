@@ -1,0 +1,20 @@
+2026-12-04 16:12:52,086 - INFO - [YMODEM] send packet-118, length=1029
+2026-12-04 16:12:52,096 - INFO - [YMODEM] recv ACK, b'\x06'
+2026-12-04 16:12:52,106 - INFO - [YMODEM] send packet-119, length=1029
+2026-12-04 16:12:52,117 - INFO - [YMODEM] recv ACK, b'\x06'
+2026-12-04 16:12:52,126 - INFO - [YMODEM] send packet-120, length=1029
+2026-12-04 16:12:52,137 - INFO - [YMODEM] recv ACK, b'\x06'
+2026-12-04 16:12:52,137 - INFO - [YMODEM] send: at EOF
+2026-12-04 16:12:52,137 - INFO - [YMODEM] send EOT
+2026-12-04 16:12:52,138 - INFO - [YMODEM] recv ACK, b'\x06'
+2026-12-04 16:12:52,140 - INFO - [YMODEM] Transmission successful (ACK received)
+2026-12-04 16:12:52,140 - INFO - read_all: 
+ Programming Completed Successfully!
+--------------------------
+2026-12-04 16:12:52,641 - INFO - send restart cmd, ret=True
+2026-12-04 16:12:52,644 - INFO - [JointUpgrade] upgrade success, servo_id=1, error_code=1
+2026-12-04 16:12:52,645 - INFO - [JointUpgrade][Multi][Servo-1] upgrade finish, ret=True
+2026-12-04 16:12:52,645 - INFO - [JointUpgrade] SINGLE_SUCCEED_FLAG:T,1,
+2026-12-04 16:12:53,647 - INFO - [JointUpgrade][Multi] multi upgrade finish, success=True
+2026-12-04 16:12:53,647 - INFO - [JointUpgrade] joint upgrade thread over
+2026-12-04 16:12:53,648 - INFO - [JointUpgrade] ALL_SUCCEED_FLAG:T

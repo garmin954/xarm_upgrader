@@ -1,0 +1,20 @@
+2026-12-07 10:42:23,729 - INFO - [YMODEM] recv ACK, b'\x06'
+2026-12-07 10:42:23,739 - INFO - [YMODEM] send packet-61, length=1029
+2026-12-07 10:42:23,760 - INFO - [YMODEM] recv ACK, b'\x06'
+2026-12-07 10:42:23,761 - INFO - [YMODEM] send: at EOF
+2026-12-07 10:42:23,761 - INFO - [YMODEM] send EOT
+2026-12-07 10:42:23,761 - INFO - [YMODEM] recv ACK, b'\x06'
+2026-12-07 10:42:23,764 - INFO - [YMODEM] Transmission successful (ACK received)
+2026-12-07 10:42:23,764 - INFO - read_all: 
+ Programming
+2026-12-07 10:42:24,265 - INFO - send restart cmd, ret=True
+2026-12-07 10:42:24,268 - INFO - [JointUpgrade] upgrade success, servo_id=1, error_code=1
+2026-12-07 10:42:24,268 - INFO - [JointUpgrade][Multi][PWR] upgrade finish, ret=True
+2026-12-07 10:42:24,268 - INFO - [JointUpgrade] SINGLE_SUCCEED_FLAG:T,1,
+2026-12-07 10:42:25,270 - INFO - [JointUpgrade][Multi] multi upgrade finish, success=True
+2026-12-07 10:42:25,270 - INFO - [JointUpgrade] Waiting 2 seconds before sending reset commands...
+2026-12-07 10:42:29,271 - INFO - [JointUpgrade] Send reset cmd for s_id=10 (SafeBoard), ret=9
+2026-12-07 10:42:29,273 - INFO - [JointUpgrade] Send reset cmd for s_id=11 (PowerControlBoard), ret=9
+2026-12-07 10:42:29,273 - INFO - [JointUpgrade] Reset commands sent to both s_id=10 and s_id=11
+2026-12-07 10:42:33,277 - INFO - [JointUpgrade] joint upgrade thread over
+2026-12-07 10:42:33,278 - INFO - [JointUpgrade] ALL_SUCCEED_FLAG:T

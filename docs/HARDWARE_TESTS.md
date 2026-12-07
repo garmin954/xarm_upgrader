@@ -34,8 +34,10 @@ L0 只读项可在上述 1–4 之外的普通调试环境执行，但**不得**
 | H18 全轴烧写（2026-12-04） | 7 轴 `5.0.18 → 5.0.19` 全部烧写成功，控制器重启；自动复检因使能时机失败（code 10），人工复检 7 轴全部 `5.0.19` | XS1305 + DG1000 |
 
 **结论：XS1305 的只读路径已通过 L0；H6–H9、H12 已验证设备锁、固件/Studio
-写路径与全部跳过路径；H18 单轴与全轴 7 轴 Servo 烧写均已通过；自动复检仍受
-重启后使能窗口影响（H11）。其它驱动板与失败恢复仍未验证。**
+写路径与全部跳过路径；H18 单轴与全轴 7 轴 Servo 烧写均已通过；H19 End IO、
+H20 Safe/PWR（PWR 5.5.4 异常后已应急恢复）与 H21 真实输出解析已部分通过；
+自动复检仍受重启后使能窗口影响（H11）。驱动切换、烧写失败恢复与
+`flash_retry=0` 仍未验证。**
 
 ---
 
@@ -70,9 +72,9 @@ H6 会对 `/run` 写锁文件，必须在维护窗口执行。
 | H12 | [x] | 全部跳过路径 | `application/upgrade_orchestrator.py:69`、`scripts/hardware_all_skipped.py`（§10） | `NO_UPGRADE_REQUIRED`，不获取锁、不重启 |
 | H13 | [x] | Ctrl+C 四个安全边界 | `cli.py`、`application/cancellation_service.py` | 烧写不被强杀；当前模块结束后停止；不重启；记 `STOPPED`。2026-12-07 三轮手动真实 Ctrl+C 全部通过（§3.22） |
 | H14 | [~] | 多 IP 串行 + 单台失败继续 | `application/batch_manager.py` | 时间线不重叠；下一台重新建会话、重新读版本。2026-12-07 单台机械臂场景通过：不可达 IP 失败后继续真实设备（§3.23）；两台真实机械臂时间线待补 |
-| H15 | [ ] | 重跑：重连、重识别、重读版本、重生成计划 | `api.py` | 达到目标的模块跳过；不按旧状态续烧 |
-| H16 | [ ] | 退出码与汇总 | `exit_codes.py`、`cli.py` | 成功/无需升级 `0`；失败/阻断/停止 `1`；配置/资源 `2` |
-| H17 | [ ] | 真实并发锁冲突 | `devices/lock.py` | 第二个客户端 `DEVICE_BUSY`；不删锁 |
+| H15 | [x] | 重跑：重连、重识别、重读版本、重生成计划 | `api.py` | 达到目标的模块跳过；不按旧状态续烧。2026-12-07 连续两次重跑均重新连接/识别/读版本/生成计划，全 `SKIPPED`、退出码 0（§3.24）；H13 部分状态重跑也证明按实时版本跳过 |
+| H16 | [x] | 退出码与汇总 | `exit_codes.py`、`cli.py` | 成功/无需升级 `0`；失败/阻断/停止 `1`；配置/资源 `2`。2026-12-07 真机 CLI 覆盖无需升级 0、阻断/失败/停止 1、配置/资源 2（§3.25） |
+| H17 | [x] | 真实并发锁冲突 | `devices/lock.py` | 第二个客户端 `DEVICE_BUSY`；不删锁。2026-12-07 两个独立进程实测通过（§3.26） |
 
 H7/H10 已在 2026-12-04 用 XS1305 从 2.8.2 降级到 2.7.1 验证；H11 的自动化复检因重启后机械臂未使能而失败，人工使能后六类版本全部可读。详见 §3.4。
 
@@ -99,7 +101,7 @@ H12 已用 `scripts/hardware_all_skipped.py` 在 `192.168.1.76` 验证：六项�
 | H18 | [x] | Servo 逐轴烧写（1..N），同一时间一轴 | `upgrades/drivers/servo/upgrader.py`、`upgrades/drivers/flash_tool.py:163`、`scripts/hardware_servo_single_axis.py`（§11）、`scripts/hardware_servo_full_upgrade.py`（§12） | 每轴各执行一次；轴号与日志一致；失败即停；**烧写前必须断使能**。单轴 axis 1 `5.0.19→5.0.18` 通过；断使能门禁反例实机通过（§3.15）；全轴以目标 `5.0.19` 完成 7 轴烧写并重启，人工复检 7 轴全部 `5.0.19`（§3.16）。自动复检因使能时机失败，属 H11 范畴 |
 | H19 | [~] | End IO 板号 9：Boot ID 1 与 9 | `flash_tool.py`、`DRIVER_FLASH.md §5`、`scripts/hardware_end_io_upgrade.py`（§13） | 新版 3.x → `AA 09` 路径已真机通过（§3.18：`3.1.7 → 3.1.6`，模块 INSTALLED，人工复检版本正确）；V1.x → `AA 01` 待 V1.x 末端板（H40） |
 | H20 | [~] | Safe 板 10 / PWR 板 11 | `upgrades/drivers/safe`、`pwr`、`scripts/hardware_safe_pwr_upgrade.py`（§14）、`scripts/hardware_pwr_recovery.py`（§15） | Safe `5.6.15 → 5.6.14` 通过并复检；PWR `5.6.11 → 5.5.4` 后控制器 state 5，经应急恢复烧回 `5.6.11`（§3.20、§3.21）。PWR 5.5.4 兼容性问题待平台确认；平台提示 Safe/PWR 驱动应保持次版本一致 |
-| H21 | [ ] | 真实输出解析（stdout/stderr、`SINGLE_SUCCEED_FLAG`） | `upgrades/drivers/flash_tool.py` | 退出码 0 但标记 F 仍判失败 |
+| H21 | [x] | 真实输出解析（stdout/stderr、`SINGLE_SUCCEED_FLAG`） | `upgrades/drivers/flash_tool.py`、`scripts/hardware_flash_output_probe.py` | 退出码 0 但标记 F 仍判失败。2026-12-07 真机空 servo 列表探针：exit 0 + `ALL_SUCCEED_FLAG:F` → 判失败；归档真实成功输出 T + SINGLE T 判成功（§3.27） |
 | H22 | [ ] | 驱动切换：kill → `rmmod` → `insmod` → `chmod` | 归档内 `flash.py`（客户端只调用） | `.ko` 成功加载；服务按预期停止/恢复 |
 | H23 | [ ] | 烧写失败后的现场与人工恢复 | `flash_tool.py`、`docs/DRIVER_FLASH.md §9.2` | 2026-12-04 已确认流程：失败即停、不烧剩余关节；操作员手动重启控制器恢复驱动/服务；仍不行则硬重启，最后汇总失败板卡。**流程已确认，失败场景未实际触发** |
 | H24 | [ ] | `flash_retry=0`：失败不自动重试 | `flash_tool.py` | 失败板只调用一次 |
@@ -158,7 +160,7 @@ Studio 中断使能、保持 state 0，不要按急停（急停 state 4 会让
 | 阻塞 | 影响 |
 |---|---|
 | 失败场景未实际触发 | H23；驱动烧写失败后的恢复步骤已确认但未演练 |
-| 驱动烧写未验证 | H18–H25；H23 流程已确认，但尚未执行单轴/整机烧写 |
+| 驱动烧写未验证 | H22–H25；H18/H19/H20 已部分通过，H21 已用真实输出探针覆盖；H23 流程已确认但失败场景未演练 |
 | XS1305 完成 L0、H6–H9 | H39 与其余升级写路径 |
 | 无 V1.x 末端板 | H19、H40 |
 
@@ -826,6 +828,178 @@ Studio 中断使能、保持 state 0，不要按急停（急停 state 4 会让
 后续动作：具备第二台机械臂时补测两台真机串行；H14 在此之前保持 [~]。
 ```
 
+### 3.24 2026-12-07 H15 重跑语义
+
+```text
+日期 / 执行人：2026-12-07 / 项目负责人
+设备：XI1305（SN XI130504F56A13，6 轴）+ DG1000
+配置：configs/.h14_config.ini（六项全等于当前版本）
+命令（连续执行两次，两个独立进程）：
+  python -m xarm_upgrader --config configs/.h14_config.ini \
+      --ip 192.168.1.76
+结果：H15 通过
+
+证据：
+- 第 1 次 12:31:29：重新建立会话 → 架构/身份/六类版本 → 重新生成计划；
+  六项全部 SKIPPED，NO_UPGRADE_REQUIRED，1.2s，退出码 0
+- 第 2 次 12:31:32：再次独立连接、重新识别、重新读版本、重新计划；
+  结果相同，1.2s，退出码 0
+- 两次均未获取设备锁、未写设备、未重启、未复检
+- 部分状态重跑（H13 §3.22）也按实时版本判定：Studio 2.8.2 安装后下一次
+  运行计划为 studio=2.8.2(skip)、safe:5.6.14->5.6.15，没有沿用旧计划
+
+偏差与风险：
+- 每次 CLI 都是新进程，不读取任何历史状态；`api.run_upgrade()` 每次重新
+  加载配置并构造新的 BatchManager/会话。
+- 本次两次运行均为全部跳过；真实写操作后的重跑在 H13/H18/H19/H20 中已
+  分别覆盖。
+
+后续动作：无需补测。
+```
+
+### 3.25 2026-12-07 H16 退出码与汇总
+
+```text
+日期 / 执行人：2026-12-07 / 项目负责人
+设备：XI1305（SN XI130504F56A13，6 轴）+ DG1000
+结果：H16 通过
+
+A 无需升级（0）：
+  python -m xarm_upgrader --config configs/.h14_config.ini \
+      --ip 192.168.1.76
+  → 1/1 成功，NO_UPGRADE_REQUIRED，六项 SKIPPED，退出码 0
+
+B 阻断（1）：
+  python -m xarm_upgrader --config upgrade_config.ini --ip 192.168.1.76
+  （默认配置不含 allow_arm_models）
+  → 0/1 成功，BLOCKED [DEVICE_IDENTITY_INVALID]，
+    “arm model XI1305 is not supported for upgrade”，退出码 1
+
+C 失败（1）：
+  python -m xarm_upgrader --config configs/.h14_config.ini \
+      --ip 192.168.1.199
+  → 0/1 成功，FAILED [CONNECTION_FAILED]，8.3s，退出码 1
+
+D 配置错误（2）：
+  python -m xarm_upgrader --config configs/.missing_h16.ini \
+      --ip 192.168.1.76
+  → error [CONFIGURATION_INVALID] configuration file not found，退出码 2
+
+E 资源错误（2）：
+  python -m xarm_upgrader --config configs/.h16_missing_resource.ini --check
+  （package_root 故意指向不存在目录）
+  → error [RESOURCE_INVALID] package root is missing，退出码 2
+
+F 停止（1）：
+  H13 §3.22 三轮取消均为 STOPPED，退出码 1
+
+汇总输出：
+- 批次：`Batch result: X/Y device(s) successful` 与取消说明；
+- 设备：状态、错误码/消息；
+- 模块：逐项状态（SKIPPED/INSTALLED/FAILED/STOPPED/PENDING）；
+- 批次 warnings（如 XI1305 临时允许）。
+
+偏差与风险：
+- 本轮未执行新的写升级；“成功升级 = 0”由 exit_code_for_batch 单测
+  以及既有 H7/H8/H18–H20 的成功生产 run_upgrade 记录覆盖。
+- B 的阻断发生在身份校验，未读取版本、未加锁、未写设备。
+- D/E 均在连接设备前失败，未产生任何设备 I/O。
+
+后续动作：无需补测；H16 标记通过。
+```
+
+### 3.26 2026-12-07 H17 真实并发锁冲突
+
+```text
+日期 / 执行人：2026-12-07 / 项目负责人
+设备：XI1305（SN XI130504F56A13，6 轴）+ DG1000
+结果：H17 通过
+
+步骤：
+1. 前置检查：/run/xarm_upgrade.lock 不存在；
+2. 进程 A（client_id=h17-holder）独立启动：连接 → acquire_upgrade_lock()
+   → 写入锁 → 保持 6s；
+3. 进程 B（client_id=h17-contender，另一个 OS 进程）连接后尝试加锁：
+   - 期望并实际得到 DeviceBusyError（DEVICE_BUSY）；
+   - 读取锁文件，client_id 仍为 h17-holder，pid 5232；
+   - 进程 B 未删除、未覆盖锁；
+4. 进程 A 保持 6s 后主动 release 并退出；
+5. 再次读取锁：LOCK_ABSENT。
+
+证据（JSON）：
+  contender_blocked = true
+  error_code = DEVICE_BUSY
+  lock_visible_during_conflict = true
+  lock_holder_client = h17-holder
+  lock_holder_pid = 5232
+  lock_left_after_holder_release = false
+
+说明：
+- 两个客户端使用不同 client_id，判定为 FOREIGN，因此第二个客户端无法
+  核实持有者 PID，按占用处理；这是保守策略的预期结果。
+- 同一 client_id 下 PID 存活返回 HELD 的路径由 H6 的 lock smoke 覆盖。
+- 进程 B 没有执行任何释放/删除动作；锁只在持有者 A 主动释放后消失。
+
+后续动作：无需补测。
+```
+
+### 3.27 2026-12-07 H21 真实 flash.py 输出解析
+
+```text
+日期 / 执行人：2026-12-07 / 项目负责人
+设备：XI1305（SN XI130504F56A13，6 轴）+ DG1000（SN DG100022050L01）
+环境：192.168.1.76 / 真实 flash.py（H18/H20 留下的
+      /home/uf/joint_lite6_flash_tool/）
+执行项：H21 真实输出解析；退出码 0 但 ALL_SUCCEED_FLAG:F 仍判失败
+命令：
+  python scripts/hardware_flash_output_probe.py --ip 192.168.1.76 \
+      --allow-output-probe --json
+结果：通过
+
+探针路径与安全边界：
+- 远端真实 flash.py 的 flash_joint_firmware(6, [])：servo_ids 为空时在
+  驱动切换前返回 False；
+- 未 kill 服务、未 rmmod/insmod、未 chmod、未打开串口、未上传、未烧写、
+  未使能、未重启；writes_performed=false；
+- 只执行两条远端命令：test -f flash.py、python3 -c 空列表探针。
+
+真实 stdout/stderr（原样）：
+  stdout: PROBE_RET: False
+  stderr:
+    INFO:flash:[JointUpgrade] joint upgrade thread start
+    ERROR:flash:servoids is empty
+    INFO:flash:[JointUpgrade] joint upgrade thread over
+    INFO:flash:[JointUpgrade] ALL_SUCCEED_FLAG:F
+
+判定：
+  exit_status = 0
+  flag = F
+  judged_succeeded = false
+  failures = ["ALL_SUCCEED_FLAG:F reported"]
+  探针步骤 exit-status-zero / flag-is-false / judged-as-failure 全部通过
+
+成功输出回放（真机归档，非现场重烧）：
+- log/h18_servo_axis1_20261204.json 的 output_tail（board 1，exit 0，
+  ALL_SUCCEED_FLAG:T、SINGLE_SUCCEED_FLAG:T,1）回放：
+  flag=T、single=((1,true))、judged_succeeded=true；
+- log/pwr_recovery_20261207.json 的 output_tail（board 11，exit 0，
+  flash.py 将板号 11 显示为 1）回放结果同上；
+- 样本固化在 tests/fixtures/flash_output/，由
+  tests/unit/test_flash_output_judgement.py 覆盖。
+
+偏差与风险：
+- 本次 F 来自真实 flash.py 的“空 servo 列表”失败路径，不是 YModem
+  烧写失败；解析器只看标记与退出码，不区分为何失败；
+- 2026-12-04 H18 全轴两次真实 YModem 失败同样是退出码 0 +
+  ALL_SUCCEED_FLAG:F 并被判 FAILED，但当时未保留逐板原始输出；
+- ALL_SUCCEED_FLAG:T 本身仍只表示 YModem 完成，不证明版本正确；版本
+  必须在整机重启后复检。
+- 原始报告：log/h21_probe_20261207.out（JSON 前有 SDK 启动行）、
+  log/h21_probe_20261207.err（空）。
+
+后续动作：无需补测；若平台提供 YModem 失败原始输出，可追加回放样本。
+```
+
 ## 4. 判定原则
 
 - 任一写操作前，设备身份、SN、机型、控制器型号、架构、版本和包校验必须全部完成；
@@ -1314,3 +1488,35 @@ python scripts/hardware_smoke.py --ip 192.168.1.76 --plan --allow-arm-model XI13
 - H18 全轴预览：`servo READY 5.0.19 → 5.0.18`，
   `axes_to_flash=[1,2,3,4,5,6]`，证明按 6 轴处理；
 - 未执行任何锁、上传、烧写或重启。
+
+## 17. H21 真实 flash.py 输出解析探针
+
+`scripts/hardware_flash_output_probe.py` 用真实 `flash.py` 的空 servo 列表
+路径验证结果判定，不烧写设备。
+
+```bash
+python scripts/hardware_flash_output_probe.py --ip 192.168.1.76 \
+    --allow-output-probe --json
+```
+
+执行内容：
+
+1. 只读连接，读取架构与身份，要求 `aarch64`；
+2. `test -f /home/uf/joint_lite6_flash_tool/flash.py`；缺失即失败，
+   不自动上传烧写工具；
+3. 远端执行
+   `flash_joint_firmware(<axis_count>, [])`，并开启 INFO 日志；
+4. `evaluate_flash_output()` 判定退出码、`ALL_SUCCEED_FLAG` 与
+   `SINGLE_SUCCEED_FLAG`。
+
+安全边界：
+
+- `servo_ids` 为空时 `flash.py` 在驱动切换前返回，不 kill 服务、不
+  `rmmod`/`insmod`、不 `chmod`、不打开串口、不烧写、不重启；
+- 本脚本不获取设备锁、不上传、不使能；
+- 缺少 `--allow-output-probe` 时返回 `2`，不连接设备。
+
+退出码：`0` 探针与判定均符合预期；`1` 连接/读取/判定失败；`2` 参数、
+配置或依赖错误。
+
+真机结果见 §3.27。

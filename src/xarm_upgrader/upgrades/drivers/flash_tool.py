@@ -115,6 +115,26 @@ class BoardRequest:
 
 
 @dataclass(frozen=True, slots=True)
+class FlashOutputVerdict:
+    """一次 ``flash.py`` 输出的解析与判定结果。
+
+    与 ``BoardFlashResult`` 分开，便于用归档的真实 stdout/stderr 回放判定，
+    而不需要构造设备、包或上下文。
+    """
+
+    succeeded: bool
+    flag: FlagState
+    single: tuple[tuple[int, bool], ...]
+    failures: tuple[str, ...]
+    error_code: ErrorCode | None = None
+
+    @property
+    def reason(self) -> str | None:
+        """返回可直接写入报告的失败原因；成功时为 ``None``。"""
+        return "; ".join(self.failures) if self.failures else None
+
+
+@dataclass(frozen=True, slots=True)
 class BoardFlashResult:
     """单块板的烧写结果。"""
 
@@ -419,34 +439,19 @@ class ControllerFlashTool:
             timeout_s=context.command_timeout_s,
             sudo=True,
         )
-        flag = parse_all_succeed_flag(result)
-        single = parse_single_succeed_flags(result)
+        verdict = evaluate_flash_output(result)
         tail = _tail(result)
 
-        # 退出码只能拦住解释器崩溃：flash.py 失败时不 sys.exit(succeed)。
-        failures: list[str] = []
-        error_code = ErrorCode.FLASH_PROTOCOL_FAILED
-        if not result.succeeded:
-            failures.append(f"flash.py exited with status {result.exit_status}")
-        if flag is FlagState.MISSING:
-            failures.append(f"output has no {ALL_SUCCEED_MARKER} marker")
-        elif flag is FlagState.CONFLICTING:
-            failures.append(f"output has conflicting {ALL_SUCCEED_MARKER} values")
-        elif flag is FlagState.FALSE:
-            failures.append(f"{ALL_SUCCEED_MARKER}F reported")
-        # 元组是 (board_id, succeeded)；只把 succeeded=False 视为失败。
-        if any(not succeeded for _, succeeded in single):
-            failures.append(f"{SINGLE_SUCCEED_MARKER} reported a failed board")
-        if failures:
+        if not verdict.succeeded:
             return BoardFlashResult(
                 board_id=board.board_id,
                 item=board.item,
                 succeeded=False,
                 exit_status=result.exit_status,
-                flag=flag,
+                flag=verdict.flag,
                 failure_step="flash",
-                error_code=error_code,
-                reason="; ".join(failures),
+                error_code=verdict.error_code,
+                reason=verdict.reason,
                 output_tail=tail,
             )
         return BoardFlashResult(
@@ -454,7 +459,7 @@ class ControllerFlashTool:
             item=board.item,
             succeeded=True,
             exit_status=result.exit_status,
-            flag=flag,
+            flag=verdict.flag,
             output_tail=tail,
         )
 
@@ -530,6 +535,51 @@ def parse_all_succeed_flag(result: RemoteCommandResult) -> FlagState:
     if len(unique) > 1:
         return FlagState.CONFLICTING
     return FlagState.TRUE if unique == {"T"} else FlagState.FALSE
+
+
+def evaluate_flash_output(result: RemoteCommandResult) -> FlashOutputVerdict:
+    """判定一次 ``flash.py`` 的 stdout/stderr 是否表示烧写成功。
+
+    判据与生产 wrapper 不同，更严格：
+
+    * 退出码必须为 0；
+    * ``ALL_SUCCEED_FLAG:T`` 必须存在、唯一且不为 ``F``；
+    * 不能出现 ``SINGLE_SUCCEED_FLAG:F,<id>``。
+
+    退出码 0 不代表成功——``flash.py`` 的 ``__main__`` 不调用
+    ``sys.exit(succeed)``，失败路径同样返回 0，只输出 ``ALL_SUCCEED_FLAG:F``。
+    """
+    flag = parse_all_succeed_flag(result)
+    single = tuple(parse_single_succeed_flags(result))
+
+    # 退出码只能拦住解释器崩溃：flash.py 失败时不 sys.exit(succeed)。
+    failures: list[str] = []
+    if not result.succeeded:
+        failures.append(f"flash.py exited with status {result.exit_status}")
+    if flag is FlagState.MISSING:
+        failures.append(f"output has no {ALL_SUCCEED_MARKER} marker")
+    elif flag is FlagState.CONFLICTING:
+        failures.append(f"output has conflicting {ALL_SUCCEED_MARKER} values")
+    elif flag is FlagState.FALSE:
+        failures.append(f"{ALL_SUCCEED_MARKER}F reported")
+    # 元组是 (board_id, succeeded)；只把 succeeded=False 视为失败。
+    if any(not succeeded for _, succeeded in single):
+        failures.append(f"{SINGLE_SUCCEED_MARKER} reported a failed board")
+
+    if failures:
+        return FlashOutputVerdict(
+            succeeded=False,
+            flag=flag,
+            single=single,
+            failures=tuple(failures),
+            error_code=ErrorCode.FLASH_PROTOCOL_FAILED,
+        )
+    return FlashOutputVerdict(
+        succeeded=True,
+        flag=flag,
+        single=single,
+        failures=(),
+    )
 
 
 def parse_single_succeed_flags(result: RemoteCommandResult) -> list[tuple[int, bool]]:
@@ -646,7 +696,9 @@ __all__ = [
     "BoardRequest",
     "ControllerFlashTool",
     "FlagState",
+    "FlashOutputVerdict",
     "FlashSession",
+    "evaluate_flash_output",
     "parse_all_succeed_flag",
     "parse_single_succeed_flags",
 ]
