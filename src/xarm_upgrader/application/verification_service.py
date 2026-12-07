@@ -13,24 +13,48 @@
 
 from __future__ import annotations
 
+import time
+from collections.abc import Callable
+
 from xarm_upgrader.domain.enums.errors import ErrorCode
 from xarm_upgrader.domain.enums.modules import UpgradeItemType
 from xarm_upgrader.domain.enums.states import ModuleState
+from xarm_upgrader.domain.exceptions import UpgradeError
 from xarm_upgrader.domain.models.device import AxisVersion, DeviceVersions
 from xarm_upgrader.domain.models.results import ModuleResult
 from xarm_upgrader.domain.models.upgrade import UpgradeItem, UpgradePlan
 from xarm_upgrader.domain.policies.ordering import UPGRADE_ORDER
-from xarm_upgrader.domain.ports import DeviceSession
+from xarm_upgrader.domain.ports import DeviceSession, VerificationOutputControl
 from xarm_upgrader.infrastructure.logging import DeviceLoggerAdapter, progress_logger
+
+#: 置高 CO0 后等待版本可读的时限；真机实测约 1.2s。
+CO0_VERIFY_TIMEOUT_S = 30.0
+#: CO0 置高后重试读取版本的间隔。
+CO0_VERIFY_POLL_S = 0.5
 
 
 class VerificationService:
     """Re-read every enabled module version after reconnect."""
 
+    def __init__(
+        self,
+        *,
+        clock: Callable[[], float] = time.monotonic,
+        sleep: Callable[[float], None] = time.sleep,
+        co0_timeout_s: float = CO0_VERIFY_TIMEOUT_S,
+        co0_poll_s: float = CO0_VERIFY_POLL_S,
+    ) -> None:
+        self._clock = clock
+        self._sleep = sleep
+        self._co0_timeout_s = co0_timeout_s
+        self._co0_poll_s = co0_poll_s
+
     def verify(
         self,
         session: DeviceSession,
         plan: UpgradePlan,
+        *,
+        output_control: VerificationOutputControl | None = None,
     ) -> tuple[ModuleResult, ...]:
         """按固定顺序复检六类版本。
 
@@ -38,10 +62,12 @@ class VerificationService:
         当作"无需升级"。Studio 禁用时用 ``read_versions()``——一个禁用模块
         读取失败不应让整台设备失败。
 
-        会话必须已经由 ``RebootService.wait_until_ready()`` 重新建立；本服务
-        不做重连，也不重试读取。
+        首次读取失败且计划包含 servo/end_io 时，若提供 ``output_control``，
+        本服务会临时把 CO0 置高并在限定时间内重试只读版本，结束后恢复 CO0。
+        CO0 置高不使能电机、不发送运动命令；这是 2026-12-07 真机确认的
+        重启后复检路径。
         """
-        versions = self._read_versions(session, plan)
+        versions = self._read_versions_with_co0(session, plan, output_control)
         ip = str(getattr(session, "ip", "-"))
         results: list[ModuleResult] = []
         for item in UPGRADE_ORDER:
@@ -53,6 +79,63 @@ class VerificationService:
             _log_verify_result(progress_logger(ip, item.value), result)
             results.append(result)
         return tuple(results)
+
+    def _read_versions_with_co0(
+        self,
+        session: DeviceSession,
+        plan: UpgradePlan,
+        output_control: VerificationOutputControl | None,
+    ) -> DeviceVersions:
+        """先直接读；读不到 servo/end_io 时临时置高 CO0 再试。"""
+        try:
+            return self._read_versions(session, plan)
+        except UpgradeError as first_error:
+            if not self._use_co0(plan, output_control):
+                raise
+            assert output_control is not None  # _use_co0 已保证
+            ip = str(getattr(session, "ip", "-"))
+            progress_logger(ip, "verification").info(
+                "version read failed; setting CO0 high and retrying without "
+                "enabling the arm (first error: %s)",
+                first_error,
+            )
+            try:
+                output_control.set_high()
+                return self._retry_read_versions(session, plan, first_error)
+            finally:
+                # 只要 set_high 被调用过就恢复；具体实现负责判断是否真的写过。
+                output_control.restore()
+
+    def _retry_read_versions(
+        self,
+        session: DeviceSession,
+        plan: UpgradePlan,
+        first_error: UpgradeError,
+    ) -> DeviceVersions:
+        """在 CO0 高电平窗口内按固定间隔重试，直到可读或超时。"""
+        started = self._clock()
+        last_error = first_error
+        while True:
+            try:
+                return self._read_versions(session, plan)
+            except UpgradeError as exc:
+                last_error = exc
+            if self._clock() - started >= self._co0_timeout_s:
+                raise last_error
+            self._sleep(self._co0_poll_s)
+
+    @staticmethod
+    def _use_co0(
+        plan: UpgradePlan,
+        output_control: VerificationOutputControl | None,
+    ) -> bool:
+        """只有计划包含 servo/end_io 且提供了 CO0 控制时才启用该路径。"""
+        if output_control is None:
+            return False
+        return any(
+            planned.item in (UpgradeItemType.SERVO, UpgradeItemType.END_IO)
+            for planned in plan.items
+        )
 
     def _read_versions(
         self,

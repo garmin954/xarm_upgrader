@@ -72,7 +72,7 @@ H6 会对 `/run` 写锁文件，必须在维护窗口执行。
 | H8 | [x] | Studio 离线安装：备份、关键文件大小、`release_config.json` | `upgrades/studio/installer.py:65`、`scripts/hardware_studio_upgrade.py`（§8） | 复检版本等于目标；失败可回滚 |
 | H9 | [x] | 复检通过后清理 `software-bak` | `upgrades/studio/installer.py:603` | 备份被删除；清理失败只报警告 |
 | H10 | [x] | 单次整机重启 + 重连等待 | `session.py:481`、`session.py:532` | 只重启一次；`reboot_wait_s` 内恢复；未恢复记 `FAILED` |
-| H11 | [~] | 重启后六类版本复检 | `application/verification_service.py:29` | 安装项等于目标；跳过项未变；禁用项只记录 |
+| H11 | [~] | 重启后六类版本复检 | `application/verification_service.py:29` | 安装项等于目标；跳过项未变；禁用项只记录。2026-12-07 CO0 复检路径真机通过：servo/end_io 无需使能即可读；完整 `run_upgrade` 六类复检待执行（§3.35） |
 | H12 | [x] | 全部跳过路径 | `application/upgrade_orchestrator.py:69`、`scripts/hardware_all_skipped.py`（§10） | `NO_UPGRADE_REQUIRED`，不获取锁、不重启 |
 | H13 | [x] | Ctrl+C 四个安全边界 | `cli.py`、`application/cancellation_service.py` | 烧写不被强杀；当前模块结束后停止；不重启；记 `STOPPED`。2026-12-07 三轮手动真实 Ctrl+C 全部通过（§3.22） |
 | H14 | [~] | 多 IP 串行 + 单台失败继续 | `application/batch_manager.py` | 时间线不重叠；下一台重新建会话、重新读版本。2026-12-07 单台机械臂场景通过：不可达 IP 失败后继续真实设备（§3.23）；两台真实机械臂时间线待补 |
@@ -145,6 +145,7 @@ Studio 中断使能、保持 state 0，不要按急停（急停 state 4 会让
 | H36 | [ ] | `sudo reboot` 失败或设备不返回 | `FAILED`，不重试重启 |
 | H37 | [ ] | 连错 IP / 身份不一致 | `BLOCKED`，零写操作 |
 | H38 | [ ] | 烧写报成功但版本未变 | 复检 `FAILED`，不报告成功 |
+| H43 | [x] | CO0 置高 + 复检 | `scripts/hardware_co0_enable_probe.py`、`VerificationService` CO0 路径；2026-12-07 真机：置高 CO0 后 servo `5.0.19` ×6 与 end_io `3.1.7` 均可读，无需使能；生产 `VerificationService` 首次读取失败后自动置高 CO0、重试成功并恢复 CO0=0（§3.35） |
 
 ---
 
@@ -1379,6 +1380,97 @@ F 停止（1）：
 原始报告：log/h30_corrupt_package_20261207.out
 后续动作：H31、H35、H36、H37 待执行。
 ```
+
+### 3.35 2026-12-07 H43 CO0 置高 + 复检（通过）
+
+```text
+日期 / 执行人：2026-12-07 / 项目负责人
+设备：192.168.1.76 / XI1305 + DG1000 / aarch64 / 6 轴
+环境：固件 2.8.2；Studio 2.8.2；safe 5.6.15；pwr 5.6.11
+执行项：H43 CO0 置高 + 使能复检
+脚本：scripts/hardware_co0_enable_probe.py
+```
+
+生产工具审计：
+
+- `xarm_new_product_tool` 没有 CO0 / `set_cgpio_digital` 调用，也没有
+  “先置 CO0 高再使能”的升级流程；
+- 只有 `command/api_test_cmd.py:22-24` 的 `motion_enable(True)` →
+  `set_mode(0)` → `set_state(0)` 测试命令，以及 `handlers/fittings`
+  的直接关节使能寄存器命令。因此 H43 是新增流程，不是移植。
+
+只读预览（通过）：
+
+- preflight：aarch64，身份 `XI130504F56A13` / `DG100022050L01`；
+- 控制器：state=4、mode=0、error_code=0、warn_code=0；
+- 电机：6 轴全部断使能；
+- CO0：function=0（通用输出），configuring=0；
+- 版本：servo/end_io code 10；firmware/studio/safe/pwr 可读；
+- 预览判据 `succeeded=true`，零写操作。
+
+实际写 CO0（第一次，失败后已恢复）：
+
+- `set_cgpio_digital(CO0, 1)` 返回 **code 1**；
+- 但 rich 上报随后显示 `cgpio_digital_output_configuration_io_status=1`，
+  说明命令**实际生效**，只是返回码不可信且有延迟；
+- 第一次恢复逻辑在延迟窗口内读到 0，误判为无需恢复；随后人工把 CO0
+  写回 0 并确认回读 0，电机始终断使能。
+
+实际使能（第二次，未完成）：
+
+- `set_cgpio_digital(CO0, 1)` 返回 code 1，回读确认 CO0 已置高；
+- `motion_enable(True)` 返回 code 0，但 SDK 日志为
+  `[motion_enable], xArm is not ready to move`，电机状态仍全部断使能；
+- 控制器随后报告 `error_code=2`（急停 IO 触发），servo axis 1
+  `status=1, code=40`；
+- 探针未继续 `set_mode` / `set_state`，并在恢复阶段重新下发
+  `motion_enable(False)` 与 CO0=0，回读均通过；
+- 期间 servo 版本曾变为可读（6 轴 `5.0.19`），但 end_io 仍 code 10。
+
+CO0-only 复测（2026-12-07，未调用 `motion_enable`，通过）：
+
+- `set_cgpio_digital(CO0, 1)` 返回 code 1，但回读 `configuring=1`；
+- 控制器状态变为 state=5、error_code=2，电机仍全部断使能；
+- `get_servo_version(1..6)` 全部返回 `(0, '5.0.19')`，实测等待 1.242s；
+- `get_tgpio_version()` 返回 `(0, '3.1.7')`，实测等待 0.002s；
+- **确认仅 CO0 置高即可同时读取 servo 与 end_io 版本，不需要使能电机**；
+- 探针随后把 CO0 恢复 0，回读成功；电机仍断使能；
+- 说明：较早一次 20s 超时未读到 end_io，是低→高后末端板初始化/上报延迟
+  导致；以“轮询到版本可读”为准，不能用固定短等待判断。
+
+生产集成验证（2026-12-07，真机）：
+
+- 用真实 `Dg1000DeviceSession` 调用生产 `VerificationService.verify()`，
+  注入 `session.verification_output`；
+- 首次 `read_versions()` 因 servo code 10 失败；
+- 服务自动置高 CO0 并重试，读取成功：servo 6 轴 `5.0.19`、end_io `3.1.7`；
+- 复检结果：servo `VERIFIED`、end_io `VERIFIED`；其它未启用模块按
+  `SKIPPED` 记录版本；
+- 结束后 CO0=0、电机断使能，`VerificationService` 正常返回；
+- 这说明生产编排不需要 `motion_enable` 即可完成 servo/end_io 复检。
+
+新增安全行为：
+
+1. `set_cgpio_digital` / `motion_enable` / `set_mode` / `set_state`
+   是否成功以回读为准，不能只看返回码；
+2. 只要尝试过写 CO0 或使能，恢复阶段必须重新下发“断使能 + CO0 原值”，
+   不能因当前回读等于原值而跳过；
+3. 完整使能路径在 `error_code != 0` 时拒绝；CO0 复检路径不使能电机，
+   允许在 error 状态下只读；
+4. `VerificationService` 仅在首次读取失败且计划包含 servo/end_io 时启用
+   CO0；正常读取成功时不触碰 CO0；
+5. `--co0-only` 探针模式：只置 CO0 并等待版本可读，不调用 `motion_enable`。
+
+判据（CO0-only）：`co0_high_confirmed=true`、`servo_versions_readable=true`、
+`end_io_version_readable=true`、`sdk_versions_readable=true`、`restored=true`、
+`succeeded=true`。
+
+后续动作：
+1. 生产 `VerificationService` 已接入 CO0 复检；下一步应在一次真实
+   `run_upgrade()` 重启后验证完整六类复检（H11）。
+2. 控制器当前仍有 `error_code=2`（急停 IO 触发）；生产 CO0 路径不依赖
+   使能，但完整使能路径仍需操作员释放急停/清除错误后再评估。
+3. 本次未自动 `clean_error()`、未自动重启；CO0 已恢复 0，电机断使能。
 
 ## 4. 判定原则
 

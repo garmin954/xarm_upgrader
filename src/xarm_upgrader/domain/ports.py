@@ -71,4 +71,24 @@ class DeviceSession(Protocol):
     def release_upgrade_lock(self) -> None: ...
 
 
-__all__ = ["CancellationCheck", "DeviceSession"]
+class VerificationOutputControl(Protocol):
+    """重启后复检期间临时把 CO0 置高，让 servo/end_io 版本可读。
+
+    实现必须保证：
+
+    * 置高前读取并保存 CO0 原值；功能编号不是“通用输出”时拒绝写入；
+    * 写入成功与否以回读为准，不能只看 SDK 返回码；
+    * ``restore()`` 必须把 CO0 恢复到进入时的值，且可重复调用；
+    * 不调用 ``motion_enable``、``set_mode``、``set_state`` 或任何运动接口。
+    """
+
+    def set_high(self) -> None:
+        """保存 CO0 原值并置高；失败时抛 ``UpgradeError``。"""
+        ...
+
+    def restore(self) -> None:
+        """恢复 CO0 原值；失败时抛 ``UpgradeError``。"""
+        ...
+
+
+__all__ = ["CancellationCheck", "DeviceSession", "VerificationOutputControl"]

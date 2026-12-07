@@ -30,6 +30,7 @@ from typing import Any, Protocol
 
 from xarm_upgrader.devices.dg1000.architecture import UNAME_COMMAND, parse_uname_machine
 from xarm_upgrader.devices.dg1000.identity import read_dg1000_identity
+from xarm_upgrader.devices.dg1000.verification_output import Dg1000VerificationOutput
 from xarm_upgrader.devices.dg1000.version_reader import (
     STUDIO_WS_PORT,
     Dg1000VersionReader,
@@ -434,6 +435,19 @@ class Dg1000DeviceSession:
                 stage="versions",
             )
         return result.versions
+
+    @property
+    def verification_output(self) -> Dg1000VerificationOutput:
+        """复检用的 CO0 临时输出控制；只由 ``VerificationService`` 使用。
+
+        该对象不使能电机、不调用运动接口；置高 CO0 后读取版本，结束后恢复。
+        """
+        if self._sdk is None:
+            raise DeviceConnectionError(
+                f"xArm SDK session for {self._ip} is not connected",
+                stage="verification-co0",
+            )
+        return Dg1000VerificationOutput(self._sdk)
 
     def _read_versions(self) -> VersionReadResult:
         adapter = self._require_adapter()

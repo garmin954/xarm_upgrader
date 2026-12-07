@@ -14,7 +14,7 @@ from xarm_upgrader.domain.enums.device import Architecture, ArmModel, Controller
 from xarm_upgrader.domain.enums.errors import ErrorCode
 from xarm_upgrader.domain.enums.modules import UpgradeItemType
 from xarm_upgrader.domain.enums.states import ModuleState
-from xarm_upgrader.domain.exceptions import DeviceReadError
+from xarm_upgrader.domain.exceptions import DeviceReadError, VerificationError
 from xarm_upgrader.domain.models.device import AxisVersion, DeviceInfo, DeviceVersions
 from xarm_upgrader.domain.models.upgrade import UpgradeItem, UpgradePlan
 from xarm_upgrader.domain.models.version import Version
@@ -392,3 +392,148 @@ def test_verify_does_not_reboot(tmp_path: Path) -> None:
     )
 
     VerificationService().verify(session, plan)
+
+
+# ---------------------------------------------------------------------------
+# CO0 临时置高（重启后未使能时读取 servo/end_io）
+# ---------------------------------------------------------------------------
+
+
+class FakeClock:
+    def __init__(self) -> None:
+        self.now = 0.0
+
+    def __call__(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.now += seconds
+
+
+class FakeOutputControl:
+    def __init__(
+        self,
+        *,
+        set_error: Exception | None = None,
+        restore_error: Exception | None = None,
+    ) -> None:
+        self.calls: list[str] = []
+        self._set_error = set_error
+        self._restore_error = restore_error
+
+    def set_high(self) -> None:
+        self.calls.append("set_high")
+        if self._set_error is not None:
+            raise self._set_error
+
+    def restore(self) -> None:
+        self.calls.append("restore")
+        if self._restore_error is not None:
+            raise self._restore_error
+
+
+class FlakySession(FakeSession):
+    """前 ``failures`` 次读取抛 code 10，模拟未使能状态。"""
+
+    def __init__(self, versions: DeviceVersions, *, failures: int = 1) -> None:
+        super().__init__(versions)
+        self.failures = failures
+
+    def read_versions(self) -> DeviceVersions:
+        self.calls.append("read_versions")
+        if self.failures > 0:
+            self.failures -= 1
+            raise DeviceReadError("get_servo_version failed with code 10", stage="sdk")
+        return self._versions
+
+
+def _servo_plan() -> UpgradePlan:
+    return _plan(
+        _item(UpgradeItemType.SERVO, state=ModuleState.READY, target="5.0.19", current="5.0.14")
+    )
+
+
+def test_co0_high_retry_when_servo_unreadable() -> None:
+    clock = FakeClock()
+    session = FlakySession(_target_versions(), failures=1)
+    control = FakeOutputControl()
+    service = VerificationService(clock=clock, sleep=clock.sleep, co0_timeout_s=1.0)
+
+    results = service.verify(session, _servo_plan(), output_control=control)
+
+    servo = next(result for result in results if result.item is UpgradeItemType.SERVO)
+    assert servo.state is ModuleState.VERIFIED
+    assert control.calls == ["set_high", "restore"]
+    assert session.calls.count("read_versions") == 2
+
+
+def test_co0_not_used_when_first_read_succeeds() -> None:
+    clock = FakeClock()
+    session = FlakySession(_target_versions(), failures=0)
+    control = FakeOutputControl()
+
+    VerificationService(clock=clock, sleep=clock.sleep).verify(
+        session, _servo_plan(), output_control=control
+    )
+
+    assert control.calls == []
+
+
+def test_co0_not_used_when_plan_has_no_servo_or_end_io() -> None:
+    clock = FakeClock()
+    session = FlakySession(_target_versions(), failures=1)
+    control = FakeOutputControl()
+    plan = _plan(
+        _item(UpgradeItemType.FIRMWARE, state=ModuleState.READY, target="2.8.2", current="2.7.110")
+    )
+
+    with pytest.raises(DeviceReadError):
+        VerificationService(clock=clock, sleep=clock.sleep).verify(
+            session, plan, output_control=control
+        )
+
+    assert control.calls == []
+
+
+def test_co0_set_high_failure_still_restores() -> None:
+    clock = FakeClock()
+    session = FlakySession(_target_versions(), failures=1)
+    control = FakeOutputControl(set_error=DeviceReadError("cannot set CO0", stage="co0"))
+
+    with pytest.raises(DeviceReadError, match="cannot set CO0"):
+        VerificationService(clock=clock, sleep=clock.sleep).verify(
+            session, _servo_plan(), output_control=control
+        )
+
+    assert control.calls == ["set_high", "restore"]
+
+
+def test_co0_retry_timeout_restores() -> None:
+    clock = FakeClock()
+    session = FlakySession(_target_versions(), failures=10_000)
+    control = FakeOutputControl()
+
+    with pytest.raises(DeviceReadError):
+        VerificationService(
+            clock=clock,
+            sleep=clock.sleep,
+            co0_timeout_s=0.05,
+            co0_poll_s=0.01,
+        ).verify(session, _servo_plan(), output_control=control)
+
+    assert control.calls == ["set_high", "restore"]
+
+
+def test_co0_restore_failure_fails_verification() -> None:
+    clock = FakeClock()
+    session = FlakySession(_target_versions(), failures=1)
+    control = FakeOutputControl(
+        restore_error=VerificationError("CO0 could not be restored", stage="co0")
+    )
+
+    with pytest.raises(VerificationError, match="could not be restored"):
+        VerificationService(clock=clock, sleep=clock.sleep).verify(
+            session, _servo_plan(), output_control=control
+        )
+
+    assert control.calls == ["set_high", "restore"]

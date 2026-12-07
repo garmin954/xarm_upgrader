@@ -1,5 +1,66 @@
 # CHANGELOG
 
+## v1.77 — 2026-12-07
+
+主题：把 CO0 置高接入生产重启后复检，无需使能电机即可读 servo/end_io。
+
+### 变更
+
+- 新增 `src/xarm_upgrader/devices/dg1000/verification_output.py`：
+  - `Dg1000VerificationOutput` 保存 CO0 原值、置高并轮询回读，结束后恢复；
+  - 以 rich 上报回读为准，不信任 `set_cgpio_digital` 的返回码；
+  - CO0 不是通用输出或 GPIO 模块异常时拒绝写入；
+  - 不调用 `motion_enable`、`set_mode`、`set_state` 或任何运动接口。
+- `domain/ports.py` 新增 `VerificationOutputControl` 协议。
+- `Dg1000DeviceSession.verification_output` 暴露上述控制对象。
+- `VerificationService`：
+  - 首次读取失败且计划包含 servo/end_io 时，临时置高 CO0 并轮询重试
+    只读版本，结束后恢复 CO0；
+  - 新增 `clock`/`sleep`/`co0_timeout_s` 注入，便于测试。
+- `UpgradeOrchestrator` 把会话的 CO0 控制传给复检服务。
+- 新增 `tests/unit/test_verification_output.py`（6 例），补充
+  `test_verification_service.py`（6 例 CO0 场景）与编排器转发测试。
+
+### 真机结果
+
+- CO0-only：置高 CO0 后 servo `5.0.19` ×6 可读（1.242s），
+  end_io `3.1.7` 可读（0.002s）；电机始终断使能。
+- 生产 `VerificationService` 真机：首次读取因 servo code 10 失败 →
+  自动置高 CO0 → 重试成功，servo/end_io `VERIFIED`；结束后 CO0=0、
+  电机断使能。
+- 当前控制器仍有 `error_code=2`（急停 IO）；本次未自动清错、未自动重启。
+- 完整 `run_upgrade()` 重启后的六类复检（H11）仍待执行。
+
+## v1.76 — 2026-12-07
+
+主题：H43 CO0 置高 + 使能复检探针（部分）。
+
+### 变更
+
+- 新增 `scripts/hardware_co0_enable_probe.py`：
+  - 先只读预览架构、身份、控制器状态、CO0、电机状态和版本基线；
+  - 实际模式可置高 CO0、使能、读版本，并在结束时强制断使能、恢复 CO0；
+  - 新增 `--co0-only`：只置高 CO0 并等待版本可读，不调用 `motion_enable`；
+  - CO0/使能/mode/state 以回读为准，不只看 SDK 返回码；
+  - `error_code != 0` 时拒绝写入；恢复阶段不因“当前回读等于原值”而跳过。
+- 新增 `tests/unit/test_hardware_co0_enable_probe.py`（19 例）。
+- `docs/HARDWARE_TESTS.md §3.35`、`docs/TASKS.md` 记录 H43 进展。
+
+### 真机结果
+
+- 生产工具 `xarm_new_product_tool` 没有 CO0 置高逻辑；本项为新增流程。
+- 只读预览通过：state=4、error_code=0、六轴断使能、CO0 function=0。
+- 实际写 CO0：SDK 返回 code 1，但 rich 上报回读确认 CO0 已置高；
+  说明返回码不可信且上报有延迟。
+- `motion_enable(True)` 在 state=4 被判 `not ready to move`，电机未使能；
+  控制器进入 `error_code=2`（急停 IO 触发），servo axis 1 code 40。
+- 探针已恢复：电机断使能、CO0=0。未自动清错、未自动重启。
+- `--co0-only` 真机复测：置高 CO0 后 6 轴 servo `5.0.19` 全部可读，
+  确认**不需要使能电机**即可读取 servo 版本；end_io 仍返回 code 10，
+  等待 20s 无变化。结束时 CO0 已恢复 0、电机断使能。
+- 后续：评估把“置高 CO0 → 读 servo → 恢复”接入生产复检；end_io 需在
+  ready/使能状态另行验证。
+
 ## v1.75 — 2026-12-07
 
 主题：H30 包损坏本地预检；SHA256 防篡改按生产工具行为不实现。

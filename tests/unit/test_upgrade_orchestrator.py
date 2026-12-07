@@ -189,10 +189,18 @@ class FakeVerification:
     def __init__(self, results: tuple[ModuleResult, ...] | None = None) -> None:
         self._results = results
         self.calls = 0
+        self.output_controls: list[Any] = []
 
-    def verify(self, session: Any, plan: Any) -> tuple[ModuleResult, ...]:
+    def verify(
+        self,
+        session: Any,
+        plan: Any,
+        *,
+        output_control: Any = None,
+    ) -> tuple[ModuleResult, ...]:
         del session, plan
         self.calls += 1
+        self.output_controls.append(output_control)
         assert self._results is not None
         return self._results
 
@@ -278,6 +286,20 @@ def test_success_acquires_lock_reboots_once_and_verifies(config_file: Path) -> N
     assert verification.calls == 1
     assert result.state is DeviceState.SUCCESS
     assert all(module.state is ModuleState.VERIFIED for module in result.modules)
+
+
+def test_verification_output_is_forwarded(config_file: Path) -> None:
+    """具体会话提供的 CO0 控制必须传给 VerificationService。"""
+    orchestrator, _, _, _, verification = _orchestrator()
+    session = FakeSession()
+    marker = object()
+    session.verification_output = marker
+
+    orchestrator.upgrade_device(
+        session, _request(config_file), cancellation=RecordingCancellation()
+    )
+
+    assert verification.output_controls == [marker]
 
 
 def test_success_runs_cleanup_after_verification(config_file: Path) -> None:
@@ -510,8 +532,14 @@ def test_verification_mismatch_fails(config_file: Path) -> None:
 
 def test_verification_read_error_fails(config_file: Path) -> None:
     class RaisingVerification:
-        def verify(self, session: Any, plan: Any) -> tuple[ModuleResult, ...]:
-            del session, plan
+        def verify(
+            self,
+            session: Any,
+            plan: Any,
+            *,
+            output_control: Any = None,
+        ) -> tuple[ModuleResult, ...]:
+            del session, plan, output_control
             raise DeviceConnectionError("lost the device after reboot", stage="verification")
 
     orchestrator, _, _, _, _ = _orchestrator()

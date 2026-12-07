@@ -169,7 +169,14 @@ class UpgradeOrchestrator:
 
         try:
             device_log.info("verification: re-reading all module versions")
-            verified = self._verification.verify(session, plan)
+            # 具体会话可提供 CO0 临时输出控制：重启后未使能时，置高 CO0 即可
+            # 读取 servo/end_io，无需使能电机。假会话没有该属性时保持原行为。
+            output_control = getattr(session, "verification_output", None)
+            verified = self._verification.verify(
+                session,
+                plan,
+                output_control=output_control,
+            )
         except UpgradeError as exc:
             # 复检失败时仍要保留已执行的模块结果；否则报告里只剩一个设备级
             # 错误，无法判断烧写是否已经完成（2026-12-04 H18 实际踩坑）。
