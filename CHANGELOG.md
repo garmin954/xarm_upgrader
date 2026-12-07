@@ -1,5 +1,73 @@
 # CHANGELOG
 
+## v1.59 — 2026-12-07
+
+主题：PWR 应急恢复烧写（项目负责人明确授权的低层路径）。
+
+### 变更
+
+- 新增 `scripts/hardware_pwr_recovery.py`：控制器 not ready、正常预检读不到
+  版本时，直接调用生产 `ControllerFlashTool` 烧写 11 号板；仍校验身份、
+  控制器型号、架构、PWR 包唯一匹配与 SHA256。必须同时提供
+  `--allow-pwr-recovery-write` 与 `--ack-preflight-bypass`。
+- `Dg1000DeviceSession` 新增只读 `read_end_io_version()`；恢复路径在
+  `get_tgpio_version` 可读时传入真实末端版本，读不到时省略（11 号板不使用）。
+- `docs/HARDWARE_TESTS.md` 新增 §3.21（恢复记录）与 §15（脚本说明）；
+  H20 行同步；`docs/TASKS.md` 同步。
+
+### 验证结果
+
+- PWR `5.5.4 → 5.6.11` 恢复烧写：`ALL_SUCCEED_FLAG:T`、YMODEM 成功、
+  board 11 `upgrade success`、重启等待 100.59s。
+- 复检 `power_board=(0,[5,6,11,5,6,14])`：PWR 5.6.11、Safe 5.6.14。
+- 操作员松开急停并使能后，`hardware_smoke --strict` 通过：firmware 2.8.2 /
+  studio 2.8.0 / end_io 3.1.6 / safe 5.6.14 / pwr 5.6.11 / servo 7×5.0.19。
+
+### 例外说明
+
+本次跳过的是 `PreflightService` 的整包版本读取（控制器当前读不到
+servo/safe/pwr 版本），由项目负责人明确授权；包唯一匹配与 SHA256 未跳过。
+
+## v1.58 — 2026-12-04
+
+主题：H20 Safe/PWR 真机结果；PWR 降级后控制器异常，按 H23 停止。
+
+### 验证结果
+
+- Safe（板号 10）`5.6.15 → 5.6.14`：模块 INSTALLED、批次 105.42s；自动复检
+  因未使能 code 10，操作员使能后只读复检 `safe 5.6.14`，其它版本未变。
+- PWR（板号 11）`5.6.11 → 5.5.4`：模块 INSTALLED、批次 94.17s；重启后
+  控制器 `state=(0,5)`、`motor_enable_states` 全 -1、servo 版本 code 10、
+  `power_board_version=[0,0,0,0,0,0]`。操作员使能无效，按 H23 硬重启后仍为
+  state 5，版本仍不可读。
+- PWR 升回 5.6.11 因预检无法完成版本校验而未执行任何写操作（AGENTS 规则 2）；
+  按 H23 停止工具写操作，交平台/硬件恢复。
+
+### 变更
+
+- `configs/pwr_config.ini` 增加警告：禁止再次执行 5.5.4 目标，除非平台/
+  硬件团队给出恢复方案。
+- `docs/HARDWARE_TESTS.md` 新增 §3.19（Safe 通过）与 §3.20（PWR 异常）；
+  H20 记 `[~]`。`docs/TASKS.md` 同步。
+
+## v1.57 — 2026-12-04
+
+主题：H20 Safe/PWR 独立烧写联调脚本。
+
+### 变更
+
+- 新增 `scripts/hardware_safe_pwr_upgrade.py`：`--item safe|pwr` 一次只启用
+  一个模块，复用生产 `run_upgrade()`；实际烧写需要匹配模块的
+  `--allow-safe-write` / `--allow-pwr-write`、`--confirm-version` 与
+  `--ack-platform-recovery`。
+- 新增配置文件，按模块命名而非 H 编号：`configs/safe_config.ini`（目标
+  `5.6.14`）、`configs/pwr_config.ini`（目标 `5.5.4`）。
+- 新增 29 例单元测试：计划契约、模块匹配授权、生产批次接线、失败语义与
+  默认配置路径。
+- 真机只读预览通过：safe `5.6.15 → 5.6.14`（board 10）、pwr
+  `5.6.11 → 5.5.4`（board 11），零写操作。
+- `docs/HARDWARE_TESTS.md §14`、`docs/TESTING.md`、`docs/TASKS.md` 同步。
+
 ## v1.56 — 2026-12-04
 
 主题：断使能门禁限定为 Servo 模块。

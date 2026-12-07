@@ -80,6 +80,14 @@ H19 End IO（板号 9）烧写用 `python scripts/hardware_end_io_upgrade.py
 其它 major 直接阻断。末端板烧写**不要求断使能**（该门禁只用于 Servo/
 关节）；预检仍需版本可读，不要按急停。成功后重启一次并复检末端版本，
 失败即停、由操作员手动重启恢复（H23）。
+H20 Safe/PWR 烧写用 `python scripts/hardware_safe_pwr_upgrade.py --item
+safe|pwr --preview-only` 先做只读预览（配置按模块命名：
+`configs/safe_config.ini` 目标 `5.6.14`、`configs/pwr_config.ini` 目标
+`5.5.4`，默认 IP `192.168.1.76`）；实际烧写必须再加
+`--confirm-version <目标>`、匹配模块的 `--allow-safe-write` /
+`--allow-pwr-write` 与 `--ack-platform-recovery`。一次只烧一个模块；Safe/PWR
+不要求断使能（门禁只用于 Servo），但预检仍需版本可读，不要按急停。成功后
+重启一次并复检模块版本，失败即停、由操作员手动重启恢复（H23）。
 
 至少覆盖：
 - XS1305 + DG1000 目标验收组合。

@@ -19,5 +19,4 @@ log/
 # GitHub's 100 MB file limit.
 packages/
 tools/
-configs/
 driver_update_tool/

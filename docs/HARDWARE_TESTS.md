@@ -98,7 +98,7 @@ H12 已用 `scripts/hardware_all_skipped.py` 在 `192.168.1.76` 验证：六项�
 |---|---|---|---|---|
 | H18 | [x] | Servo 逐轴烧写（1..N），同一时间一轴 | `upgrades/drivers/servo/upgrader.py`、`upgrades/drivers/flash_tool.py:163`、`scripts/hardware_servo_single_axis.py`（§11）、`scripts/hardware_servo_full_upgrade.py`（§12） | 每轴各执行一次；轴号与日志一致；失败即停；**烧写前必须断使能**。单轴 axis 1 `5.0.19→5.0.18` 通过；断使能门禁反例实机通过（§3.15）；全轴以目标 `5.0.19` 完成 7 轴烧写并重启，人工复检 7 轴全部 `5.0.19`（§3.16）。自动复检因使能时机失败，属 H11 范畴 |
 | H19 | [~] | End IO 板号 9：Boot ID 1 与 9 | `flash_tool.py`、`DRIVER_FLASH.md §5`、`scripts/hardware_end_io_upgrade.py`（§13） | 新版 3.x → `AA 09` 路径已真机通过（§3.18：`3.1.7 → 3.1.6`，模块 INSTALLED，人工复检版本正确）；V1.x → `AA 01` 待 V1.x 末端板（H40） |
-| H20 | [ ] | Safe 板 10 / PWR 板 11 | `upgrades/drivers/safe`、`pwr` | 成功标记 `ALL_SUCCEED_FLAG:T`；复检版本正确 |
+| H20 | [~] | Safe 板 10 / PWR 板 11 | `upgrades/drivers/safe`、`pwr`、`scripts/hardware_safe_pwr_upgrade.py`（§14）、`scripts/hardware_pwr_recovery.py`（§15） | Safe `5.6.15 → 5.6.14` 通过并复检；PWR `5.6.11 → 5.5.4` 后控制器 state 5，经应急恢复烧回 `5.6.11`（§3.20、§3.21）。PWR 5.5.4 兼容性问题待平台确认 |
 | H21 | [ ] | 真实输出解析（stdout/stderr、`SINGLE_SUCCEED_FLAG`） | `upgrades/drivers/flash_tool.py` | 退出码 0 但标记 F 仍判失败 |
 | H22 | [ ] | 驱动切换：kill → `rmmod` → `insmod` → `chmod` | 归档内 `flash.py`（客户端只调用） | `.ko` 成功加载；服务按预期停止/恢复 |
 | H23 | [ ] | 烧写失败后的现场与人工恢复 | `flash_tool.py`、`docs/DRIVER_FLASH.md §9.2` | 2026-12-04 已确认流程：失败即停、不烧剩余关节；操作员手动重启控制器恢复驱动/服务；仍不行则硬重启，最后汇总失败板卡。**流程已确认，失败场景未实际触发** |
@@ -646,6 +646,101 @@ Studio 中断使能、保持 state 0，不要按急停（急停 state 4 会让
       直到 V1.x 路径被验证
 ```
 
+### 3.19 2026-12-04 H20 Safe 板真机烧写（5.6.15 → 5.6.14）
+
+```text
+日期 / 执行人：2026-12-04 / 项目负责人
+设备：XS1305（SN XS130510D43A04）+ DG1000（SN DG100022050L01）
+环境：192.168.1.76 / 机械臂使能状态 / 目标 5.6.14（当前 safe 5.6.15）
+执行项：H20 Safe（板号 10）实际烧写
+命令或操作：
+  python scripts/hardware_safe_pwr_upgrade.py --item safe \
+      --confirm-version 5.6.14 --allow-safe-write \
+      --ack-platform-recovery --json
+结果：模块 INSTALLED；批次 105.42s；自动复检因未使能失败，人工复检通过
+证据：
+- 预览：safe READY 5.6.15 → 5.6.14；board_id=10；
+  包 xArmSafeApp_V5.6.14_debug_20250805.bin（48,948 bytes）
+- 烧写与重启完成：模块状态 INSTALLED；批次最终 FAILED 仅发生在复检阶段
+- 复检错误：get_servo_version(1) code 10（DEVICE_READ_FAILED，stage: sdk）
+- 操作员使能后只读复检：safe 5.6.14（计划 SKIPPED）；
+  servo 7×5.0.19、firmware 2.8.2、studio 2.8.0、end_io 3.1.6、pwr 5.6.11 未变
+- 原始报告：log/safe_flash_20261204.json；复检：log/safe_verify_20261204.json
+偏差与风险：
+- 自动复检失败是使能时机问题，不是烧写失败（H11）
+后续动作：无；Safe 路径闭环
+```
+
+### 3.20 2026-12-04 H20 PWR 板烧写后控制器异常（5.6.11 → 5.5.4）
+
+```text
+日期 / 执行人：2026-12-04 / 项目负责人
+设备：XS1305（SN XS130510D43A04）+ DG1000（SN DG100022050L01）
+环境：192.168.1.76 / 机械臂使能状态 / 目标 5.5.4（当前 pwr 5.6.11）
+执行项：H20 PWR（板号 11）实际烧写
+命令或操作：
+  python scripts/hardware_safe_pwr_upgrade.py --item pwr \
+      --confirm-version 5.5.4 --allow-pwr-write \
+      --ack-platform-recovery --json
+结果：模块 INSTALLED；批次 94.17s；重启后控制器未恢复可读状态
+证据：
+- 预览：pwr READY 5.6.11 → 5.5.4；board_id=11；
+  包 xArmPwrApp_V5.5.4_debug_20220817.bin（36,388 bytes）
+- 烧写与重启完成：模块状态 INSTALLED；批次最终 FAILED 在复检阶段
+- 复检错误：get_servo_version(1) code 10（DEVICE_READ_FAILED，stage: sdk）
+- 操作员使能后仍不可读；只读 SDK 诊断：
+    get_state=(0,5)（not ready）、error_code=0、warn_code=0
+    motor_enable_states=[-1,-1,-1,-1,-1,-1,-1,-1]
+    get_servo_version(1)=(10,'*.*.*')
+    get_tgpio_version=(0,'3.1.6')
+    power_board_version=(0,[0,0,0,0,0,0])
+- 按 H23 硬重启（控制器断电重上电）后，state 仍为 5，版本仍不可读
+- 原始报告：log/pwr_flash_20261204.json
+偏差与风险：
+- PWR 5.5.4 烧写后电源板版本上报全 0，控制器停留在 not ready；
+  根因待平台/硬件确认（PWR 固件兼容性问题需重点排查）
+- 控制器仍可通过 SSH/SDK 连接，tgpio 可读，但 servo/safe/pwr 版本不可读
+- 由于预检无法完成版本校验，PWR 升回 5.6.11 未执行任何写操作（AGENTS 规则 2）
+后续动作：按 H23 停止工具写操作，交给平台/硬件恢复；恢复后先只读确认
+      state 0 与六类版本可读，再评估是否继续 H20
+```
+
+### 3.21 2026-12-07 PWR 应急恢复烧写（5.5.4 → 5.6.11）
+
+```text
+日期 / 执行人：2026-12-07 / 项目负责人授权
+设备：XS1305（SN XS130510D43A04）+ DG1000（SN DG100022050L01）
+环境：192.168.1.76 / 控制器 not ready / 目标 PWR 5.6.11
+执行项：PWR 板 11 应急恢复（底层路径，跳过整包版本预检）
+命令或操作：
+  python scripts/hardware_pwr_recovery.py \
+      --confirm-version 5.6.11 \
+      --allow-pwr-recovery-write --ack-preflight-bypass --json
+结果：烧写成功；控制器重启并重连；PWR 恢复为 5.6.11
+证据：
+- 只读校验：身份/架构/末端版本可读；PWR 包唯一匹配
+  xArmPwrApp_V5.6.11_debug_20250703.bin（62,280 bytes，SHA256 5c202c5d…）
+- 烧写：board 11、ALL_SUCCEED_FLAG:T、exit 0、YMODEM 成功、
+  SINGLE_SUCCEED_FLAG:T、日志 "upgrade success"
+- 重启等待 100.59s，wait_until_ready 成功
+- 复检 power_board=(0,[5,6,11,5,6,14])：PWR 5.6.11、Safe 5.6.14
+- 复检 state=(0,4)、error_code=2、motor_enable_states 全 0；
+  servo/tgpio 因 state 4 仍返回 code 10
+- 操作员松开急停并在 Studio 使能后，`hardware_smoke.py --strict` 通过：
+  firmware 2.8.2 / studio 2.8.0 / end_io 3.1.6 / safe 5.6.14 /
+  pwr 5.6.11 / servo 7×5.0.19
+- 原始报告：log/pwr_recovery_20261207.json；
+  复检：log/post_recovery_smoke_20261207.json
+偏差与风险：
+- 本次为**应急恢复**，跳过 PreflightService 的整包版本读取（控制器读不到
+  servo/safe/pwr 版本）；由项目负责人明确授权，仅烧写 11 号板
+- 身份、架构、包唯一匹配与 SHA256 仍完成校验；未绕过包校验
+- PWR 5.5.4 的兼容性问题仍需平台/硬件确认，`configs/pwr_config.ini` 已加
+  禁止再次执行的警告
+后续动作：PWR 已恢复 5.6.11；2026-12-07 项目负责人决定暂停，Safe 保持
+      5.6.14、End IO 保持 3.1.6，不再写设备；后续需要时再安排恢复
+```
+
 ## 4. 判定原则
 
 - 任一写操作前，设备身份、SN、机型、控制器型号、架构、版本和包校验必须全部完成；
@@ -1016,3 +1111,84 @@ python scripts/hardware_end_io_upgrade.py \
 
 当前测试台只有新版末端板（3.x），`3.1.7 → 3.1.6` 的 Boot ID 9 路径已在
 §3.18 真机验证；V1.x → Boot ID 1 需要另一块 V1.x 末端板，受 H40 阻塞。
+
+## 14. H20 Safe（板号 10）/ PWR（板号 11）烧写联调脚本
+
+`scripts/hardware_safe_pwr_upgrade.py` 直接复用生产 `run_upgrade()`，一次只
+启用 `safe` 或 `pwr` 之一，由生产 `SafeUpgrader` / `PwrUpgrader` →
+`ControllerFlashTool` 烧写对应板卡；成功后最多重启一次并复检该模块版本。
+它不复制锁、上传、烧写、重启或复检逻辑。
+
+配置文件按模块命名，不使用 H 编号：
+
+- `configs/safe_config.ini`：只启用 safe，目标 `5.6.14`（当前 `5.6.15`）；
+- `configs/pwr_config.ini`：只启用 pwr，目标 `5.5.4`（当前 `5.6.11`）。
+
+```bash
+# Safe：只读预览 / 实际烧写
+python scripts/hardware_safe_pwr_upgrade.py --item safe --preview-only
+python scripts/hardware_safe_pwr_upgrade.py --item safe \
+    --confirm-version 5.6.14 --allow-safe-write --ack-platform-recovery
+
+# PWR：只读预览 / 实际烧写
+python scripts/hardware_safe_pwr_upgrade.py --item pwr --preview-only
+python scripts/hardware_safe_pwr_upgrade.py --item pwr \
+    --confirm-version 5.5.4 --allow-pwr-write --ack-platform-recovery
+```
+
+安全前置：
+
+- 一次只烧一个模块；`--item` 必填，缺少时返回 `2`；
+- 实际烧写必须同时提供 `--confirm-version`、匹配模块的写授权
+  （`--allow-safe-write` / `--allow-pwr-write`）与 `--ack-platform-recovery`；
+  使用另一个模块的授权参数会被拒绝；
+- 计划必须只有指定模块、目标与配置一致、状态为 `READY` 或 `SKIPPED`；
+  `READY` 必须携带唯一包；
+- Safe/PWR 板烧写**不要求断使能**：断使能门禁只用于 Servo/关节
+  （板号 1-7）。但预检需要读取版本，仍然**不要按急停**：急停 state 4
+  会让版本读取返回 code 10；
+- 失败后生产编排停止当前设备，不重试、不继续其它板、不自动重启；操作员
+  手动重启控制器恢复驱动/服务，仍不行再硬重启（H23）；
+- 成功后控制器重启一次并复检模块版本；重启窗口内需要完成急停释放与
+  **授权使能**（Studio Enable），否则复检会因读版本失败（code 10）而
+  `FAILED`；工具不会自动使能或运动。
+
+退出码：`0` 预览成功、无需升级或烧写并复检成功；`1` 设备/预检/烧写/重启/
+复检失败；`2` 参数、配置、资源或计划契约错误（未执行烧写）。
+
+2026-12-04 只读预览通过：safe `5.6.15 → 5.6.14`（board 10，
+`xArmSafeApp_V5.6.14_debug_20250805.bin`，48,948 bytes）；pwr
+`5.6.11 → 5.5.4`（board 11，`xArmPwrApp_V5.5.4_debug_20220817.bin`，
+36,388 bytes）。实际烧写结果见 §3.19、§3.20。
+
+## 15. PWR 应急恢复脚本（跳过整包版本预检）
+
+`scripts/hardware_pwr_recovery.py` 是**应急路径**，不是正常升级入口。当
+PWR 降级导致控制器停在 not ready、`PreflightService` 无法读取 servo/safe/pwr
+版本时，用生产 `ControllerFlashTool` 直接烧写 11 号板。
+
+```bash
+# 只读预览：身份、架构、末端版本、PWR 包唯一匹配与 SHA256
+python scripts/hardware_pwr_recovery.py --preview-only
+
+# 应急恢复：必须同时确认写授权与“跳过预检”声明
+python scripts/hardware_pwr_recovery.py \
+    --confirm-version 5.6.11 \
+    --allow-pwr-recovery-write --ack-preflight-bypass
+```
+
+安全前置：
+
+- 只烧 11 号板；不改 Safe/End IO/Servo；
+- 仍校验设备身份、控制器型号、架构、PWR 包唯一匹配与 SHA256；
+- 跳过的是 `PreflightService` 的整包版本读取。PWR 当前版本使用生产批次
+  最后确认的 `5.5.4` 做 major 校验，不是实时读取值；
+- 实际执行必须同时提供 `--allow-pwr-recovery-write` 与
+  `--ack-preflight-bypass`；缺少任一参数返回 `2`，不连接设备；
+- 失败即停，不重试、不自动恢复；操作员按 H23 处理；
+- 成功后重启一次并等待重连；仍需操作员释放急停/使能后做六类版本只读复检。
+
+退出码：`0` 预览通过或烧写并重启成功；`1` 连接/烧写/重启失败；`2` 参数、
+配置、包校验或授权错误（未执行烧写）。
+
+本次使用记录见 §3.21。

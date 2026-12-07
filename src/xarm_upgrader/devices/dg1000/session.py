@@ -405,6 +405,14 @@ class Dg1000DeviceSession:
         """读取六类版本；Studio 失败只记 warning。"""
         return self._read_versions().versions
 
+    def read_end_io_version(self) -> Version:
+        """只读末端版本，不触发 servo/safe/pwr 读取。
+
+        供末端板烧写的 Boot ID 判定和故障恢复路径使用：控制器处于 not ready
+        时整包版本读取会失败，但 ``get_tgpio_version`` 仍可能可读。
+        """
+        return self._require_adapter().read_end_io_version()
+
     def read_motor_enable_states(self) -> tuple[bool, ...]:
         """读取轴 1..N 的电机使能状态；``True`` 表示使能。
 
