@@ -8,7 +8,7 @@ from xarm_upgrader.application.result_service import ResultService, utcnow
 from xarm_upgrader.application.upgrade_orchestrator import UpgradeOrchestrator
 from xarm_upgrader.devices.device_factory import DeviceFactory
 from xarm_upgrader.domain.cancellation import CancellationCheck
-from xarm_upgrader.domain.enums.states import DeviceState
+from xarm_upgrader.domain.enums.states import DeviceState, ModuleState
 from xarm_upgrader.domain.exceptions import UpgradeCancelled, UpgradeError
 from xarm_upgrader.domain.models.results import BatchResult, DeviceUpgradeResult
 from xarm_upgrader.domain.ports import DeviceSession
@@ -93,12 +93,22 @@ class BatchManager:
                 result = self._orchestrator.upgrade_device(session, request, cancellation=token)
             except UpgradeCancelled as exc:
                 # 取消不是设备故障：当前设备记 STOPPED，并阻止后续 IP 启动。
-                result = self._results.stopped_device(ip, exc, started_at=started)
+                modules = self._results.unplanned_modules(
+                    request.config,
+                    message="not planned: cancelled before device setup",
+                )
+                result = self._results.stopped_device(ip, exc, modules=modules, started_at=started)
                 cancelled = True
             except UpgradeError as exc:
                 # 连接/身份/版本/包/锁等失败：只影响当前设备。记录结果后
                 # 继续下一台；批次退出码会体现本次失败。
-                result = self._results.device_for_error(ip, exc, started_at=started)
+                modules = self._results.unplanned_modules(
+                    request.config,
+                    message="not planned: device setup failed",
+                )
+                result = self._results.device_for_error(
+                    ip, exc, modules=modules, started_at=started
+                )
             finally:
                 # 无论成功、失败还是取消，都必须关闭会话并释放设备锁。
                 # 关闭失败只追加批次警告，不能覆盖已经得到的 result。
@@ -172,13 +182,20 @@ def _log_device_result(
         )
         return
     code = "" if result.error_code is None else f" [{result.error_code.value}]"
+    # 最终设备结果是默认级别下唯一的一条 ERROR；把失败模块名带进来，
+    # 这样既保留模块上下文，又不需要模块层再打印一条重复的长错误。
+    failed_items = [
+        module.item.value for module in result.modules if module.state is ModuleState.FAILED
+    ]
+    prefix = f"{', '.join(failed_items)}: " if failed_items else ""
     device_log.error(
-        "device %d/%d: %s%s (%s): %s",
+        "device %d/%d: %s%s (%s): %s%s",
         index,
         total,
         result.state.value,
         code,
         duration_text,
+        prefix,
         result.message or "no detail",
     )
 

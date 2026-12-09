@@ -232,7 +232,9 @@ class ControllerFlashTool:
             )
             disabled = self._check_motors_disabled(device, context)
             if disabled is not None:
-                progress_logger(str(getattr(device, "ip", "-")), boards[0].item.value).error(
+                # 具体原因由模块汇总和设备最终结果统一输出；这里只留调试
+                # 细节，避免同一个门禁失败在日志里重复出现多条 ERROR。
+                progress_logger(str(getattr(device, "ip", "-")), boards[0].item.value).debug(
                     "motor enable gate refused flashing: %s", disabled.reason
                 )
                 return disabled

@@ -84,10 +84,18 @@ class UpgradeOrchestrator:
             plan = self._preflight.build_plan(session, request)
         except UpgradeCancelled as exc:
             device_log.warning("preflight cancelled: %s", exc)
-            return self._results.stopped_device(ip, exc, started_at=started)
+            modules = self._results.unplanned_modules(
+                request.config,
+                message="not planned: preflight cancelled",
+            )
+            return self._results.stopped_device(ip, exc, modules=modules, started_at=started)
         except UpgradeError as exc:
             device_log.error("preflight blocked [%s]: %s", exc.code.value, exc)
-            return self._results.device_for_error(ip, exc, started_at=started)
+            modules = self._results.unplanned_modules(
+                request.config,
+                message="not planned: preflight failed",
+            )
+            return self._results.device_for_error(ip, exc, modules=modules, started_at=started)
 
         _log_plan(device_log, plan)
         if not plan.requires_reboot:
@@ -130,7 +138,6 @@ class UpgradeOrchestrator:
                 return self._results.stopped_device(
                     ip, run.failure, modules=modules, started_at=started
                 )
-            device_log.error("module execution failed: %s", run.failure)
             return self._results.failed_device(ip, run.failure, modules=modules, started_at=started)
 
         try:

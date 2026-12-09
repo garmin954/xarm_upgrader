@@ -229,6 +229,68 @@ def test_run_returns_one_when_a_device_failed(
     assert "192.168.1.101: FAILED" in capsys.readouterr().out
 
 
+def test_failure_summary_is_split_into_device_module_and_reason(
+    config_file: Path,
+    resource_tree: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """失败结果按设备、模块、原因分层输出，避免把长原因塞进设备行。"""
+    from xarm_upgrader.domain.enums.errors import ErrorCode
+    from xarm_upgrader.domain.enums.modules import UpgradeItemType
+    from xarm_upgrader.domain.enums.states import DeviceState, ModuleState
+    from xarm_upgrader.domain.models.results import (
+        BatchResult,
+        DeviceUpgradeResult,
+        ModuleResult,
+    )
+    from xarm_upgrader.domain.models.version import Version
+
+    del resource_tree
+
+    class Manager:
+        def run(self, request, *, cancellation=None):
+            del request, cancellation
+            return BatchResult(
+                devices=(
+                    DeviceUpgradeResult(
+                        ip="192.168.1.76",
+                        state=DeviceState.FAILED,
+                        modules=(
+                            ModuleResult(
+                                item=UpgradeItemType.SERVO,
+                                state=ModuleState.FAILED,
+                                current_version=Version.parse("5.0.19"),
+                                target_version=Version.parse("5.0.18"),
+                                error_code=ErrorCode.DEVICE_NOT_DISABLED,
+                            ),
+                            ModuleResult(
+                                item=UpgradeItemType.END_IO,
+                                state=ModuleState.PENDING,
+                                current_version=Version.parse("3.1.7"),
+                                target_version=Version.parse("3.1.6"),
+                            ),
+                        ),
+                        error_code=ErrorCode.DEVICE_NOT_DISABLED,
+                        message=(
+                            "joint motors are enabled on axes [1, 2, 3]; "
+                            "the production procedure requires the arm to be disabled"
+                        ),
+                    ),
+                )
+            )
+
+    monkeypatch.setattr("xarm_upgrader.api._build_batch_manager", lambda factory=None: Manager())
+    assert main(["--config", str(config_file), "--ip", "192.168.1.76"]) == 1
+
+    output = capsys.readouterr().out
+    assert "Batch result: 0/1 device(s) successful" in output
+    assert "192.168.1.76: FAILED" in output
+    assert "5.0.19 -> 5.0.18" in output
+    assert "[DEVICE_NOT_DISABLED]" in output
+    assert "reason: joint motors are enabled on axes [1, 2, 3]" in output
+
+
 def test_ctrl_c_sets_the_token_instead_of_killing_the_run(
     config_file: Path,
     resource_tree: Path,

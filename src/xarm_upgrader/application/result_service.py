@@ -4,8 +4,9 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
+from xarm_upgrader.config.models import AppConfig
 from xarm_upgrader.domain.enums.errors import ErrorCode
-from xarm_upgrader.domain.enums.states import DeviceState
+from xarm_upgrader.domain.enums.states import DeviceState, ModuleState
 from xarm_upgrader.domain.exceptions import (
     ConnectionError as DeviceConnectionError,
 )
@@ -129,11 +130,34 @@ class ResultService:
             started_at=started_at,
         )
 
+    def unplanned_modules(
+        self,
+        config: AppConfig,
+        *,
+        message: str,
+    ) -> tuple[ModuleResult, ...]:
+        """在计划尚未生成时，用配置中的启用模块构造占位结果。
+
+        预检失败、工厂打开失败等场景还没有 ``UpgradePlan``，但操作员仍需
+        看到"本来准备升级哪些模块、目标版本是什么"。这些模块统一记为
+        ``PENDING``，不伪造 SKIPPED/FAILED 等实际未获得的状态。
+        """
+        return tuple(
+            ModuleResult(
+                item=item,
+                state=ModuleState.PENDING,
+                target_version=config.target_for(item),
+                message=message,
+            )
+            for item in config.common.enabled_items
+        )
+
     def device_for_error(
         self,
         ip: str,
         error: UpgradeError,
         *,
+        modules: tuple[ModuleResult, ...] = (),
         started_at: datetime | None = None,
     ) -> DeviceUpgradeResult:
         """把设备外层的异常映射成设备状态。
@@ -142,10 +166,10 @@ class ResultService:
         被阻断（``BLOCKED``）；取消单独记为 ``STOPPED``。
         """
         if is_cancellation(error):
-            return self.stopped_device(ip, error, started_at=started_at)
+            return self.stopped_device(ip, error, modules=modules, started_at=started_at)
         if isinstance(error, DeviceConnectionError):
-            return self.failed_device(ip, error, started_at=started_at)
-        return self.blocked_device(ip, error, started_at=started_at)
+            return self.failed_device(ip, error, modules=modules, started_at=started_at)
+        return self.blocked_device(ip, error, modules=modules, started_at=started_at)
 
     def batch(
         self,

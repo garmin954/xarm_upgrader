@@ -6,15 +6,17 @@
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 from typing import Any
 
-from xarm_upgrader.application.batch_manager import BatchManager
+from xarm_upgrader.application.batch_manager import BatchManager, _log_device_result
 from xarm_upgrader.application.cancellation_service import CancellationToken
 from xarm_upgrader.application.models import BatchRequest
 from xarm_upgrader.config.loader import load_config
 from xarm_upgrader.domain.enums.errors import ErrorCode
-from xarm_upgrader.domain.enums.states import DeviceState
+from xarm_upgrader.domain.enums.modules import UpgradeItemType
+from xarm_upgrader.domain.enums.states import DeviceState, ModuleState
 from xarm_upgrader.domain.exceptions import (
     ConnectionError as DeviceConnectionError,
 )
@@ -22,7 +24,8 @@ from xarm_upgrader.domain.exceptions import (
     DeviceBusyError,
     UpgradeCancelled,
 )
-from xarm_upgrader.domain.models.results import DeviceUpgradeResult
+from xarm_upgrader.domain.models.results import DeviceUpgradeResult, ModuleResult
+from xarm_upgrader.infrastructure.logging import progress_logger
 
 
 class FakeSession:
@@ -208,6 +211,34 @@ def test_orchestrator_cancellation_exception_stops_the_batch(config_file: Path) 
     assert factory.opened == ["192.168.1.10"]
     assert result.devices[0].state is DeviceState.STOPPED
     assert result.cancelled is True
+
+
+def test_failed_device_logs_only_one_error_with_module_context(caplog) -> None:
+    """设备级最终结果只打一条 ERROR，并带失败模块名和错误码。"""
+    result = DeviceUpgradeResult(
+        ip="192.168.1.10",
+        state=DeviceState.FAILED,
+        modules=(
+            ModuleResult(item=UpgradeItemType.SERVO, state=ModuleState.FAILED),
+            ModuleResult(item=UpgradeItemType.END_IO, state=ModuleState.PENDING),
+        ),
+        error_code=ErrorCode.DEVICE_NOT_DISABLED,
+        message="joint motors are enabled on axes [1, 2, 3]",
+    )
+
+    with caplog.at_level(logging.ERROR, logger="xarm_upgrader"):
+        _log_device_result(progress_logger("192.168.1.10"), 1, 1, result)
+
+    errors = [
+        record
+        for record in caplog.records
+        if record.name == "xarm_upgrader" and record.levelno == logging.ERROR
+    ]
+    assert len(errors) == 1
+    text = errors[0].getMessage()
+    assert "DEVICE_NOT_DISABLED" in text
+    assert "servo:" in text
+    assert "joint motors are enabled" in text
 
 
 # ---------------------------------------------------------------------------

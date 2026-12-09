@@ -1,5 +1,102 @@
 # CHANGELOG
 
+## v1.86 — 2026-12-09
+
+主题：预检失败时仍显示配置中的模块清单，避免 CLI 只剩一条 BLOCKED 原因。
+
+### 变更
+
+- `application/result_service.py::ResultService.unplanned_modules()`：在
+  尚未生成 `UpgradePlan` 时，按配置的 `common.items` 构造 `PENDING`
+  模块结果，并带上配置目标版本。
+- `device_for_error()` 增加 `modules` 参数，预检失败、连接失败、取消和
+  工厂打开失败现在都会携带模块占位结果。
+- `UpgradeOrchestrator` 在预检异常分支使用上述占位结果；模块状态统一为
+  `PENDING`，不伪造 `SKIPPED`/`FAILED` 等未实际获得的状态。
+- CLI 模块行对 `PENDING` 显示 `not executed`；若确实没有模块信息，显示
+  `modules: not available (no plan was built)`。
+- 更新编排器测试，断言预检失败/连接失败时仍返回 6 个配置模块。
+
+### 验证
+
+```text
+ruff check / format --check   通过
+mypy src                      通过（95 source files）
+pytest                        1071 passed
+```
+
+## v1.85 — 2026-12-09
+
+主题：优化 CLI 批次结果输出，按设备、模块、原因分层展示。
+
+### 变更
+
+- `cli.py::_print_result` 增加分隔线和批次总耗时，设备和模块结果改为对齐
+  的多行表格：
+  - 设备行：IP、最终状态、设备耗时；
+  - 模块行：名称、状态、当前版本 → 目标版本、复检版本或错误码；
+  - 失败原因单独换行并按 88 列折行，不再塞进设备行。
+- 模块状态 `INSTALLED` 会显示 `installed`；复检成功显示
+  `verified <version>`；失败显示 `[ERROR_CODE]`。
+- 保持原有可解析子串：`Batch result: N/M device(s) successful` 和
+  `<ip>: <STATE>`。
+- 新增 CLI 集成测试，验证失败结果的分层输出和原因折行。
+
+### 验证
+
+```text
+ruff check / format --check   通过
+mypy src                      通过（95 source files）
+pytest                        1071 passed
+```
+
+## v1.84 — 2026-12-09
+
+主题：在测试配置中临时放行 XF1305。
+
+### 变更
+
+- `configs/.lower_versions.ini` 的 `allow_arm_models` 增加 `XF1305`
+  （现为 `XI1305, XF1305`）。
+- 不需要改代码：`ArmModel.XF1305` 已在 `RECOGNIZED_ARM_MODELS` 中，身份
+  读取、SN 轴数映射（F=5）和 `allow_arm_models` 门禁均已支持；本次只使用
+  显式测试例外，不改变正式支持组合 `XS1305 + DG1000`。
+- 参数化 `test_build_plan_allows_explicit_extra_arm_model`，同时覆盖
+  `XI1305`（6 轴）和 `XF1305`（5 轴）。
+
+### 验证
+
+```text
+ruff check / format --check   通过
+mypy src                      通过（95 source files）
+pytest                        1070 passed
+```
+
+## v1.83 — 2026-12-09
+
+主题：消除同一模块失败在日志中被四层重复打印为 ERROR 的噪音。
+
+### 变更
+
+- `upgrades/drivers/flash_tool.py`：断使能门禁拒绝从 ERROR 降为 DEBUG。
+  具体原因由模块汇总和设备最终结果统一输出。
+- `application/device_upgrade_runner.py`：模块失败汇总从 ERROR 降为
+  WARNING，并去掉重复的 `reason`，只保留模块序号、错误码、target 和耗时。
+- `application/upgrade_orchestrator.py`：删除 `run.failure` 分支的
+  `module execution failed` ERROR；该异常已由模块汇总和最终设备结果记录。
+  保留 `except UpgradeError` 的兜底日志，用于真正未预期的异常。
+- `application/batch_manager.py`：设备最终结果仍是唯一 ERROR，并在消息前
+  带上失败模块名（如 `servo: ...`），弥补模块上下文。
+- 新增回归测试，断言设备失败只产生一条 ERROR，且包含模块名和错误码。
+
+### 验证
+
+```text
+ruff check / format --check   通过
+mypy src                      通过（95 source files）
+pytest                        1069 passed
+```
+
 ## v1.82 — 2026-12-09
 
 主题：删除确认无实际调用的私有逻辑、空包和重复制品。

@@ -275,7 +275,7 @@ def _log_module_result(
     position: int,
     total: int,
 ) -> None:
-    """输出单模块结果；失败时带错误码和安装器给出的原因。"""
+    """输出单模块结果；失败时带错误码、目标版本和耗时。"""
     if module.state is ModuleState.INSTALLED:
         module_log.info("module %d/%d: installed in %.1fs", position, total, elapsed_s)
         return
@@ -291,17 +291,15 @@ def _log_module_result(
     code = ""
     if report is not None and report.error_code is not None:
         code = f" [{report.error_code.value}]"
-    reason = ""
-    if report is not None and report.reason:
-        reason = f": {report.reason}"
-    module_log.error(
-        "module %d/%d: failed in %.1fs%s (target %s)%s",
+    # 失败原因由设备级最终结果统一输出；这里只保留模块序号、错误码、
+    # target 和耗时，避免同一段 reason 在模块层和设备层各打印一次。
+    module_log.warning(
+        "module %d/%d: failed in %.1fs%s (target %s)",
         position,
         total,
         elapsed_s,
         code,
         planned.target_version.normalized,
-        reason,
     )
 
 

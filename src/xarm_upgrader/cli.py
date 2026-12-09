@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+import textwrap
 from collections.abc import Sequence
 from dataclasses import replace
 
@@ -18,8 +19,14 @@ from xarm_upgrader.config.loader import (
     parse_allow_arm_models,
 )
 from xarm_upgrader.config.models import AppConfig
+from xarm_upgrader.domain.enums.states import DeviceState, ModuleState
 from xarm_upgrader.domain.exceptions import UpgradeError
-from xarm_upgrader.domain.models.results import BatchResult, ModuleResult
+from xarm_upgrader.domain.models.results import (
+    BatchResult,
+    DeviceUpgradeResult,
+    ModuleResult,
+)
+from xarm_upgrader.domain.models.version import Version
 from xarm_upgrader.exit_codes import (
     ExitCode,
     exit_code_for_batch,
@@ -179,27 +186,80 @@ def _print_warnings(warnings: list[str]) -> None:
 
 
 def _print_result(result: BatchResult) -> None:
+    """打印批次、设备和模块的分层结果。"""
     total = len(result.devices)
     failed = len(result.failed_devices)
-    print(f"Batch result: {total - failed}/{total} device(s) successful")
+    duration = result.duration_s
+    duration_text = f", {duration:.1f}s total" if duration is not None else ""
+    separator = "=" * 72
+
+    print(separator)
+    print(f"Batch result: {total - failed}/{total} device(s) successful{duration_text}")
     if result.cancelled:
         print("  the batch was cancelled by the operator; remaining devices were not started")
+    print(separator)
+
+    if not result.devices:
+        print("\n  no devices were processed")
     for device in result.devices:
-        suffix = f" - {device.message}" if device.message else ""
-        print(f"  {device.ip}: {device.state.value}{suffix}")
-        for module in device.modules:
-            detail = _module_detail(module)
-            print(f"    {module.item.value}: {module.state.value}{detail}")
+        _print_device_result(device)
+
     if result.warnings:
-        print("Warnings:")
+        print("\nWarnings:")
         for warning in result.warnings:
             print(f"  - {warning}")
 
 
+def _print_device_result(device: DeviceUpgradeResult) -> None:
+    """打印一台设备的最终状态、模块明细和失败原因。"""
+    duration = device.duration_s
+    duration_text = f" ({duration:.1f}s)" if duration is not None else ""
+    print(f"\n  {device.ip}: {device.state.value}{duration_text}")
+    if not device.modules:
+        print("    modules: not available (no plan was built)")
+    for module in device.modules:
+        print(f"    {_module_line(module)}")
+    if device.message:
+        label = (
+            "reason"
+            if device.state in (DeviceState.FAILED, DeviceState.BLOCKED, DeviceState.STOPPED)
+            else "note"
+        )
+        print(
+            textwrap.fill(
+                device.message,
+                width=88,
+                initial_indent=f"    {label}: ",
+                subsequent_indent=" " * (4 + len(label) + 2),
+            )
+        )
+
+
+def _module_line(module: ModuleResult) -> str:
+    """一列对齐的模块结果行：名称、状态、当前版本、目标版本、附加信息。"""
+    current = _format_version(module.current_version)
+    target = _format_version(module.target_version)
+    detail = _module_detail(module)
+    return f"{module.item.value:<8} {module.state.value:<9} {current} -> {target}{detail}"
+
+
+def _format_version(version: Version | None) -> str:
+    """把可选版本格式化成列宽稳定的文本。"""
+    return "-" if version is None else version.normalized
+
+
 def _module_detail(module: ModuleResult) -> str:
-    """模块行的附加信息：复检版本优先，其次错误码。"""
+    """模块行的附加信息：复检版本优先，其次错误码，最后执行状态。"""
     if module.verified_version is not None:
-        return f" ({module.verified_version.normalized})"
+        return f"  verified {module.verified_version.normalized}"
     if module.error_code is not None:
-        return f" [{module.error_code.value}]"
+        return f"  [{module.error_code.value}]"
+    if module.state is ModuleState.INSTALLED:
+        return "  installed"
+    if module.state is ModuleState.PENDING:
+        return "  not executed"
+    if module.state is ModuleState.STOPPED:
+        return "  stopped"
+    if module.state is ModuleState.BLOCKED:
+        return "  blocked"
     return ""

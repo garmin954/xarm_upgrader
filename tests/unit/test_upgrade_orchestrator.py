@@ -379,6 +379,17 @@ def test_preflight_identity_error_blocks_without_lock(config_file: Path) -> None
 
     assert result.state is DeviceState.BLOCKED
     assert session.calls == []
+    assert [module.item.value for module in result.modules] == [
+        "firmware",
+        "studio",
+        "servo",
+        "end_io",
+        "safe",
+        "pwr",
+    ]
+    assert all(module.state is ModuleState.PENDING for module in result.modules)
+    assert result.modules[0].target_version is not None
+    assert result.modules[0].target_version.normalized == "2.8.2"
 
 
 def test_connection_error_is_failed_not_blocked(config_file: Path) -> None:
@@ -392,6 +403,8 @@ def test_connection_error_is_failed_not_blocked(config_file: Path) -> None:
 
     assert result.state is DeviceState.FAILED
     assert result.error_code is ErrorCode.CONNECTION_FAILED
+    assert len(result.modules) == 6
+    assert all(module.state is ModuleState.PENDING for module in result.modules)
 
 
 def test_busy_lock_blocks(config_file: Path) -> None:

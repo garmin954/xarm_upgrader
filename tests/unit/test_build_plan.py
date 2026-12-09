@@ -227,23 +227,34 @@ def test_build_plan_blocks_arm_models_other_than_xs1305(
         PreflightService().build_plan(session, _request(app_config))
 
 
+@pytest.mark.parametrize(
+    ("arm_sn", "arm_model", "axis_count", "device_type"),
+    [
+        ("XI130512345678", ArmModel.XI1305, 6, 6),
+        ("XF130512345678", ArmModel.XF1305, 5, 5),
+    ],
+)
 def test_build_plan_allows_explicit_extra_arm_model(
     resource_tree: Path,
     app_config: AppConfig,
+    arm_sn: str,
+    arm_model: ArmModel,
+    axis_count: int,
+    device_type: int,
 ) -> None:
-    """显式 allow_arm_models 可放行 XI1305，并在计划里留下警告。"""
+    """显式 allow_arm_models 可放行 XI1305/XF1305，并在计划里留下警告。"""
     del resource_tree
     common = dataclasses.replace(
         app_config.common,
         enabled_items=(UpgradeItemType.END_IO,),
-        allow_arm_models=frozenset({ArmModel.XI1305}),
+        allow_arm_models=frozenset({arm_model}),
     )
     config = dataclasses.replace(app_config, common=common)
     identity = _device(
-        arm_sn="XI130512345678",
-        arm_model=ArmModel.XI1305,
-        axis_count=6,
-        device_type=6,
+        arm_sn=arm_sn,
+        arm_model=arm_model,
+        axis_count=axis_count,
+        device_type=device_type,
     )
     session = _session(
         DeviceVersions(end_io=Version.parse("3.1.6")),
