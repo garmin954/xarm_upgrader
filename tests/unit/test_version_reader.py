@@ -1,4 +1,4 @@
-"""DG1000 版本读取的单元测试。"""
+"""xArm 控制器（Lite6/DG1000）版本读取的单元测试。"""
 
 from __future__ import annotations
 
@@ -7,12 +7,12 @@ from typing import Any
 
 import pytest
 
-from xarm_upgrader.devices.dg1000.version_reader import (
-    Dg1000VersionReader,
+from xarm_upgrader.devices.sdk.adapter import XArmSdkAdapter
+from xarm_upgrader.devices.xarm_controller.version_reader import (
+    XArmControllerVersionReader,
     _parse_studio_info,
     read_studio_version,
 )
-from xarm_upgrader.devices.sdk.adapter import XArmSdkAdapter
 from xarm_upgrader.domain.exceptions import DeviceReadError, VerificationError
 from xarm_upgrader.domain.models.version import Version
 
@@ -81,9 +81,9 @@ class FakeSdk:
         return (0, self._values["sn"])
 
 
-def _reader(sdk: FakeSdk | None = None) -> tuple[Dg1000VersionReader, FakeSdk]:
+def _reader(sdk: FakeSdk | None = None) -> tuple[XArmControllerVersionReader, FakeSdk]:
     sdk = sdk or FakeSdk()
-    return Dg1000VersionReader(XArmSdkAdapter(sdk)), sdk
+    return XArmControllerVersionReader(XArmSdkAdapter(sdk)), sdk
 
 
 # --- Studio WebSocket 响应解析 ---------------------------------------------

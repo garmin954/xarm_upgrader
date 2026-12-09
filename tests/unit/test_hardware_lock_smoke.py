@@ -255,7 +255,7 @@ def test_main_refuses_to_write_without_the_explicit_flag(
     def fail_factory() -> Any:
         raise AssertionError("factory must not be called before the flag check")
 
-    monkeypatch.setattr(script, "Dg1000DeviceFactory", fail_factory)
+    monkeypatch.setattr(script, "XArmControllerFactory", fail_factory)
 
     assert script.main(["--ip", IP]) == 2
     assert "--allow-lock-write" in capsys.readouterr().err
@@ -268,7 +268,7 @@ def test_main_wires_the_script_with_the_flag(
 ) -> None:
     session = FakeSession()
     ops = _ops(script, FakeRemote(alive=lambda pid: pid != 999_999))
-    monkeypatch.setattr(script, "Dg1000DeviceFactory", lambda: FakeFactory(session))
+    monkeypatch.setattr(script, "XArmControllerFactory", lambda: FakeFactory(session))
 
     def from_session(
         cls: type[Any],

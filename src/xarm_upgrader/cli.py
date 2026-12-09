@@ -70,6 +70,15 @@ def build_parser() -> argparse.ArgumentParser:
             "official support remains XS1305 + DG1000"
         ),
     )
+    parser.add_argument(
+        "--allow-preflight-co0",
+        action="store_true",
+        help=(
+            "enable the controlled preflight CO0 assist: set CO0 high before "
+            "reading identity, reopen it before reading versions, and restore it; "
+            "reversible output only, no motion"
+        ),
+    )
     return parser
 
 
@@ -87,6 +96,11 @@ def main(argv: Sequence[str] | None = None) -> int:
                     config.common,
                     allow_arm_models=config.common.allow_arm_models | extra_models,
                 ),
+            )
+        if args.allow_preflight_co0:
+            config = replace(
+                config,
+                common=replace(config.common, preflight_co0=True),
             )
         if args.check:
             return _run_check(config, args.ip, args.ip_file)
@@ -119,6 +133,11 @@ def _run_check(config: AppConfig, ip: str | None, ip_file: str | None) -> int:
         print(f"  {item.value} -> {config.versions.target_for(item).normalized}")
     print(f"Targets: {ip_status}")
     print(f"Local resources: OK ({len(report.checked)} paths checked)")
+    if config.common.preflight_co0:
+        print(
+            "Preflight CO0 assist: enabled "
+            "(CO0 high before identity read, reopened, restored; no motion)"
+        )
     _print_warnings(warnings)
     print("No device connection was attempted.")
     return int(ExitCode.SUCCESS)

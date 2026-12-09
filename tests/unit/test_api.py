@@ -27,6 +27,7 @@ class RecordingManager:
     def __init__(self) -> None:
         self.requests: list[BatchRequest] = []
         self.cancellations: list[object] = []
+        self.factories: list[object] = []
 
     def run(self, request: BatchRequest, *, cancellation=None) -> BatchResult:
         self.requests.append(request)
@@ -37,7 +38,12 @@ class RecordingManager:
 @pytest.fixture
 def manager(monkeypatch: pytest.MonkeyPatch) -> RecordingManager:
     recording = RecordingManager()
-    monkeypatch.setattr("xarm_upgrader.api._build_batch_manager", lambda: recording)
+
+    def build(factory=None):
+        recording.factories.append(factory)
+        return recording
+
+    monkeypatch.setattr("xarm_upgrader.api._build_batch_manager", build)
     return recording
 
 
@@ -110,6 +116,20 @@ def test_api_forwards_the_cancellation_token(
     run_upgrade("192.168.1.50", config=app_config, cancellation=token)
 
     assert manager.cancellations == [token]
+
+
+def test_api_forwards_the_injected_factory(
+    app_config: AppConfig,
+    resource_tree: Path,
+    manager: RecordingManager,
+) -> None:
+    """测试台注入的会话工厂必须原样传给批次管理器。"""
+    del resource_tree
+    marker = object()
+
+    run_upgrade("192.168.1.50", config=app_config, factory=marker)  # type: ignore[arg-type]
+
+    assert manager.factories == [marker]
 
 
 def test_corrupt_package_blocks_the_batch_before_any_device(

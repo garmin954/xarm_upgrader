@@ -125,6 +125,18 @@ class XArmSdkAdapter:
     """封装一台设备上的 SDK 只读调用。"""
 
     def __init__(self, sdk: SdkLike) -> None:
+        """绑定一台设备上已经连接好的 SDK 对象。
+
+        适配器只保存引用并转发只读调用，不负责连接、断开、重连或清理
+        错误状态；这些生命周期操作由调用方（如 ``XArmControllerSession``）
+        管理。这样适配器本身不产生副作用，测试也可以直接传入假 SDK。
+
+        参数:
+            sdk: 已连接并完成初始化的 xArm SDK 对象。真实实现是
+                ``xarm.XArmAPI``；测试中可传入满足 ``SdkLike`` 协议、
+                具有相同只读属性和方法的假对象。
+        """
+        # 只持有 SDK 引用，不接管其连接生命周期；所有读取方法都通过该引用转发。
         self._sdk = sdk
 
     def read_firmware_version(self) -> Version:

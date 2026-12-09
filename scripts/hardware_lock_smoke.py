@@ -41,7 +41,7 @@ from typing import Any, Protocol
 
 from xarm_upgrader.config.loader import DEFAULT_CONFIG_PATH, load_config
 from xarm_upgrader.config.models import AppConfig
-from xarm_upgrader.devices.device_factory import Dg1000DeviceFactory, default_client_id
+from xarm_upgrader.devices.device_factory import XArmControllerFactory, default_client_id
 from xarm_upgrader.devices.lock import (
     DEFAULT_LOCK_PATH,
     STAGING_DIRECTORY,
@@ -450,7 +450,7 @@ def probe(
     started_at: str | None = None,
 ) -> dict[str, Any]:
     """连接设备、执行 H6 检查并返回可序列化报告。"""
-    factory = session_factory or Dg1000DeviceFactory()
+    factory = session_factory or XArmControllerFactory()
     session: SessionLike = factory.open(ip, config=config)
     steps: list[Step] = []
     ops: LockOps | None = None
@@ -519,7 +519,7 @@ def _error(exc: BaseException) -> dict[str, str]:
 
 
 def _default_is_pid_alive(pid: int) -> bool:
-    """在本机判断 PID 是否存活；与 ``devices/dg1000/session.py`` 语义一致。"""
+    """在本机判断 PID 是否存活；与 ``devices/xarm_controller/session.py`` 语义一致。"""
     if pid <= 0:
         return False
     try:

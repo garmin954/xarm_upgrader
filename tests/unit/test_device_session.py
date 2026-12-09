@@ -1,4 +1,4 @@
-"""``Dg1000DeviceSession`` 的单元测试。
+"""``XArmControllerSession`` 的单元测试。
 
 不连接任何真实设备：SSH 传输、SDK、Studio 读取全部注入假对象。
 重点验证"会话把各适配器正确串起来"，而不是重新验证各适配器本身
@@ -23,8 +23,8 @@ from typing import Any
 
 import pytest
 
-from xarm_upgrader.devices.dg1000.session import Dg1000DeviceSession, SessionOptions
-from xarm_upgrader.devices.dg1000.version_reader import VersionReadResult
+from xarm_upgrader.devices.xarm_controller.session import SessionOptions, XArmControllerSession
+from xarm_upgrader.devices.xarm_controller.version_reader import VersionReadResult
 from xarm_upgrader.domain.enums.device import Architecture, ArmModel, ControllerModel
 from xarm_upgrader.domain.exceptions import (
     ConfigurationError,
@@ -212,7 +212,7 @@ class Harness:
         self.identity_calls = 0
         self.version_calls = 0
         self.studio_error: BaseException | None = None
-        self.session = Dg1000DeviceSession(
+        self.session = XArmControllerSession(
             ip=IP,
             options=_options(**option_overrides),
             transport_factory=lambda: self.transport,
@@ -257,7 +257,7 @@ def test_connect_uses_the_new_firmware_password_when_18330_answers() -> None:
 
 def test_connect_uses_the_legacy_password_when_18330_is_silent() -> None:
     harness = Harness()
-    session = Dg1000DeviceSession(
+    session = XArmControllerSession(
         ip=IP,
         options=_options(),
         transport_factory=lambda: harness.transport,
@@ -361,7 +361,7 @@ def test_read_identity_rejects_an_architecture_change() -> None:
             device_type=7,
         )
 
-    session = Dg1000DeviceSession(
+    session = XArmControllerSession(
         ip=IP,
         options=_options(),
         transport_factory=lambda: harness.transport,

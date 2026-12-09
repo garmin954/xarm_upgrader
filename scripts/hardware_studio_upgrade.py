@@ -67,7 +67,7 @@ from xarm_upgrader.application.models import BatchRequest
 from xarm_upgrader.application.preflight_service import PreflightService
 from xarm_upgrader.config.loader import load_config
 from xarm_upgrader.config.models import AppConfig
-from xarm_upgrader.devices.device_factory import Dg1000DeviceFactory
+from xarm_upgrader.devices.device_factory import XArmControllerFactory
 from xarm_upgrader.domain.cancellation import CancellationCheck
 from xarm_upgrader.domain.enums.modules import UpgradeItemType
 from xarm_upgrader.domain.enums.states import ModuleState
@@ -150,7 +150,7 @@ def execute(
     所有预期错误都落成 ``Step``，不向调用方抛出；``exit_code`` 取各阶段
     错误码的最大值（``2`` 优先于 ``1``）。
     """
-    session_factory = factory or Dg1000DeviceFactory()
+    session_factory = factory or XArmControllerFactory()
     builder = preflight or PreflightService()
     runner = upgrade_runner or _default_runner
 

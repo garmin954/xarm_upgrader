@@ -52,9 +52,9 @@ from typing import Any, Protocol
 
 from xarm_upgrader.config.loader import DEFAULT_CONFIG_PATH, load_config
 from xarm_upgrader.config.models import AppConfig
-from xarm_upgrader.devices.device_factory import Dg1000DeviceFactory
-from xarm_upgrader.devices.dg1000.version_reader import read_studio_version
+from xarm_upgrader.devices.device_factory import XArmControllerFactory
 from xarm_upgrader.devices.sdk.adapter import XArmSdkAdapter
+from xarm_upgrader.devices.xarm_controller.version_reader import read_studio_version
 from xarm_upgrader.domain.enums.device import Architecture
 from xarm_upgrader.domain.exceptions import UpgradeError
 from xarm_upgrader.domain.models.device import DeviceInfo
@@ -150,7 +150,7 @@ def preflight(
     先建立一次生产会话，读取架构和身份后关闭，再建立裸 SDK 连接用于本探针
     的写操作。两次连接是串行的，不会同时占用两个 SDK 客户端。
     """
-    factory = session_factory or Dg1000DeviceFactory()
+    factory = session_factory or XArmControllerFactory()
     result: dict[str, Any] = {
         "ok": False,
         "architecture": None,

@@ -196,7 +196,7 @@ def run_upgrade_with_spy(config: Any, ip: str) -> dict[str, Any]:
     """调用真实 ``run_upgrade``，但用 SpyFactory 阻止任何连接。"""
     spy = SpyFactory()
     outcome: dict[str, Any] = {"raised": None, "open_calls": 0}
-    with patch.object(api_module, "Dg1000DeviceFactory", lambda: spy):
+    with patch.object(api_module, "XArmControllerFactory", lambda: spy):
         try:
             run_upgrade(ips=[ip], config=config)
         except UpgradeError as exc:

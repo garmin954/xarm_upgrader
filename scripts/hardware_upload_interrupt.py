@@ -46,7 +46,7 @@ from typing import Any
 
 from xarm_upgrader.config.loader import DEFAULT_CONFIG_PATH, load_config
 from xarm_upgrader.config.models import AppConfig
-from xarm_upgrader.devices.device_factory import Dg1000DeviceFactory
+from xarm_upgrader.devices.device_factory import XArmControllerFactory
 from xarm_upgrader.domain.enums.errors import ErrorCode
 from xarm_upgrader.domain.enums.modules import UpgradeItemType
 from xarm_upgrader.domain.exceptions import (
@@ -331,7 +331,7 @@ def probe(
     installer_module.REMOTE_PACKAGE_NAME = TEST_PACKAGE_NAME
     installer_module.REMOTE_SCRIPT_PATH = TEST_SCRIPT_PATH
 
-    normal_factory = normal_session_factory or Dg1000DeviceFactory()
+    normal_factory = normal_session_factory or XArmControllerFactory()
     normal = normal_factory.open(ip, config=config)
     fault = None
     lock_acquired = False
@@ -381,7 +381,7 @@ def probe(
             abort_fraction=abort_fraction,
             target_remote_path=TEST_PACKAGE_PATH,
         )
-        fault_factory = Dg1000DeviceFactory(transport_factory=lambda: wrapper)
+        fault_factory = XArmControllerFactory(transport_factory=lambda: wrapper)
         fault = fault_factory.open(ip, config=config)
         steps.append(
             _step("connect-fault-session", lambda: fault.connect(config.common.connect_timeout_s))

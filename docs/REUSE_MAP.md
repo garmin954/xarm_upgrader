@@ -21,8 +21,8 @@
 | `infrastructure/ssh/transport.py` | `common/transport/ssh.py` `SSHTransport` (33-560) | A | 见 §2.1 |
 | `infrastructure/ssh/command.py` | `ssh.py::exec_command` (180-233)、`remote_cmd.py::_exec_cmds` (131-138) | B | 见 §2.2 |
 | `infrastructure/sdk/adapter.py` | `common/gl.py:51`、`command/robot_test_cmd.py:361,391,432` | B | 见 §3 |
-| `devices/dg1000/identity.py` | `robot_test_cmd.py:259,275-278,440-448,856` | A | 见 §4 |
-| `devices/dg1000/version_reader.py` | `robot_test_cmd.py::get_board_version` (341-504) | A | 见 §3 |
+| `devices/xarm_controller/identity.py` | `robot_test_cmd.py:259,275-278,440-448,856` | A | 见 §4 |
+| `devices/xarm_controller/version_reader.py` | `robot_test_cmd.py::get_board_version` (341-504) | A | 见 §3 |
 | `upgrades/firmware/` | `handlers/tools/firmware.py::install_script` (66-153)、`update_firmware` (262-348)、`rewrite_init_script` (350-363) | A | 见 §5 |
 | `upgrades/studio/` | `handlers/tools/cmds/remote_cmd.py::install_script` (38-113)、`install_offline` (406-520)、`_get_gz_size`/`_check_size` (358-403) | A | 见 §6 |
 | `upgrades/drivers/*` | `firmware.py::flash_joint_lite6_firmware` (943-1183)、`decompression_flash_tool` (690-699) | B | 见 §7 |

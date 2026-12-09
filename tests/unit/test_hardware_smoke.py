@@ -285,7 +285,7 @@ def test_main_wires_the_script_without_touching_a_device(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     session = FakeSession()
-    monkeypatch.setattr(script, "Dg1000DeviceFactory", lambda: FakeFactory(session))
+    monkeypatch.setattr(script, "XArmControllerFactory", lambda: FakeFactory(session))
 
     assert script.main(["--ip", IP, "--config", str(config_file)]) == 0
     assert session.calls[-1] == "close"

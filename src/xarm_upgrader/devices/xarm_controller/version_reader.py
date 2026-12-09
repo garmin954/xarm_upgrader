@@ -255,8 +255,8 @@ class VersionReadResult:
     warnings: tuple[str, ...] = ()
 
 
-class Dg1000VersionReader:
-    """读取 DG1000 的六类版本。"""
+class XArmControllerVersionReader:
+    """读取 xArm 控制器（当前为 Lite6/DG1000）的六类版本。"""
 
     def __init__(self, adapter: XArmSdkAdapter) -> None:
         self._adapter = adapter
@@ -311,7 +311,7 @@ class Dg1000VersionReader:
 
 __all__ = [
     "STUDIO_WS_PORT",
-    "Dg1000VersionReader",
     "VersionReadResult",
+    "XArmControllerVersionReader",
     "read_studio_version",
 ]

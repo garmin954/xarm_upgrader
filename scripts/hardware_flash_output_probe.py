@@ -43,7 +43,7 @@ from typing import Any
 
 from xarm_upgrader.config.loader import DEFAULT_CONFIG_PATH, load_config
 from xarm_upgrader.config.models import AppConfig
-from xarm_upgrader.devices.device_factory import Dg1000DeviceFactory
+from xarm_upgrader.devices.device_factory import XArmControllerFactory
 from xarm_upgrader.domain.enums.device import Architecture
 from xarm_upgrader.domain.exceptions import UpgradeError
 from xarm_upgrader.domain.models.commands import RemoteCommandResult
@@ -100,7 +100,7 @@ def probe(
     session_factory: Any | None = None,
 ) -> dict[str, Any]:
     """连接设备并执行 H21 探针；返回可序列化报告。"""
-    factory = session_factory or Dg1000DeviceFactory()
+    factory = session_factory or XArmControllerFactory()
     session = factory.open(ip, config=config)
     steps: list[Step] = []
     reading: dict[str, Any] = {"architecture": None, "identity": None}

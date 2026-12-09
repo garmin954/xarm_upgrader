@@ -36,7 +36,9 @@ L0 只读项可在上述 1–4 之外的普通调试环境执行，但**不得**
 **结论：XS1305 的只读路径已通过 L0；H6–H9、H12 已验证设备锁、固件/Studio
 写路径与全部跳过路径；H18 单轴与全轴 7 轴 Servo 烧写均已通过；H19 End IO、
 H20 Safe/PWR（PWR 5.5.4 异常后已应急恢复）与 H21 真实输出解析已部分通过；
-自动复检仍受重启后使能窗口影响（H11）。H24 已用控制器 `auth.log` 回查
+H11 已于 2026-12-07 用生产 `run_upgrade()` 端到端通过（重启后六类复检，
+CO0 由复检服务自动置高）；H44 已验证显式受控的生产预检 CO0 辅助。
+H24 已用控制器 `auth.log` 回查
 证明失败板只调用一次；H25 已在真机验证板号 8/12 在远端 I/O 前拒绝；
 L3 已开始，H26 上传中断、H27 命令执行中断、H28 重启等待中断、H29 磁盘
 不足注入与 H30 坏包本地预检均已通过；H30 的 SHA 防篡改按生产工具行为
@@ -49,10 +51,10 @@ L3 已开始，H26 上传中断、H27 命令执行中断、H28 重启等待中�
 
 | 编号 | 状态 | 验证内容 | 代码位置 | 前置 | 通过判据 |
 |---|---|---|---|---|---|
-| H1 | [x] | SSH 认证两条密码分支与 18330 选路 | `devices/dg1000/session.py:251` | 新/老固件各一台或可切换密码 | 两种密码都能连；密码来源为 `credentials.py` 的固定值，不读环境变量 |
-| H2 | [x] | `uname -m` 与 18330 交叉校验 | `session.py:355` | aarch64 控制器 | 返回 `AARCH64`；矛盾时 `ARCHITECTURE_MISMATCH` |
-| H3 | [x] | 身份读取（SN/机型/控制器 SN/轴数/`device_type`） | `session.py:379` | **XS1305 实机** | 字段与铭牌一致；XS1303 必须被代际规则阻断 |
-| H4 | [x] | 六类版本读取（含 Studio WebSocket、逐轴） | `session.py:404` | 急停释放、授权使能 | 六项均可解析；`*.*.*` 不当有效值 |
+| H1 | [x] | SSH 认证两条密码分支与 18330 选路 | `devices/xarm_controller/session.py:257` | 新/老固件各一台或可切换密码 | 两种密码都能连；密码来源为 `credentials.py` 的固定值，不读环境变量 |
+| H2 | [x] | `uname -m` 与 18330 交叉校验 | `session.py:357` | aarch64 控制器 | 返回 `AARCH64`；矛盾时 `ARCHITECTURE_MISMATCH` |
+| H3 | [x] | 身份读取（SN/机型/控制器 SN/轴数/`device_type`） | `session.py:381` | **XS1305 实机** | 字段与铭牌一致；XS1303 必须被代际规则阻断 |
+| H4 | [x] | 六类版本读取（含 Studio WebSocket、逐轴） | `session.py:406` | 急停释放、授权使能 | 六项均可解析；`*.*.*` 不当有效值 |
 | H5 | [x] | `build_plan()` 只读流程 + 真实包解析 | `application/preflight_service.py:132` | 真实包与 IP | 生成完整计划；日志中无写操作 |
 | H6 | [x] | 设备锁：`/run` 加锁/释放、`/tmp` 暂存、冲突、`STALE`、`FOREIGN` | `devices/lock.py`、`session.py:617` | 维护窗口 | 第二个客户端被阻断；锁残留不自动删除 |
 
@@ -71,8 +73,8 @@ H6 会对 `/run` 写锁文件，必须在维护窗口执行。
 | H7 | [x] | 固件安装：`/bin/sh`、`sudo`、`chmod`、软链/拷贝分支 | `upgrades/firmware/installer.py:133`、`scripts/hardware_firmware_upgrade.py`（§7） | 脚本退出码 0；重启后 `version_number` 等于目标 |
 | H8 | [x] | Studio 离线安装：备份、关键文件大小、`release_config.json` | `upgrades/studio/installer.py:65`、`scripts/hardware_studio_upgrade.py`（§8） | 复检版本等于目标；失败可回滚 |
 | H9 | [x] | 复检通过后清理 `software-bak` | `upgrades/studio/installer.py:603` | 备份被删除；清理失败只报警告 |
-| H10 | [x] | 单次整机重启 + 重连等待 | `session.py:481`、`session.py:532` | 只重启一次；`reboot_wait_s` 内恢复；未恢复记 `FAILED` |
-| H11 | [~] | 重启后六类版本复检 | `application/verification_service.py:29` | 安装项等于目标；跳过项未变；禁用项只记录。2026-12-07 CO0 复检路径真机通过：servo/end_io 无需使能即可读；完整 `run_upgrade` 六类复检待执行（§3.35） |
+| H10 | [x] | 单次整机重启 + 重连等待 | `session.py:512`、`session.py:594` | 只重启一次；`reboot_wait_s` 内恢复；未恢复记 `FAILED` |
+| H11 | [x] | 重启后六类版本复检 | `application/verification_service.py:29`、`scripts/hardware_post_reboot_verify.py`（§3.36） | 安装项等于目标；跳过项未变；禁用项只记录。2026-12-07 生产 `run_upgrade()` 端到端通过：Studio 2.8.2→2.8.0 安装后重启一次，复检六类全部通过，servo/end_io 由 `VerificationService` 自动置高 CO0 读取（§3.36） |
 | H12 | [x] | 全部跳过路径 | `application/upgrade_orchestrator.py:69`、`scripts/hardware_all_skipped.py`（§10） | `NO_UPGRADE_REQUIRED`，不获取锁、不重启 |
 | H13 | [x] | Ctrl+C 四个安全边界 | `cli.py`、`application/cancellation_service.py` | 烧写不被强杀；当前模块结束后停止；不重启；记 `STOPPED`。2026-12-07 三轮手动真实 Ctrl+C 全部通过（§3.22） |
 | H14 | [~] | 多 IP 串行 + 单台失败继续 | `application/batch_manager.py` | 时间线不重叠；下一台重新建会话、重新读版本。2026-12-07 单台机械臂场景通过：不可达 IP 失败后继续真实设备（§3.23）；两台真实机械臂时间线待补 |
@@ -80,7 +82,7 @@ H6 会对 `/run` 写锁文件，必须在维护窗口执行。
 | H16 | [x] | 退出码与汇总 | `exit_codes.py`、`cli.py` | 成功/无需升级 `0`；失败/阻断/停止 `1`；配置/资源 `2`。2026-12-07 真机 CLI 覆盖无需升级 0、阻断/失败/停止 1、配置/资源 2（§3.25） |
 | H17 | [x] | 真实并发锁冲突 | `devices/lock.py` | 第二个客户端 `DEVICE_BUSY`；不删锁。2026-12-07 两个独立进程实测通过（§3.26） |
 
-H7/H10 已在 2026-12-04 用 XS1305 从 2.8.2 降级到 2.7.1 验证；H11 的自动化复检因重启后机械臂未使能而失败，人工使能后六类版本全部可读。详见 §3.4。
+H7/H10 已在 2026-12-04 用 XS1305 从 2.8.2 降级到 2.7.1 验证；H11 的自动化复检原先因重启后机械臂未使能而失败，2026-12-07 已由生产 `run_upgrade()` + CO0 复检路径端到端通过，详见 §3.36。
 
 H8 已固化为 `scripts/hardware_studio_upgrade.py`（§8）。2026-12-04 用
 `xarmstudio-aarch64-2.8.0.tar.gz` 在 `192.168.1.76` 完成
@@ -146,6 +148,7 @@ Studio 中断使能、保持 state 0，不要按急停（急停 state 4 会让
 | H37 | [ ] | 连错 IP / 身份不一致 | `BLOCKED`，零写操作 |
 | H38 | [ ] | 烧写报成功但版本未变 | 复检 `FAILED`，不报告成功 |
 | H43 | [x] | CO0 置高 + 复检 | `scripts/hardware_co0_enable_probe.py`、`VerificationService` CO0 路径；2026-12-07 真机：置高 CO0 后 servo `5.0.19` ×6 与 end_io `3.1.7` 均可读，无需使能；生产 `VerificationService` 首次读取失败后自动置高 CO0、重试成功并恢复 CO0=0（§3.35） |
+| H44 | [x] | 受控生产预检 CO0 | `common.preflight_co0`、`--allow-preflight-co0`、`scripts/hardware_preflight_co0.py`；2026-12-07 真机：显式开启后生产 `build_plan()` 在 `error_code=2`、未使能状态下读取 servo/end_io 并生成完整计划，CO0 恢复 0（§3.38） |
 
 ---
 
@@ -1251,7 +1254,7 @@ F 停止（1）：
 
 本次真机暴露并修复：
 1. H27 加固后，sudo reboot 断开连接会抛 RemoteCommandError；
-   Dg1000Session.reboot() 与 RebootService 原本只把 ConnectionError/
+   XArmControllerSession.reboot() 与 RebootService 原本只把 ConnectionError/
    OSError/EOFError/TimeoutError 当预期断连，导致正常重启被当成异常
    上抛，RebootService 无法进入等待和失败判定。两处均加入
    RemoteCommandError；会话的 boot_id 读取、wait_until_ready() 的 SSH
@@ -1440,7 +1443,7 @@ CO0-only 复测（2026-12-07，未调用 `motion_enable`，通过）：
 
 生产集成验证（2026-12-07，真机）：
 
-- 用真实 `Dg1000DeviceSession` 调用生产 `VerificationService.verify()`，
+- 用真实 `XArmControllerSession` 调用生产 `VerificationService.verify()`，
   注入 `session.verification_output`；
 - 首次 `read_versions()` 因 servo code 10 失败；
 - 服务自动置高 CO0 并重试，读取成功：servo 6 轴 `5.0.19`、end_io `3.1.7`；
@@ -1471,6 +1474,249 @@ CO0-only 复测（2026-12-07，未调用 `motion_enable`，通过）：
 2. 控制器当前仍有 `error_code=2`（急停 IO 触发）；生产 CO0 路径不依赖
    使能，但完整使能路径仍需操作员释放急停/清除错误后再评估。
 3. 本次未自动 `clean_error()`、未自动重启；CO0 已恢复 0，电机断使能。
+
+### 3.36 2026-12-07 H11 生产 run_upgrade 重启后六类复检（通过）
+
+```text
+日期 / 执行人：2026-12-07 / 项目负责人
+设备：192.168.1.76 / XI1305 + DG1000 / aarch64 / 6 轴
+环境：固件 2.8.2；Studio 2.8.2 → 2.8.0；servo 5.0.19；end_io 3.1.7；
+      safe 5.6.15；pwr 5.6.11；控制器 error_code=2（急停 IO），电机断使能
+执行项：H11 生产 run_upgrade() 端到端复检
+配置：configs/.h11_config.ini
+脚本：scripts/hardware_post_reboot_verify.py
+原始输出：log/h11_actual_20261207.out
+```
+
+计划（生产 `PreflightService.build_plan()`）：
+
+- firmware `2.8.2 = 2.8.2` → `SKIPPED`
+- studio `2.8.2 → 2.8.0` → `READY`，唯一包
+  `xarmstudio-aarch64-2.8.0.tar.gz`
+- servo `5.0.19 = 5.0.19` → `SKIPPED`
+- end_io `3.1.7 = 3.1.7` → `SKIPPED`
+- safe `5.6.15 = 5.6.15` → `SKIPPED`
+- pwr `5.6.11 = 5.6.11` → `SKIPPED`
+- `requires_reboot=True`；`allow_arm_models=XI1305` 仅测试例外。
+
+实际执行（生产 `run_upgrade()`）：
+
+- 获取设备锁 → 模块 1..6 按固定顺序执行；
+- Studio 安装：上传 `163.6 MB`（9.3s）、备份、安装脚本 25s、关键文件
+  校验，模块耗时 58.6s；
+- 其余五项按计划 `SKIPPED`；
+- **只重启一次**：`16:39:38` 下发，`16:41:48` 控制器重新就绪，
+  等待 132.3s；重启前后内核 `boot_id` 不同：
+  `ffd3f86f-...` → `6004b259-...`；
+- 复检首次读取因 servo code 10 失败，日志明确记录
+  `version read failed; setting CO0 high and retrying without enabling the arm`；
+  生产 `VerificationService` 自动置高 CO0 并重试，随后读取成功；
+- 复检结果：
+  - firmware `SKIPPED`，复检 `2.8.2`，未变化；
+  - studio `VERIFIED`，复检 `2.8.0`；
+  - servo `SKIPPED`，复检 `5.0.19`（6 轴）；
+  - end_io `SKIPPED`，复检 `3.1.7`；
+  - safe `SKIPPED`，复检 `5.6.15`；
+  - pwr `SKIPPED`，复检 `5.6.11`；
+- 复检通过后执行清理（Studio 备份删除）；
+- 设备最终 `SUCCESS`，批次 `1/1` 成功，退出码 `0`，总耗时 201.1s；
+- 结束后 CO0=0、电机 6 轴全部断使能；全程未调用 `motion_enable`、
+  `set_mode`、`set_state` 或任何运动接口。
+
+测试台预检 CO0 说明（重要）：
+
+- 当前控制器 `error_code=2`，且 **读取身份后** servo 状态会回到 3，
+  `get_servo_version` 返回 code 10；仅靠事先置高 CO0 不足以让生产预检
+  读到版本。
+- 真机确认：CO0 必须在身份读取期间就为高；身份读取完成后把 CO0 拉低
+  再拉高，servo 版本窗口重新打开（约 1s），随后需轮询重试。
+- 因此 H11 测试台通过 `run_upgrade(factory=...)` 注入
+  `Co0TogglingSession`：生产预检仍完成架构、SN、机型、控制器、版本和
+  包校验，但测试台在身份读取后切换 CO0，并在窗口内重试版本读取。
+- **测试台注入是当时的验证方式。** 生产现已提供显式受控的
+  `common.preflight_co0` / `--allow-preflight-co0`（H44，§3.38），
+  默认关闭；未开启时生产预检仍不会自动置高 CO0，servo/end_io 不可读
+  仍会阻断。2026-12-07 已用该开关完整复跑 `run_upgrade()` 与恢复
+  （H45，§3.39）。
+- `run_upgrade()` 新增可选 `factory` 参数仅用于测试台注入；默认仍使用
+  `XArmControllerFactory`，CLI 未改变。
+
+判据：计划六项完整、恰好一个 `READY`、`requires_reboot=True`；批次
+`SUCCESS`；六类复检状态与版本符合计划；`boot_id` 变化；CO0 恢复原值；
+电机断使能；退出码 `0`。全部满足。
+
+后续动作：
+
+1. 当前设备 Studio 已降为 `2.8.0`；已在同日通过
+   `configs/.h11_restore_config.ini` 恢复到 `2.8.2`（§3.37）。
+2. 生产预检 CO0 已作为显式受控能力实现并验证（H44，§3.38）；默认
+   仍关闭，未开启时行为不变。
+3. 控制器 `error_code=2` 仍未清除；本项未调用 `clean_error()`、未额外
+   重启、未使能电机。
+
+### 3.37 2026-12-07 H11 后续：Studio 恢复到 2.8.2
+
+```text
+日期 / 执行人：2026-12-07 / 项目负责人
+设备：192.168.1.76 / XI1305 + DG1000 / aarch64 / 6 轴
+执行项：H11 测试后的 Studio 基线恢复
+配置：configs/.h11_restore_config.ini
+脚本：scripts/hardware_post_reboot_verify.py
+原始输出：log/h11_restore_actual_20261207.out
+```
+
+生产执行（通过）：
+
+- 计划 `studio 2.8.0 → 2.8.2` 为唯一 `READY`，其余五项 `SKIPPED`；
+- Studio 安装完成，唯一一次重启，等待 65.9s；`boot_id`
+  `6004b259-...` → `315f2345-...`；
+- 重启后复检首次读版本因 servo code 10 失败，生产
+  `VerificationService` 自动置高 CO0 并重试成功；
+- 复检结果：studio `VERIFIED 2.8.2`；firmware `2.8.2`、servo
+  `5.0.19`、end_io `3.1.7`、safe `5.6.15`、pwr `5.6.11` 均
+  `SKIPPED` 且未变化；清理完成；批次 `SUCCESS`，耗时 135.0s。
+
+测试台退出码 1 的原因（已修复）：
+
+- 生产批次成功后，H11 脚本的 `co0-after-batch` 判失败。根因是重启后
+  旧 SDK 连接已断开，但 `report_data` 仍返回最后一次缓存值（CO0=1）；
+  脚本把它当成实际值，随后用断连连接写 0，`set_cgpio_digital` 返回
+  `-1`，回读超时。
+- 生产复检本身已把 CO0 恢复为 0；事后只读检查确认当前 `CO0=0`、
+  `cgpio_module_status=0`、电机断使能。
+- 已修复 `XArmCo0Controller._require_api()`：SDK 不再连接时抛
+  `DeviceReadError`，让 `_observe_co0`/`_restore_co0` 改用新连接；
+  新增断连 SDK 单元测试。该失败是测试台后置检查缺陷，不是生产升级或
+  复检失败。
+
+当前设备状态：
+
+- Studio 已恢复到 `2.8.2`；
+- `state=4`、`error_code=2`（急停 IO）、`mode=0`；
+- CO0=0；电机断使能；未调用 `clean_error()`、未额外重启。
+
+### 3.38 2026-12-07 H44 受控生产预检 CO0（通过）
+
+```text
+日期 / 执行人：2026-12-07 / 项目负责人
+设备：192.168.1.76 / XI1305 + DG1000 / aarch64 / 6 轴
+环境：固件 2.8.2；Studio 2.8.2；servo 5.0.19；end_io 3.1.7；
+      safe 5.6.15；pwr 5.6.11；控制器 error_code=2，未使能
+执行项：H44 生产预检 CO0 辅助
+配置：configs/.h44_preflight_co0.ini（preflight_co0 = true）
+脚本：scripts/hardware_preflight_co0.py
+原始输出：log/h44_preflight_co0_script_20261207.out
+```
+
+实现（生产默认路径，显式开关）：
+
+- `CommonConfig.preflight_co0` 默认 `false`；配置文件
+  `common.preflight_co0 = true` 或 CLI `--allow-preflight-co0` 才启用；
+- `PreflightService.build_plan()` 在该开关开启时：
+  1. 连接并读架构；
+  2. 置高 CO0（可逆数字输出）；
+  3. 读身份并校验 SN/机型/控制器/架构；
+  4. 把 CO0 拉低再拉高，重开 servo/end_io 版本窗口；
+  5. 轮询读取六类版本（30s 上限）；
+  6. 恢复 CO0 原值；恢复失败即预检失败；
+  7. 再解析唯一包并生成计划；
+- 计划 `warnings` 记录 `preflight CO0 assist enabled`；
+- 不调用 `motion_enable`、`set_mode`、`set_state` 或任何运动接口；
+- 未开启开关时 `build_plan()` 保持原只读行为，servo/end_io 不可读
+  仍按原逻辑阻断。
+
+真机结果：
+
+- 身份：`XI130504F56A13` / `XI1305` / `DG100022050L01` / `DG1000` /
+  aarch64 / 6 轴；
+- 预检日志：`preflight CO0 assist enabled`；身份后 CO0 拉低/拉高；
+  两次 `get_servo_version(1)` code 10 后第三次成功；随后读取六类版本；
+- 计划：
+  - firmware `2.8.2 = 2.8.2` → `SKIPPED`
+  - studio `2.8.2 → 2.8.0` → `READY`（唯一包）
+  - servo `5.0.19` → `SKIPPED`
+  - end_io `3.1.7` → `SKIPPED`
+  - safe `5.6.15` → `SKIPPED`
+  - pwr `5.6.11` → `SKIPPED`
+  - `requires_reboot=True`；
+- 结束后 CO0=0、GPIO 模块状态 0；未获取设备锁、未上传、未安装、
+  未烧写、未重启、未使能、未运动；
+- 该探针退出码 `0`，JSON 中 `writes_performed=false`。
+
+安全边界与规则说明：
+
+- 这是对 `AGENTS.md` 第 2 条“身份/版本/包校验前不得写设备”的**显式、
+  受控例外**：真机要求 CO0 在读取身份前就为高，身份读取后拉低再拉高
+  才能读到 servo/end_io；
+- 该例外仅限可逆 CO0 数字输出；架构先读，身份/SN/机型/控制器/版本/
+  包校验仍全部完成，恢复失败或任一校验失败都不得进入模块写阶段；
+- 默认关闭；不得把该开关设为默认，也不得在未告知操作员时开启。
+
+判据：`preflight_co0=true`、计划六项完整、目标来自配置、唯一包解析、
+CO0 恢复 0、无锁/上传/安装/烧写/重启/使能/运动。全部满足。
+
+### 3.39 2026-12-07 H45 生产 preflight_co0 完整 run_upgrade 与恢复（通过）
+
+```text
+日期 / 执行人：2026-12-07 / 项目负责人
+设备：192.168.1.76 / XI1305 + DG1000 / aarch64 / 6 轴
+执行项：H45 生产 preflight_co0 全链路
+升级配置：configs/.h44_preflight_co0.ini（preflight_co0 = true）
+恢复配置：configs/.h11_restore_config.ini + --allow-preflight-co0
+原始输出：log/h11_prod_co0_upgrade_20261207.out
+          log/h11_prod_co0_restore_20261207.out
+```
+
+本条验证 H44 的显式开关已接入生产 `run_upgrade()` 全链路，不再依赖
+测试台会话注入。
+
+升级运行（生产 CLI）：
+
+- 命令：`python upgrade.py --ip 192.168.1.76
+  --config configs/.h44_preflight_co0.ini`；
+- 预检日志出现 `preflight CO0 assist enabled`；身份
+  `XI130504F56A13`；CO0 拉低/拉高后两次 code 10 重试成功，完成六类
+  版本读取；
+- 计划：firmware/servo/end_io/safe/pwr `SKIPPED`，studio
+  `2.8.2 → 2.8.0` 为唯一 `READY`，唯一包，`requires_reboot=True`；
+- 获取设备锁；Studio 上传 `163.6 MB`（9.1s）、安装脚本、关键文件
+  校验，模块耗时 56.4s；其余五项跳过；
+- **只重启一次**：`17:03:59` 下发，`17:06:06` 控制器重新就绪，
+  等待 128.6s；
+- 重启后复检首次读取因 servo code 10 失败，生产
+  `VerificationService` 自动置高 CO0 并重试成功；
+- 复检：studio `VERIFIED 2.8.0`；firmware `2.8.2`、servo `5.0.19`、
+  end_io `3.1.7`、safe `5.6.15`、pwr `5.6.11` 均 `SKIPPED` 且未变化；
+  CO0 恢复 0；
+- 批次 `SUCCESS`，`1/1`，总耗时 195.6s，退出码 `0`。
+
+恢复运行（生产 CLI + CLI 开关）：
+
+- 命令：`python upgrade.py --ip 192.168.1.76
+  --config configs/.h11_restore_config.ini --allow-preflight-co0`；
+- 生产预检同样通过 CO0 读取 servo/end_io；计划 studio
+  `2.8.0 → 2.8.2` 为唯一 `READY`；
+- Studio 安装耗时 56.3s；**只重启一次**：`17:07:25` 下发，
+  `17:08:25` 重新就绪，等待 66.8s；
+- 复检首次 code 10 后自动置高 CO0 重试；studio `VERIFIED 2.8.2`，
+  其余五项未变化；CO0 恢复 0；
+- 批次 `SUCCESS`，`1/1`，总耗时 143.5s，退出码 `0`。
+
+结束后只读检查（`hardware_co0_enable_probe.py --preview-only`，未写
+CO0、未使能）：
+
+- `state=4`、`mode=0`、`error_code=0`、`warn_code=0`；
+- CO0 `co0_configuring=0`、`co0_function=0`，GPIO 模块状态/错误码
+  `0/0`；
+- 电机 6 轴 `[false, false, false, false, false, false]`；
+- firmware `2.8.2`、studio `2.8.2`、safe `5.6.15`、pwr `5.6.11`
+  可读；servo/end_io 在未使能状态仍返回 code 10（符合预期）；
+- 未调用 `clean_error()`、未额外重启、未使能、未运动。
+
+判据：配置开关与 CLI 开关各验证一次；两次运行均使用生产 CLI、编排、
+预检和复检；唯一 `READY` 模块安装、单次重启、复检 `VERIFIED`；CO0
+恢复；批次 `SUCCESS` 且退出码 `0`；最终设备回到 Studio `2.8.2`、
+CO0=0、电机断使能。全部满足。
 
 ## 4. 判定原则
 

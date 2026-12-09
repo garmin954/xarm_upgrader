@@ -167,12 +167,37 @@ def test_run_reports_the_batch_result_and_exit_code(
                 devices=(DeviceUpgradeResult(ip="192.168.1.101", state=DeviceState.SUCCESS),)
             )
 
-    monkeypatch.setattr("xarm_upgrader.api._build_batch_manager", lambda: Manager())
+    monkeypatch.setattr("xarm_upgrader.api._build_batch_manager", lambda factory=None: Manager())
     assert main(["--config", str(config_file)]) == 0
     output = capsys.readouterr().out
     assert "1/1 device(s) successful" in output
     assert "192.168.1.101: SUCCESS" in output
     assert (config_file.parent / "log" / "upgrade.log").exists()
+
+
+def test_allow_preflight_co0_flag_enables_the_controlled_assist(
+    config_file: Path,
+    resource_tree: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    del resource_tree, capsys
+    from xarm_upgrader.domain.enums.states import DeviceState
+    from xarm_upgrader.domain.models.results import BatchResult, DeviceUpgradeResult
+
+    seen: list[bool] = []
+
+    class Manager:
+        def run(self, request, *, cancellation=None):
+            del cancellation
+            seen.append(request.config.common.preflight_co0)
+            return BatchResult(
+                devices=(DeviceUpgradeResult(ip="192.168.1.101", state=DeviceState.SUCCESS),)
+            )
+
+    monkeypatch.setattr("xarm_upgrader.api._build_batch_manager", lambda factory=None: Manager())
+    assert main(["--config", str(config_file), "--allow-preflight-co0"]) == 0
+    assert seen == [True]
 
 
 def test_run_returns_one_when_a_device_failed(
@@ -199,7 +224,7 @@ def test_run_returns_one_when_a_device_failed(
                 )
             )
 
-    monkeypatch.setattr("xarm_upgrader.api._build_batch_manager", lambda: Manager())
+    monkeypatch.setattr("xarm_upgrader.api._build_batch_manager", lambda factory=None: Manager())
     assert main(["--config", str(config_file), "--ip", "192.168.1.101"]) == 1
     assert "192.168.1.101: FAILED" in capsys.readouterr().out
 
@@ -230,7 +255,7 @@ def test_ctrl_c_sets_the_token_instead_of_killing_the_run(
                 cancelled=True,
             )
 
-    monkeypatch.setattr("xarm_upgrader.api._build_batch_manager", lambda: Manager())
+    monkeypatch.setattr("xarm_upgrader.api._build_batch_manager", lambda factory=None: Manager())
 
     assert main(["--config", str(config_file), "--ip", "192.168.1.101"]) == 1
 

@@ -3,22 +3,26 @@
 from __future__ import annotations
 
 import os
+import time
 from collections import Counter
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
 from xarm_upgrader.application.models import BatchRequest
 from xarm_upgrader.config.models import AppConfig
-from xarm_upgrader.devices.dg1000.architecture import ensure_supported_architecture
+from xarm_upgrader.devices.xarm_controller.architecture import ensure_supported_architecture
 from xarm_upgrader.domain.enums.device import Architecture
 from xarm_upgrader.domain.enums.modules import UpgradeItemType
 from xarm_upgrader.domain.enums.states import ModuleState
 from xarm_upgrader.domain.enums.version import VersionDecision
 from xarm_upgrader.domain.exceptions import (
     ArchitectureMismatchError,
+    ConfigurationError,
     DeviceIdentityError,
     DeviceReadError,
     ResourceValidationError,
+    UpgradeError,
     VersionPolicyError,
 )
 from xarm_upgrader.domain.models.device import DeviceInfo, DeviceVersions
@@ -30,8 +34,8 @@ from xarm_upgrader.domain.policies.identity import (
 )
 from xarm_upgrader.domain.policies.ordering import canonical_order
 from xarm_upgrader.domain.policies.version_policy import assess_version
-from xarm_upgrader.domain.ports import DeviceSession
-from xarm_upgrader.infrastructure.logging import progress_logger
+from xarm_upgrader.domain.ports import DeviceSession, VerificationOutputControl
+from xarm_upgrader.infrastructure.logging import DeviceLoggerAdapter, progress_logger
 from xarm_upgrader.upgrades.drivers.package_rules import driver_package_directory
 from xarm_upgrader.upgrades.firmware.package import read_declared_version
 from xarm_upgrader.upgrades.package_rules import (
@@ -52,6 +56,11 @@ _DRIVER_ITEMS = frozenset(
 )
 _ARM_TOOL_ARCHIVE = "arm_tool.tar.gz"
 
+#: 预检 CO0 辅助等待 servo/end_io 版本可读的时限。
+CO0_PREFLIGHT_TIMEOUT_S = 30.0
+#: 预检 CO0 辅助的重试间隔。
+CO0_PREFLIGHT_POLL_S = 0.5
+
 
 @dataclass(frozen=True, slots=True)
 class LocalResourceReport:
@@ -63,6 +72,19 @@ class LocalResourceReport:
 
 class PreflightService:
     """Validate local resources, then build a per-device plan."""
+
+    def __init__(
+        self,
+        *,
+        clock: Callable[[], float] = time.monotonic,
+        sleep: Callable[[float], None] = time.sleep,
+        co0_timeout_s: float = CO0_PREFLIGHT_TIMEOUT_S,
+        co0_poll_s: float = CO0_PREFLIGHT_POLL_S,
+    ) -> None:
+        self._clock = clock
+        self._sleep = sleep
+        self._co0_timeout_s = co0_timeout_s
+        self._co0_poll_s = co0_poll_s
 
     def validate_local_resources(self, config: AppConfig) -> LocalResourceReport:
         """Check local config resources without opening any device connection.
@@ -135,7 +157,12 @@ class PreflightService:
         )
 
     def build_plan(self, session: DeviceSession, request: BatchRequest) -> UpgradePlan:
-        """读取设备身份与版本，构建完整计划；**此方法不执行任何写操作**。
+        """读取设备身份与版本，构建完整计划。
+
+        默认只读。显式开启 ``common.preflight_co0`` 时，本方法会在读取
+        身份前把 CO0 置高、身份读取后拉低再拉高，以便读取 servo/end_io
+        版本；这是唯一允许的写操作，且只写可逆数字输出，不使能电机、
+        不发送运动命令，结束后必定恢复 CO0 原值。
 
         顺序（任一失败立即抛异常，不继续）：
 
@@ -165,38 +192,61 @@ class PreflightService:
 
         architecture = ensure_supported_architecture(session.read_architecture())
         device_log.info("architecture: %s", architecture.value)
-        device = session.read_identity()
-        device_log.info(
-            "identity: arm_sn=%s model=%s controller_sn=%s controller=%s axes=%d device_type=%s",
-            device.arm_sn,
-            device.arm_model.value,
-            device.controller_sn,
-            device.controller_model.value,
-            device.axis_count,
-            device.device_type,
-        )
-        _ensure_identity_matches_session(
-            device,
-            architecture=architecture,
-            ip=session.ip,
-        )
-        # 识别与可升级分离：XF1305/XI1305 仍可读出身份供诊断，但只有
-        # XS1305 + DG1000 允许继续读取版本、解析包并进入写操作。
-        # ``allow_arm_models`` 是显式的临时测试例外，必须写入 warnings。
-        ensure_upgrade_supported(
-            device,
-            allowed_arm_models=config.common.allow_arm_models,
-        )
+        output = self._preflight_output(session, config)
         warnings: list[str] = []
-        if (
-            device.arm_model is not SUPPORTED_UPGRADE_ARM_MODEL
-            and device.arm_model in config.common.allow_arm_models
-        ):
-            warnings.append(
-                f"arm model {device.arm_model.value} is allowed by explicit "
-                "allow_arm_models; official support remains XS1305 + DG1000"
+        try:
+            if output is not None:
+                device_log.warning(
+                    "preflight CO0 assist enabled: setting CO0 high before identity "
+                    "read; no motion commands"
+                )
+                warnings.append(
+                    "preflight CO0 assist enabled: CO0 is set high before identity "
+                    "read, reopened after identity, and restored; no motion commands"
+                )
+                output.set_high()
+
+            device = session.read_identity()
+            device_log.info(
+                "identity: arm_sn=%s model=%s controller_sn=%s controller=%s "
+                "axes=%d device_type=%s",
+                device.arm_sn,
+                device.arm_model.value,
+                device.controller_sn,
+                device.controller_model.value,
+                device.axis_count,
+                device.device_type,
             )
-        versions = session.read_versions()
+            _ensure_identity_matches_session(
+                device,
+                architecture=architecture,
+                ip=session.ip,
+            )
+            # 识别与可升级分离：XF1305/XI1305 仍可读出身份供诊断，但只有
+            # XS1305 + DG1000 允许继续读取版本、解析包并进入写操作。
+            # ``allow_arm_models`` 是显式的临时测试例外，必须写入 warnings。
+            ensure_upgrade_supported(
+                device,
+                allowed_arm_models=config.common.allow_arm_models,
+            )
+            if (
+                device.arm_model is not SUPPORTED_UPGRADE_ARM_MODEL
+                and device.arm_model in config.common.allow_arm_models
+            ):
+                warnings.append(
+                    f"arm model {device.arm_model.value} is allowed by explicit "
+                    "allow_arm_models; official support remains XS1305 + DG1000"
+                )
+            if output is not None:
+                # 读取身份会关闭 servo/end_io 版本窗口；必须低→高重新打开。
+                output.reopen()
+                versions = self._read_versions_with_co0_retry(session, device_log)
+            else:
+                versions = session.read_versions()
+        finally:
+            if output is not None:
+                output.restore()
+
         device_log.info(
             "versions: firmware=%s studio=%s end_io=%s safe=%s pwr=%s servo_axes=%d",
             _version_text(versions.firmware),
@@ -238,6 +288,42 @@ class PreflightService:
             warnings=tuple(warnings),
             notes=tuple(notes),
         )
+
+    def _preflight_output(
+        self,
+        session: DeviceSession,
+        config: AppConfig,
+    ) -> VerificationOutputControl | None:
+        """按配置返回 CO0 控制对象；默认关闭时不触碰任何输出。"""
+        if not config.common.preflight_co0:
+            return None
+        control = getattr(session, "verification_output", None)
+        if control is None:
+            raise ConfigurationError(
+                "common.preflight_co0 is enabled but the device session does not "
+                "provide CO0 output control",
+                stage="preflight-co0",
+            )
+        return control
+
+    def _read_versions_with_co0_retry(
+        self,
+        session: DeviceSession,
+        device_log: DeviceLoggerAdapter,
+    ) -> DeviceVersions:
+        """在 CO0 高电平窗口内轮询版本，直到可读或超时。"""
+        started = self._clock()
+        last_error: UpgradeError | None = None
+        while True:
+            try:
+                return session.read_versions()
+            except UpgradeError as exc:
+                last_error = exc
+                device_log.info("preflight CO0: versions not ready yet: %s", exc)
+            if self._clock() - started >= self._co0_timeout_s:
+                assert last_error is not None
+                raise last_error
+            self._sleep(self._co0_poll_s)
 
 
 def _ensure_identity_matches_session(

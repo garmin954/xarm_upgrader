@@ -47,8 +47,8 @@ from typing import Any
 from xarm_upgrader.application.reboot_service import RebootService
 from xarm_upgrader.config.loader import DEFAULT_CONFIG_PATH, load_config
 from xarm_upgrader.config.models import AppConfig
-from xarm_upgrader.devices.device_factory import Dg1000DeviceFactory
-from xarm_upgrader.devices.dg1000.session import BOOT_ID_COMMAND
+from xarm_upgrader.devices.device_factory import XArmControllerFactory
+from xarm_upgrader.devices.xarm_controller.session import BOOT_ID_COMMAND
 from xarm_upgrader.domain.enums.device import Architecture
 from xarm_upgrader.domain.exceptions import ConnectionError as DeviceConnectionError
 from xarm_upgrader.domain.exceptions import DeviceReadError, UpgradeError
@@ -394,7 +394,7 @@ def probe(
     recovery_timeout_s: float = RECOVERY_TIMEOUT_S,
 ) -> dict[str, Any]:
     """执行一次 H28 注入并返回可序列化报告。"""
-    factory = factory or Dg1000DeviceFactory()
+    factory = factory or XArmControllerFactory()
     port_probe = port_probe or tcp_port_open
     service = reboot_service or RebootService()
     steps: list[Step] = []

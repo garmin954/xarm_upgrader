@@ -28,6 +28,11 @@ class CommonConfig:
     #: 临时允许进入升级流程的额外 1305 机型；默认空，正式组合仍是
     #: XS1305 + DG1000。只放宽机型门禁，不跳过 SN/控制器/架构校验。
     allow_arm_models: frozenset[ArmModel] = frozenset()
+    #: 受控的预检 CO0 辅助：默认关闭。开启后，生产预检在读取身份前把
+    #: CO0 置高、身份读取后拉低再拉高，以便读取 servo/end_io 版本；
+    #: 只写可逆数字输出，不使能电机、不发送运动命令。详见
+    #: docs/UPGRADE_FLOW.md §9。
+    preflight_co0: bool = False
 
 
 @dataclass(frozen=True, slots=True)

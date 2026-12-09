@@ -1,4 +1,4 @@
-"""DG1000 设备身份读取与校验。
+"""xArm 控制器身份读取与校验（当前覆盖 Lite6/DG1000）。
 
 本模块把 SDK 只读适配器的结果组装成 ``DeviceInfo``，再应用
 ``domain/policies/identity.py`` 中的纯规则：
@@ -28,7 +28,7 @@ from xarm_upgrader.domain.policies.identity import (
 )
 
 
-def read_dg1000_identity(
+def read_lite6_identity(
     adapter: XArmSdkAdapter,
     *,
     ip: str,
@@ -49,7 +49,7 @@ def read_dg1000_identity(
     validate_controller_sn(controller_sn)
     if not is_lite6_controller(controller_sn):
         raise DeviceIdentityError(
-            "controller SN does not identify a DG1000 controller",
+            "controller SN does not identify a Lite6/DG1000 controller",
             stage="identity",
         )
     # 运行时轴数以 SDK 为准，SN 只作交叉校验
@@ -81,7 +81,7 @@ __all__ = [
     "cross_check_axis_count",
     "expected_axis_count",
     "is_lite6_controller",
-    "read_dg1000_identity",
+    "read_lite6_identity",
     "validate_arm_sn",
     "validate_controller_sn",
     "validate_device_identity",

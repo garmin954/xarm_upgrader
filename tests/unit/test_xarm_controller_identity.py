@@ -1,4 +1,4 @@
-"""DG1000 身份读取与校验的单元测试。"""
+"""xArm 控制器（Lite6/DG1000）身份读取与校验的单元测试。"""
 
 from __future__ import annotations
 
@@ -6,11 +6,11 @@ from typing import Any
 
 import pytest
 
-from xarm_upgrader.devices.dg1000.identity import (
-    expected_axis_count,
-    read_dg1000_identity,
-)
 from xarm_upgrader.devices.sdk.adapter import XArmSdkAdapter
+from xarm_upgrader.devices.xarm_controller.identity import (
+    expected_axis_count,
+    read_lite6_identity,
+)
 from xarm_upgrader.domain.enums.device import Architecture, ArmModel, ControllerModel
 from xarm_upgrader.domain.exceptions import DeviceIdentityError
 
@@ -78,7 +78,7 @@ class FakeSdk:
 
 
 def _read(**overrides: Any) -> Any:
-    return read_dg1000_identity(
+    return read_lite6_identity(
         XArmSdkAdapter(FakeSdk(**overrides)),
         ip="192.168.1.76",
         architecture=Architecture.AARCH64,
@@ -114,7 +114,7 @@ def test_rejects_axis_mismatch() -> None:
         _read(axis=7)
 
 
-def test_rejects_non_dg1000_controller() -> None:
+def test_rejects_non_lite6_controller() -> None:
     with pytest.raises(DeviceIdentityError):
         _read(control_box_sn="AC1300ABC")
 

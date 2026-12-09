@@ -1,7 +1,7 @@
 """每台设备一个会话的创建入口。
 
 ``PendingDeviceFactory`` 保留为"明确未实现"的占位（Phase 1 骨架的默认值），
-``Dg1000DeviceFactory`` 是真实实现。两者都满足 ``DeviceFactory`` 协议，API
+``XArmControllerFactory`` 是真实实现。两者都满足 ``DeviceFactory`` 协议，API
 只需要换一个对象，不必改调用方。
 
 工厂**不打开连接**：``open()`` 只构造会话对象，``connect()`` 由编排层调用。
@@ -21,9 +21,9 @@ from collections.abc import Callable
 from typing import Protocol
 
 from xarm_upgrader.config.models import AppConfig
-from xarm_upgrader.devices.dg1000.session import (
-    Dg1000DeviceSession,
+from xarm_upgrader.devices.xarm_controller.session import (
     SessionOptions,
+    XArmControllerSession,
     default_sdk_factory,
 )
 from xarm_upgrader.domain.exceptions import UpgradeNotImplementedError
@@ -61,8 +61,8 @@ def default_client_id() -> str:
     return "@".join(parts) if parts else f"client-{uuid.uuid4().hex[:8]}"
 
 
-class Dg1000DeviceFactory:
-    """构造真实的 DG1000 会话，但不连接。
+class XArmControllerFactory:
+    """构造真实的 xArm 控制器会话（当前为 Lite6/DG1000），但不连接。
 
     ``client_id`` / ``task_id`` / ``lock_pid`` 由工厂统一生成：
 
@@ -95,7 +95,7 @@ class Dg1000DeviceFactory:
             task_id=self._task_id_factory(),
             lock_pid=os.getpid(),
         )
-        return Dg1000DeviceSession(
+        return XArmControllerSession(
             ip=ip,
             options=options,
             transport_factory=self._transport_factory,  # type: ignore[arg-type]
@@ -112,7 +112,7 @@ def _default_transport_factory() -> object:
 
 __all__ = [
     "DeviceFactory",
-    "Dg1000DeviceFactory",
     "PendingDeviceFactory",
+    "XArmControllerFactory",
     "default_client_id",
 ]

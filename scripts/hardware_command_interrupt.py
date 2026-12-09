@@ -40,7 +40,7 @@ from typing import Any
 
 from xarm_upgrader.config.loader import DEFAULT_CONFIG_PATH, load_config
 from xarm_upgrader.config.models import AppConfig
-from xarm_upgrader.devices.device_factory import Dg1000DeviceFactory
+from xarm_upgrader.devices.device_factory import XArmControllerFactory
 from xarm_upgrader.domain.enums.device import Architecture
 from xarm_upgrader.domain.enums.errors import ErrorCode
 from xarm_upgrader.domain.exceptions import RemoteCommandError, UpgradeError
@@ -195,10 +195,10 @@ def probe(
     transport_factory: Any | None = None,
 ) -> dict[str, Any]:
     """连接设备并执行 H27 两个用例；返回可序列化报告。"""
-    normal_factory = factory or Dg1000DeviceFactory()
+    normal_factory = factory or XArmControllerFactory()
     inner = (transport_factory or ParamikoSshTransport)()
     wrapper = CommandInterruptingTransport(inner)
-    fault_factory = Dg1000DeviceFactory(transport_factory=lambda: wrapper)
+    fault_factory = XArmControllerFactory(transport_factory=lambda: wrapper)
     fault = fault_factory.open(ip, config=config)
     steps: list[Step] = []
     cases: list[dict[str, Any]] = []

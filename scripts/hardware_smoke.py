@@ -37,7 +37,7 @@ from xarm_upgrader.config.loader import (
     parse_allow_arm_models,
 )
 from xarm_upgrader.config.models import AppConfig
-from xarm_upgrader.devices.device_factory import Dg1000DeviceFactory
+from xarm_upgrader.devices.device_factory import XArmControllerFactory
 from xarm_upgrader.domain.exceptions import UpgradeError
 from xarm_upgrader.domain.models.device import DeviceInfo, DeviceVersions
 from xarm_upgrader.domain.models.upgrade import UpgradePlan
@@ -85,7 +85,7 @@ def probe(
     plan_builder: PlanBuilder | None = None,
 ) -> dict[str, Any]:
     """执行只读联调并返回可序列化报告。"""
-    session_factory = factory or Dg1000DeviceFactory()
+    session_factory = factory or XArmControllerFactory()
     build = plan_builder or _default_plan_builder
     session = session_factory.open(ip, config=config)
 

@@ -104,7 +104,67 @@
 ruff check .
 ruff format --check .
 mypy src/
-pytest -q
+python -B -m pytest -q
 ```
 
 所有新增功能必须有单元测试；涉及 SSH、升级脚本、串口协议的功能必须有集成测试或可重复的协议模拟测试。
+
+## 11. 避免 `__pycache__` 污染
+
+`__pycache__` 是 CPython 自动生成的字节码缓存，`.gitignore` 只能阻止提交，
+不能阻止生成。本项目做了两层处理：
+
+- `upgrade.py` 在导入项目包之前设置 `sys.dont_write_bytecode = True`；
+- `src/xarm_upgrader/__init__.py` 在导入子模块之前做同样设置，覆盖
+  `python -m xarm_upgrader`；
+- 根目录 `conftest.py` 在 pytest 收集测试前做同样的设置。
+
+因此正常运行 `python upgrade.py` 不会在源码树中生成 `__pycache__`；
+`pytest` 和 `python -m xarm_upgrader` 通常最多剩余一个入口文件自身的
+缓存目录（根目录 `conftest` 或包 `__init__`），不会再在每个包目录各生成
+一个。若要求完全为零，使用 `-B`：
+
+```bash
+python -B -m pytest -q
+python -B -m xarm_upgrader ...
+```
+
+其它入口（`python -m xarm_upgrader`、`python scripts/*.py`）如也不希望
+生成，可使用：
+
+```powershell
+# PowerShell：当前终端会话
+$env:PYTHONDONTWRITEBYTECODE = "1"
+python scripts/hardware_preflight_co0.py ...
+```
+
+```bash
+# bash
+export PYTHONDONTWRITEBYTECODE=1
+python -m xarm_upgrader ...
+```
+
+或直接给解释器加 `-B`：
+
+```bash
+python -B -m xarm_upgrader ...
+python -B scripts/hardware_preflight_co0.py ...
+```
+
+清理已有缓存：
+
+```powershell
+# PowerShell
+Get-ChildItem -Recurse -Directory -Filter __pycache__ |
+    Remove-Item -Recurse -Force
+```
+
+```bash
+# bash
+find . -type d -name __pycache__ -prune -exec rm -rf {} +
+```
+
+不要用 `sitecustomize.py` 解决此问题：`python script.py` 执行时，脚本目录在
+`site` 初始化之后才进入 `sys.path`，根目录的 `sitecustomize.py` 不会被自动
+导入，容易造成“看起来生效、实际没生效”的误判。
+

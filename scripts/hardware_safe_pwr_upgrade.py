@@ -58,7 +58,7 @@ from xarm_upgrader.application.preflight_service import (
 )
 from xarm_upgrader.config.loader import load_config
 from xarm_upgrader.config.models import AppConfig
-from xarm_upgrader.devices.device_factory import Dg1000DeviceFactory
+from xarm_upgrader.devices.device_factory import XArmControllerFactory
 from xarm_upgrader.domain.cancellation import CancellationCheck
 from xarm_upgrader.domain.enums.modules import UpgradeItemType
 from xarm_upgrader.domain.enums.states import ModuleState
@@ -148,7 +148,7 @@ def execute(
     cancellation: CancellationCheck | None = None,
 ) -> dict[str, Any]:
     """预览或执行一次 Safe/PWR 烧写；所有预期错误都落成步骤。"""
-    session_factory = factory or Dg1000DeviceFactory()
+    session_factory = factory or XArmControllerFactory()
     builder = preflight or PreflightService()
     runner = upgrade_runner or _default_runner
     token = cancellation or CancellationToken()

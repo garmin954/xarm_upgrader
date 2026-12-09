@@ -50,21 +50,28 @@ class BatchManager:
         ``cancellation`` 缺省时使用一个永不会取消的令牌。CLI 会安装
         SIGINT 处理器并传入同一个令牌（Phase 5 的取消接线）。
         """
+        # 批次开始时间：设备结果和批次汇总的耗时都以它为基准。
         started = utcnow()
+        # CLI 会传入同一个取消令牌；直接调用 API 时缺省为“永不取消”。
         token = cancellation or CancellationToken()
+        # 只收集实际尝试过的设备；取消后未启动的 IP 不进入结果列表。
         devices: list[DeviceUpgradeResult] = []
+        # 会话关闭或锁释放失败不覆盖设备结果，但要进入批次 warnings。
         warnings: list[str] = []
         cancelled = False
 
         total = len(request.ips)
+        # 批次日志用 "-" 作为伪 IP，和设备级日志区分。
         progress_logger("-").info(
             "batch start: %d device(s), config=%s",
             total,
             request.config.config_path,
         )
 
+        # 严格按输入顺序逐台执行：这里是同步循环，下一台必须等上一台结束。
         for index, ip in enumerate(request.ips, start=1):
             device_log = progress_logger(ip)
+            # 启动新设备前检查取消：取消后不再建立新连接，也不创建新会话。
             if token.is_cancelled:
                 cancelled = True
                 device_log.warning(
@@ -73,17 +80,28 @@ class BatchManager:
                     total,
                 )
                 break
+            # 先置 None，保证 finally 能区分“尚未创建会话”和“创建后失败”。
             session = None
             device_log.info("device %d/%d: connecting and building the plan", index, total)
             try:
+                # factory.open() 只构造未连接会话；真正的 SSH/SDK 连接由
+                # orchestrator 的预检完成。每台设备都新建会话，绝不复用。
                 session = self._factory.open(ip, config=request.config)
+                # 单设备完整流程：预检→计划→锁→模块→重启→复检→清理。
+                # 预期错误已在 orchestrator 内转成 DeviceUpgradeResult；这里
+                # 主要兜底工厂构造阶段逃逸出来的 UpgradeError。
                 result = self._orchestrator.upgrade_device(session, request, cancellation=token)
             except UpgradeCancelled as exc:
+                # 取消不是设备故障：当前设备记 STOPPED，并阻止后续 IP 启动。
                 result = self._results.stopped_device(ip, exc, started_at=started)
                 cancelled = True
             except UpgradeError as exc:
+                # 连接/身份/版本/包/锁等失败：只影响当前设备。记录结果后
+                # 继续下一台；批次退出码会体现本次失败。
                 result = self._results.device_for_error(ip, exc, started_at=started)
             finally:
+                # 无论成功、失败还是取消，都必须关闭会话并释放设备锁。
+                # 关闭失败只追加批次警告，不能覆盖已经得到的 result。
                 if session is not None:
                     close_error = _close_quietly(session)
                     if close_error is not None:
@@ -93,16 +111,19 @@ class BatchManager:
                         )
                         device_log.warning("session close or lock release failed: %s", close_error)
 
+            # 到这里 result 一定已赋值；先记录并输出设备最终状态。
             devices.append(result)
             _log_device_result(device_log, index, total, result)
+            # STOPPED 是唯一会阻止后续 IP 启动的状态；FAILED/BLOCKED 继续下一台。
             if result.state is DeviceState.STOPPED:
-                # 取消是唯一会阻止后续 IP 启动的情况。
                 cancelled = True
                 break
 
+        # 取消也可能在最后一台设备执行期间到达；循环结束后仍要反映到批次结果。
         if token.is_cancelled:
             cancelled = True
         finished = utcnow()
+        # BatchResult 只聚合实际尝试过的设备；warnings 含关闭/锁释放问题。
         batch = self._results.batch(
             tuple(devices),
             started_at=started,
@@ -110,6 +131,7 @@ class BatchManager:
             warnings=tuple(warnings),
             cancelled=cancelled,
         )
+        # 汇总日志和返回值使用同一个 BatchResult，避免两处口径不一致。
         progress_logger("-").info(
             "batch finished: %d/%d device(s) succeeded, cancelled=%s, duration=%.1fs",
             len(batch.successful_devices),

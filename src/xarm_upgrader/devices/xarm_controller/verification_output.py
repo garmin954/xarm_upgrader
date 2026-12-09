@@ -32,7 +32,7 @@ CO_READBACK_TIMEOUT_S = 10.0
 CO_READBACK_POLL_S = 0.5
 
 
-class Dg1000VerificationOutput:
+class Co0VerificationOutput:
     """通过 SDK 临时置高 CO0，并在结束后恢复原值。"""
 
     def __init__(
@@ -95,6 +95,34 @@ class Dg1000VerificationOutput:
                 f"(sdk code={code!r})",
                 stage="verification-co0",
             )
+
+    def reopen(self) -> None:
+        """把 CO0 拉低再拉高，重新打开 servo/end_io 版本读取窗口。
+
+        真机在读取身份后窗口会关闭；预检 CO0 辅助必须在身份读取完成后
+        调用本方法。两个电平都以回读为准，且不改变 ``restore()`` 保存的
+        原值。
+        """
+        if not self._set or self._original is None:
+            raise VerificationError(
+                "CO0 must be set high before it can be reopened",
+                stage="verification-co0",
+            )
+        for value in (0, 1):
+            try:
+                code = self._sdk.set_cgpio_digital(CO_INDEX, value, sync=False)
+            except Exception as exc:  # SDK 写异常类型不稳定，统一转领域错误
+                raise DeviceReadError(
+                    f"cannot reopen CO0 at {value}: {exc}",
+                    stage="verification-co0",
+                    cause=exc,
+                ) from exc
+            if not self._wait_for_value(value):
+                raise DeviceReadError(
+                    f"CO0 did not read back {value} within "
+                    f"{self._readback_timeout_s:.1f}s (sdk code={code!r})",
+                    stage="verification-co0",
+                )
 
     def restore(self) -> None:
         """把 CO0 恢复到进入时的值；可重复调用。
@@ -197,4 +225,4 @@ class Dg1000VerificationOutput:
             self._sleep(self._poll_s)
 
 
-__all__ = ["Dg1000VerificationOutput"]
+__all__ = ["Co0VerificationOutput"]

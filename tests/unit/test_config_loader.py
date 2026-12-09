@@ -25,6 +25,7 @@ def test_valid_config_loads_expected_values(config_file: Path, tmp_path: Path) -
     assert config.common.ip_file == (tmp_path / "ips.txt").resolve()
     assert config.common.enabled_items[0] is UpgradeItemType.FIRMWARE
     assert config.common.flash_retry == 0
+    assert config.common.preflight_co0 is False
     assert config.paths.package_root == (tmp_path / "packages").resolve()
     assert config.versions.target_for(UpgradeItemType.SERVO).raw == "5.0.19"
     assert config.ssh.port == 22
@@ -35,6 +36,25 @@ def test_unknown_common_key_rejected(tmp_path: Path) -> None:
     text = BASE_CONFIG.replace("retry = 1", "retry = 1\nsurprise = yes")
     path = _write(tmp_path, text)
     with pytest.raises(ConfigurationError):
+        load_config(path)
+
+
+def test_preflight_co0_parses_true(tmp_path: Path) -> None:
+    text = BASE_CONFIG.replace(
+        "flash_retry = 0",
+        "flash_retry = 0\npreflight_co0 = true",
+    )
+    config = load_config(_write(tmp_path, text))
+    assert config.common.preflight_co0 is True
+
+
+def test_preflight_co0_rejects_non_boolean(tmp_path: Path) -> None:
+    text = BASE_CONFIG.replace(
+        "flash_retry = 0",
+        "flash_retry = 0\npreflight_co0 = maybe",
+    )
+    path = _write(tmp_path, text)
+    with pytest.raises(ConfigurationError, match="must be true/false"):
         load_config(path)
 
 

@@ -49,9 +49,12 @@ python scripts/read_device_versions.py --ip 192.168.1.76 --json
 
 脚本只调用只读接口：不使能、不运动、不写参数、不调用 `clean_error()`、不改驱动、不重启控制器。每项独立捕获异常，单项失败不影响其余项；全部成功退出码 `0`，任一项失败 `1`，参数或依赖错误 `2`。
 
+控制器未使能或处于急停 IO 错误时，生产预检默认会因 servo/end_io 版本不可读而阻断。确需在未使能状态预检时，可显式开启受控 CO0：配置 `common.preflight_co0 = true`，或 CLI 加 `--allow-preflight-co0`。该路径只切换 CO0 可逆数字输出，读取身份/版本后恢复原值，**不使能、不运动**；默认关闭，详见 [配置规范](docs/CONFIGURATION.md) 与 [升级流程 §9](docs/UPGRADE_FLOW.md)。
+
 ## 文档索引
 
 - [架构设计](docs/ARCHITECTURE.md)
+- [项目结构与流程总图](docs/PROJECT_MAP.md)
 - [复用地图（旧项目 → 新项目）](docs/REUSE_MAP.md)
 - [开发规范](docs/DEVELOPMENT.md)
 - [模块接口](docs/MODULES.md)

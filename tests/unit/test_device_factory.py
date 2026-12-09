@@ -1,4 +1,4 @@
-"""``Dg1000DeviceFactory`` 的单元测试。
+"""``XArmControllerFactory`` 的单元测试。
 
 工厂不连接设备：``open()`` 只构造对象。因此这里能检查的全部是"配置是否
 正确传递"，而不是网络行为。
@@ -15,17 +15,17 @@ import pytest
 from xarm_upgrader.config.loader import load_config
 from xarm_upgrader.config.models import AppConfig
 from xarm_upgrader.devices.device_factory import (
-    Dg1000DeviceFactory,
     PendingDeviceFactory,
+    XArmControllerFactory,
     default_client_id,
 )
-from xarm_upgrader.devices.dg1000.session import Dg1000DeviceSession
+from xarm_upgrader.devices.xarm_controller.session import XArmControllerSession
 from xarm_upgrader.domain.exceptions import ConfigurationError, UpgradeNotImplementedError
 
 IP = "192.168.1.76"
 
 
-def _factory(**overrides: Any) -> Dg1000DeviceFactory:
+def _factory(**overrides: Any) -> XArmControllerFactory:
     values: dict[str, Any] = {
         "transport_factory": lambda: object(),
         "sdk_factory": lambda ip: object(),
@@ -33,12 +33,12 @@ def _factory(**overrides: Any) -> Dg1000DeviceFactory:
         "task_id_factory": lambda: "task-fixed",
     }
     values.update(overrides)
-    return Dg1000DeviceFactory(**values)  # type: ignore[arg-type]
+    return XArmControllerFactory(**values)  # type: ignore[arg-type]
 
 
 def test_factory_returns_a_disconnected_session(app_config: AppConfig) -> None:
     session = _factory().open(IP, config=app_config)
-    assert isinstance(session, Dg1000DeviceSession)
+    assert isinstance(session, XArmControllerSession)
     assert session.ip == IP
     # 构造不等于连接：任何写操作或读取都应报"未连接"
     from xarm_upgrader.domain.exceptions import ConnectionError as DeviceConnectionError

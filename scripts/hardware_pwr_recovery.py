@@ -48,7 +48,7 @@ from xarm_upgrader.application.cancellation_service import CancellationToken
 from xarm_upgrader.application.reboot_service import RebootService
 from xarm_upgrader.config.loader import load_config
 from xarm_upgrader.config.models import AppConfig
-from xarm_upgrader.devices.device_factory import Dg1000DeviceFactory
+from xarm_upgrader.devices.device_factory import XArmControllerFactory
 from xarm_upgrader.domain.enums.modules import UpgradeItemType
 from xarm_upgrader.domain.exceptions import UpgradeError, VersionParseError
 from xarm_upgrader.domain.models.device import DeviceVersions
@@ -186,7 +186,7 @@ def execute(
             exit_code=int(ExitCode.CONFIGURATION_ERROR),
         )
 
-    factory = Dg1000DeviceFactory()
+    factory = XArmControllerFactory()
     session = factory.open(ip, config=config)
     try:
         try:

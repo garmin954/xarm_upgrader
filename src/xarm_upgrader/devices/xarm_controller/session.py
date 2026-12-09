@@ -1,4 +1,4 @@
-"""DG1000 设备会话：把 SSH、SDK、身份/版本读取、设备锁串成一个 ``DeviceSession``。
+"""xArm 控制器设备会话：把 SSH、SDK、身份/版本读取、设备锁串成一个 ``DeviceSession``。
 
 这一层是 Application 与基础设施之间唯一的接缝。Application 只看到
 ``DeviceSession`` 协议，不接触 paramiko、socket 或 xArm SDK。
@@ -28,15 +28,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
-from xarm_upgrader.devices.dg1000.architecture import UNAME_COMMAND, parse_uname_machine
-from xarm_upgrader.devices.dg1000.identity import read_dg1000_identity
-from xarm_upgrader.devices.dg1000.verification_output import Dg1000VerificationOutput
-from xarm_upgrader.devices.dg1000.version_reader import (
-    STUDIO_WS_PORT,
-    Dg1000VersionReader,
-    VersionReadResult,
-    read_studio_version,
-)
 from xarm_upgrader.devices.lock import (
     DEFAULT_LOCK_PATH,
     LockRecord,
@@ -44,6 +35,15 @@ from xarm_upgrader.devices.lock import (
     validate_lock_path,
 )
 from xarm_upgrader.devices.sdk.adapter import XArmSdkAdapter
+from xarm_upgrader.devices.xarm_controller.architecture import UNAME_COMMAND, parse_uname_machine
+from xarm_upgrader.devices.xarm_controller.identity import read_lite6_identity
+from xarm_upgrader.devices.xarm_controller.verification_output import Co0VerificationOutput
+from xarm_upgrader.devices.xarm_controller.version_reader import (
+    STUDIO_WS_PORT,
+    VersionReadResult,
+    XArmControllerVersionReader,
+    read_studio_version,
+)
 from xarm_upgrader.domain.enums.device import Architecture
 from xarm_upgrader.domain.exceptions import (
     ConfigurationError,
@@ -181,8 +181,8 @@ def _default_is_pid_alive(pid: int) -> bool:
     return True
 
 
-class Dg1000DeviceSession:
-    """一台 DG1000 控制器的会话。"""
+class XArmControllerSession:
+    """一台 xArm 控制器（当前为 Lite6/DG1000）的会话。"""
 
     def __init__(
         self,
@@ -205,7 +205,7 @@ class Dg1000DeviceSession:
         self._transport_factory = transport_factory
         self._sdk_factory = sdk_factory
         self._identity_reader = identity_reader or (
-            lambda adapter, architecture: read_dg1000_identity(
+            lambda adapter, architecture: read_lite6_identity(
                 adapter, ip=ip, architecture=architecture
             )
         )
@@ -239,7 +239,7 @@ class Dg1000DeviceSession:
     def __repr__(self) -> str:
         """不暴露密码；传输层自己持有密码，会话只记录 IP 与连接状态。"""
         state = "connected" if self._transport is not None else "disconnected"
-        return f"Dg1000DeviceSession(ip={self._ip!r}, state={state!r})"
+        return f"XArmControllerSession(ip={self._ip!r}, state={state!r})"
 
     @property
     def ip(self) -> str:
@@ -437,7 +437,7 @@ class Dg1000DeviceSession:
         return result.versions
 
     @property
-    def verification_output(self) -> Dg1000VerificationOutput:
+    def verification_output(self) -> Co0VerificationOutput:
         """复检用的 CO0 临时输出控制；只由 ``VerificationService`` 使用。
 
         该对象不使能电机、不调用运动接口；置高 CO0 后读取版本，结束后恢复。
@@ -447,7 +447,7 @@ class Dg1000DeviceSession:
                 f"xArm SDK session for {self._ip} is not connected",
                 stage="verification-co0",
             )
-        return Dg1000VerificationOutput(self._sdk)
+        return Co0VerificationOutput(self._sdk)
 
     def _read_versions(self) -> VersionReadResult:
         adapter = self._require_adapter()
@@ -768,7 +768,7 @@ def _default_version_reader(
     *,
     studio_reader: Callable[[], Version] | None = None,
 ) -> VersionReadResult:
-    return Dg1000VersionReader(adapter).read(studio_reader=studio_reader)
+    return XArmControllerVersionReader(adapter).read(studio_reader=studio_reader)
 
 
 def _close_quietly(target: Any) -> None:
@@ -801,7 +801,7 @@ __all__ = [
     "BOOT_ID_COMMAND",
     "SDK_CONTROL_PORT",
     "SSH_PROBE_COMMAND",
-    "Dg1000DeviceSession",
     "SessionOptions",
+    "XArmControllerSession",
     "default_sdk_factory",
 ]

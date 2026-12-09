@@ -1,5 +1,8 @@
 # ARCHITECTURE.md — 总体架构
 
+> 图示版（分层、代码组织、批次流程、状态机、时序、计划生成、CO0 复检）
+> 见 [`PROJECT_MAP.md`](PROJECT_MAP.md)。
+
 ## 1. 设计目标
 
 - 以安全、可审计、可恢复为第一优先级。
@@ -35,7 +38,7 @@ Infrastructure (SSH, SDK, Serial, FS, Process, Logging)
 定义设备信息、版本、升级计划、状态、错误码和策略。不得依赖 Paramiko、pyserial 等基础设施库。
 
 ### Device Layer
-封装 DG1000 控制器能力、SDK 调用、设备识别和设备端操作适配。
+封装 xArm 控制器能力（当前覆盖 Lite6/DG1000）、SDK 调用、设备识别和设备端操作适配。
 
 ### Upgrade Modules
 Firmware、Studio、Servo、End IO、Safe、PWR 六类独立升级器。
@@ -77,7 +80,7 @@ xarm-batch-upgrader/
 │   │   └── exceptions.py
 │   ├── devices/
 │   │   ├── device_factory.py
-│   │   ├── dg1000/
+│   │   ├── xarm_controller/
 │   │   └── sdk/
 │   ├── upgrades/
 │   │   ├── base.py
@@ -167,8 +170,8 @@ UPGRADE_ORDER = (
 | Infrastructure | `ssh/command.py` | `ssh.py::exec_command`、`remote_cmd.py::_exec_cmds` | 重写为同步 `run(cmd, timeout_s, sudo)` |
 | Infrastructure | `serial/crc16.py` | `handlers/fittings/common_modules/crc16.py:63` | 直接复用 |
 | Devices | `sdk/adapter.py` | `robot_test_cmd.py:361,391,432`、`gl.py:51` | 重写（每台设备独立实例） |
-| Devices | `dg1000/identity.py` | `robot_test_cmd.py:275-278,440-448` | 直接改造 |
-| Devices | `dg1000/version_reader.py` | `robot_test_cmd.py::get_board_version` | 直接改造 |
+| Devices | `xarm_controller/identity.py` | `robot_test_cmd.py:275-278,440-448` | 直接改造 |
+| Devices | `xarm_controller/version_reader.py` | `robot_test_cmd.py::get_board_version` | 直接改造 |
 | Upgrades | `firmware/` | `firmware.py:66-153, 262-363` | 直接改造 |
 | Upgrades | `studio/` | `remote_cmd.py:38-113, 358-520` | 直接改造 + 修回滚 bug |
 | Upgrades | `drivers/` | `firmware.py:690-699, 943-1183`、`robot_test_cmd.py:511-745` | 重写（去掉自动重试与"取最高版本"） |

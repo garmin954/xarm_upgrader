@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import pytest
 
-from xarm_upgrader.devices.dg1000.architecture import (
+from xarm_upgrader.devices.xarm_controller.architecture import (
     UNAME_TO_ARCHITECTURE,
     ensure_supported_architecture,
     parse_uname_machine,

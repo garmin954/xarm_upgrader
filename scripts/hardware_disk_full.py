@@ -42,7 +42,7 @@ from typing import Any
 
 from xarm_upgrader.config.loader import DEFAULT_CONFIG_PATH, load_config
 from xarm_upgrader.config.models import AppConfig
-from xarm_upgrader.devices.device_factory import Dg1000DeviceFactory
+from xarm_upgrader.devices.device_factory import XArmControllerFactory
 from xarm_upgrader.domain.enums.device import Architecture
 from xarm_upgrader.domain.enums.errors import ErrorCode
 from xarm_upgrader.domain.enums.modules import UpgradeItemType
@@ -274,7 +274,7 @@ def probe(
     if not package_path.is_file():
         raise UpgradeError(f"package does not exist: {package_path}", stage="package")
 
-    factory = session_factory or Dg1000DeviceFactory()
+    factory = session_factory or XArmControllerFactory()
     installer = installer or FirmwareInstaller()
     session = factory.open(ip, config=config)
     steps: list[Step] = []

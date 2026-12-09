@@ -65,7 +65,7 @@ from xarm_upgrader.application.upgrade_orchestrator import UpgradeOrchestrator
 from xarm_upgrader.application.verification_service import VerificationService
 from xarm_upgrader.config.loader import load_config
 from xarm_upgrader.config.models import AppConfig
-from xarm_upgrader.devices.device_factory import DeviceFactory, Dg1000DeviceFactory
+from xarm_upgrader.devices.device_factory import DeviceFactory, XArmControllerFactory
 from xarm_upgrader.devices.lock import DEFAULT_LOCK_PATH
 from xarm_upgrader.domain.cancellation import CancellationCheck
 from xarm_upgrader.domain.enums.device import Architecture
@@ -235,7 +235,7 @@ def execute(
     cancellation: CancellationCheck | None = None,
 ) -> dict[str, Any]:
     """执行 H12 全部跳过路径；所有预期错误都落成步骤，不向外抛。"""
-    session_factory = factory or Dg1000DeviceFactory()
+    session_factory = factory or XArmControllerFactory()
     builder = preflight or PreflightService()
     runner = batch_runner or _default_runner
 

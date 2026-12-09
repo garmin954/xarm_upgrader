@@ -12,6 +12,7 @@ Phase 2 的验收标准是"可对 Mock 设备生成完整 UpgradePlan，**不执
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 from xarm_upgrader.domain.enums.device import Architecture
 from xarm_upgrader.domain.models.commands import RemoteCommandResult
@@ -30,12 +31,19 @@ class ReadOnlyDeviceSession:
         architecture: Architecture,
         identity: DeviceInfo,
         versions: DeviceVersions,
+        output: Any | None = None,
     ) -> None:
         self._ip = ip
         self._architecture = architecture
         self._identity = identity
         self._versions = versions
+        self._output = output
         self.calls: list[str] = []
+
+    @property
+    def verification_output(self) -> Any | None:
+        """可选的 CO0 控制替身；默认 None。"""
+        return self._output
 
     @property
     def ip(self) -> str:

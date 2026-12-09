@@ -86,6 +86,14 @@ class VerificationOutputControl(Protocol):
         """保存 CO0 原值并置高；失败时抛 ``UpgradeError``。"""
         ...
 
+    def reopen(self) -> None:
+        """把 CO0 拉低再拉高，重新打开 servo/end_io 版本读取窗口。
+
+        真机读取身份后窗口会关闭；预检 CO0 辅助在身份读取后调用本方法。
+        实现必须用回读确认两个电平，且不得改变 ``restore()`` 保存的原值。
+        """
+        ...
+
     def restore(self) -> None:
         """恢复 CO0 原值；失败时抛 ``UpgradeError``。"""
         ...

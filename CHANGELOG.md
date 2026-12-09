@@ -1,5 +1,132 @@
 # CHANGELOG
 
+## v1.80 — 2026-12-08
+
+主题：把控制器适配层从具体型号名 `dg1000` 改为更通用的 `xarm_controller`。
+
+### 变更
+
+- 目录 `src/xarm_upgrader/devices/dg1000/` 重命名为
+  `src/xarm_upgrader/devices/xarm_controller/`。
+- 类名与函数名同步调整，行为不变：
+  - `Dg1000DeviceSession` → `XArmControllerSession`
+  - `Dg1000DeviceFactory` → `XArmControllerFactory`
+  - `Dg1000VersionReader` → `XArmControllerVersionReader`
+  - `Dg1000VerificationOutput` → `Co0VerificationOutput`
+  - `read_dg1000_identity` → `read_lite6_identity`
+- 同步更新源码、脚本、测试、架构图和任务文档中的 import、类名和路径。
+- `ControllerModel.DG1000`、正式支持组合 `XS1305 + DG1000` 以及
+  `docs/HARDWARE_TESTS.md` 中的 DG1000 实机记录保持原样；这次只改
+  适配层命名，不改硬件事实或支持范围。
+
+### 验证
+
+```text
+ruff check . / format --check   通过
+mypy src                        通过（96 source files）
+pytest                          1068 passed
+```
+
+## v1.79 — 2026-12-07
+
+主题：新增受控的生产预检 CO0 能力，默认关闭。
+
+### 变更
+
+- `CommonConfig` 新增 `preflight_co0: bool = False`；配置
+  `common.preflight_co0` 只接受 true/false（或 1/0），非法值报
+  `ConfigurationError`。
+- `PreflightService.build_plan()` 在开启时执行：
+  读架构 → 置高 CO0 → 读身份并校验 SN/机型/控制器/架构 → CO0 拉低再
+  拉高 → 轮询版本（30s 上限）→ 恢复 CO0 → 解析唯一包。
+  恢复失败或任一校验失败不进入模块写阶段；计划 `warnings` 记录该例外。
+  默认关闭时保持原只读行为。
+- `VerificationOutputControl` 新增 `reopen()`；`Dg1000VerificationOutput`
+  实现低→高切换并以回读确认，不改变 `restore()` 保存的原值。
+- CLI 新增 `--allow-preflight-co0`；`--check` 会显示该开关状态。
+- 新增 `scripts/hardware_preflight_co0.py`、`configs/.h44_preflight_co0.ini`
+  与 3 例脚本测试；补充配置、预检、CLI、`reopen` 单元测试。
+- `AGENTS.md` 第 2 条的执行说明：本能力是对“身份/版本/包校验前不得写
+  设备”的显式、受控例外，仅允许可逆 CO0 数字输出；默认关闭，不得设为
+  默认，也不得在未告知操作员时开启。
+
+### 真机结果（H44）
+
+- 控制器 `error_code=2`、未使能；生产 `build_plan()` 开启
+  `preflight_co0=true` 后成功读取 servo/end_io；
+- 计划：firmware/servo/end_io/safe/pwr `SKIPPED`，studio
+  `2.8.2 → 2.8.0` `READY`，`requires_reboot=True`；
+- CO0 恢复 0、GPIO 模块状态 0；未获取锁、未上传、未安装、未烧写、
+  未重启、未使能、未运动；探针退出码 0；
+- 原始输出：`log/h44_preflight_co0_script_20261207.out`。
+
+### 真机结果（H45 完整生产路径）
+
+- 生产 CLI 使用 `configs/.h44_preflight_co0.ini` 完成 Studio
+  `2.8.2 → 2.8.0`：预检 CO0 读取 servo/end_io、唯一 `READY`、单次
+  重启（128.6s）、复检 `VERIFIED`，批次 `SUCCESS`，195.6s，退出码 0；
+- 随后用 `configs/.h11_restore_config.ini` + `--allow-preflight-co0`
+  恢复 Studio `2.8.0 → 2.8.2`：同样由生产预检 CO0 读取版本、单次
+  重启（66.8s）、复检 `VERIFIED`，批次 `SUCCESS`，143.5s，退出码 0；
+- 最终只读检查：Studio `2.8.2`、CO0=0、GPIO 0/0、电机 6 轴断使能、
+  `state=4`、`error_code=0`；未清错、未额外重启、未使能、未运动；
+- 原始输出：`log/h11_prod_co0_upgrade_20261207.out`、
+  `log/h11_prod_co0_restore_20261207.out`。
+
+## v1.78 — 2026-12-07
+
+主题：用生产 `run_upgrade()` 端到端验证重启后六类复检（H11）。
+
+### 变更
+
+- `api.run_upgrade()` 新增可选 `factory: DeviceFactory | None = None`，
+  默认仍使用 `Dg1000DeviceFactory`；CLI 与默认行为不变。该参数仅用于
+  测试台注入会话包装，不跳过任何身份、版本、包或写操作门禁。
+- 新增 `scripts/hardware_post_reboot_verify.py`：
+  - 生产预检 + 生产 `run_upgrade()` + 唯一一次重启 + 六类复检；
+  - 测试台在身份读取后切换 CO0，并在窗口内重试版本读取；
+  - 校验计划恰好一个 READY、批次 `SUCCESS`、六类状态/版本、boot_id
+    变化、CO0 恢复原值和电机断使能；
+  - 实际执行需 `--allow-write`、`--ack-co0-preflight` 与
+    `--confirm-version`，支持 `--preview-only`。
+- 新增 `configs/.h11_config.ini`：六项全部启用，Studio `2.8.2 → 2.8.0`
+  为唯一 READY，其余目标等于当前版本。
+- 新增 `tests/unit/test_hardware_post_reboot_verify.py`（13 例）；补充
+  `test_api.py` 的 factory 转发测试，并更新 CLI 测试替身签名。
+
+### 真机结果
+
+- 计划：firmware/servo/end_io/safe/pwr `SKIPPED`，studio `READY`；
+  `requires_reboot=True`。
+- Studio 安装 58.6s；只重启一次，等待 132.3s；boot_id
+  `ffd3f86f-...` → `6004b259-...`。
+- 重启后首次读版本因 servo code 10 失败；生产 `VerificationService`
+  自动置高 CO0 并重试成功。
+- 复检：studio `VERIFIED 2.8.0`；firmware `2.8.2`、servo `5.0.19`、
+  end_io `3.1.7`、safe `5.6.15`、pwr `5.6.11` 均 `SKIPPED` 且未变化。
+- CO0 恢复 0、电机 6 轴断使能、清理完成；批次 `SUCCESS`，退出码 0，
+  总耗时 201.1s。
+- 原始输出：`log/h11_actual_20261207.out`；日志：`log/upgrade.log`。
+
+### 已知边界
+
+- 生产预检默认不置高 CO0。当前控制器 `error_code=2`，升级前
+  servo/end_io 不可读；H11 测试台通过注入 factory 完成预检，未注入时
+  预检仍会阻断。若要求生产预检完全自动，应另立受控的预检 CO0 任务。
+- 当前设备 Studio 已为 `2.8.0`；恢复基线需另一次 `2.8.2` 升级。
+
+### Studio 基线恢复（同日）
+
+- `configs/.h11_restore_config.ini`：`studio 2.8.0 → 2.8.2` 为唯一
+  `READY`；生产 `run_upgrade()` 安装 Studio、重启一次（等待 65.9s，
+  `boot_id` 变化），重启后自动 CO0 复检通过：studio `VERIFIED 2.8.2`，
+  其余五项未变化；批次 `SUCCESS`，耗时 135.0s。
+- 测试台后置检查把重启前旧 SDK 的缓存 CO0=1 当成实际值，导致脚本退出
+  码 1；生产复检已恢复 CO0=0，事后只读确认当前 `CO0=0`、电机断使能。
+- 修复 `XArmCo0Controller._require_api()`：SDK 断连时抛
+  `DeviceReadError`，后置检查改用新连接；新增断连 SDK 单元测试。
+- 当前设备 Studio 已恢复 `2.8.2`；`error_code=2` 仍未清除。
+
 ## v1.77 — 2026-12-07
 
 主题：把 CO0 置高接入生产重启后复检，无需使能电机即可读 servo/end_io。

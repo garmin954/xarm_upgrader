@@ -32,6 +32,7 @@ from xarm_upgrader.domain.exceptions import (
     DeviceIdentityError,
     DeviceReadError,
     PackageResolutionError,
+    VerificationError,
     VersionPolicyError,
 )
 from xarm_upgrader.domain.models.device import AxisVersion, DeviceInfo, DeviceVersions
@@ -90,12 +91,14 @@ def _session(
     *,
     architecture: Architecture = Architecture.AARCH64,
     identity: DeviceInfo | None = None,
+    output: object | None = None,
 ) -> ReadOnlyDeviceSession:
     return ReadOnlyDeviceSession(
         ip=IP,
         architecture=architecture,
         identity=identity if identity is not None else _device(),
         versions=versions,
+        output=output,
     )
 
 
@@ -661,3 +664,215 @@ def test_targets_come_from_configuration(
     plan = PreflightService().build_plan(_session(_outdated_versions()), _request(app_config))
     for item in plan.items:
         assert item.target_version == app_config.target_for(item.item)
+
+
+# ---------------------------------------------------------------------------
+# 受控预检 CO0 辅助
+# ---------------------------------------------------------------------------
+
+
+class FakeClock:
+    def __init__(self) -> None:
+        self.now = 0.0
+
+    def __call__(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.now += seconds
+
+
+class FakeCo0Output:
+    def __init__(
+        self,
+        events: list[str],
+        *,
+        fail_restore: bool = False,
+    ) -> None:
+        self.events = events
+        self.fail_restore = fail_restore
+
+    def set_high(self) -> None:
+        self.events.append("set_high")
+
+    def reopen(self) -> None:
+        self.events.append("reopen")
+
+    def restore(self) -> None:
+        self.events.append("restore")
+        if self.fail_restore:
+            raise VerificationError("restore failed", stage="verification-co0")
+
+
+class Co0Session(ReadOnlyDeviceSession):
+    def __init__(
+        self,
+        *,
+        events: list[str],
+        versions: DeviceVersions,
+        output: object,
+        failures: int = 0,
+        fail_identity: bool = False,
+    ) -> None:
+        super().__init__(
+            ip=IP,
+            architecture=Architecture.AARCH64,
+            identity=_device(),
+            versions=versions,
+            output=output,
+        )
+        self.events = events
+        self.failures = failures
+        self.fail_identity = fail_identity
+
+    def connect(self, timeout_s: float) -> None:
+        self.events.append("connect")
+        super().connect(timeout_s)
+
+    def read_architecture(self) -> Architecture:
+        self.events.append("read_architecture")
+        return super().read_architecture()
+
+    def read_identity(self) -> DeviceInfo:
+        self.events.append("read_identity")
+        if self.fail_identity:
+            raise DeviceReadError("identity read failed", stage="identity")
+        return super().read_identity()
+
+    def read_versions(self) -> DeviceVersions:
+        self.events.append("read_versions")
+        if self.failures > 0:
+            self.failures -= 1
+            raise DeviceReadError("servo code 10", stage="sdk")
+        return super().read_versions()
+
+
+def _co0_config(app_config: AppConfig) -> AppConfig:
+    return dataclasses.replace(
+        app_config,
+        common=dataclasses.replace(app_config.common, preflight_co0=True),
+    )
+
+
+def test_preflight_co0_sets_high_before_identity_reopens_then_restores(
+    resource_tree: Path,
+    app_config: AppConfig,
+) -> None:
+    del resource_tree
+    events: list[str] = []
+    output = FakeCo0Output(events)
+    session = Co0Session(events=events, versions=_outdated_versions(), output=output)
+
+    plan = PreflightService().build_plan(session, _request(_co0_config(app_config)))
+
+    assert events == [
+        "connect",
+        "read_architecture",
+        "set_high",
+        "read_identity",
+        "reopen",
+        "read_versions",
+        "restore",
+    ]
+    assert any("preflight CO0 assist enabled" in warning for warning in plan.warnings)
+
+
+def test_preflight_co0_retries_versions_until_readable(
+    resource_tree: Path,
+    app_config: AppConfig,
+) -> None:
+    del resource_tree
+    events: list[str] = []
+    output = FakeCo0Output(events)
+    session = Co0Session(
+        events=events,
+        versions=_outdated_versions(),
+        output=output,
+        failures=1,
+    )
+    clock = FakeClock()
+
+    plan = PreflightService(
+        clock=clock,
+        sleep=clock.sleep,
+        co0_timeout_s=1.0,
+        co0_poll_s=0.1,
+    ).build_plan(session, _request(_co0_config(app_config)))
+
+    assert events.count("read_versions") == 2
+    assert events[-1] == "restore"
+    assert len(plan.items) == 6
+
+
+def test_preflight_co0_restores_when_identity_fails(
+    resource_tree: Path,
+    app_config: AppConfig,
+) -> None:
+    del resource_tree
+    events: list[str] = []
+    output = FakeCo0Output(events)
+    session = Co0Session(
+        events=events,
+        versions=_outdated_versions(),
+        output=output,
+        fail_identity=True,
+    )
+
+    with pytest.raises(DeviceReadError):
+        PreflightService().build_plan(session, _request(_co0_config(app_config)))
+
+    assert events == [
+        "connect",
+        "read_architecture",
+        "set_high",
+        "read_identity",
+        "restore",
+    ]
+    assert "read_versions" not in events
+
+
+def test_preflight_co0_restore_failure_blocks_the_plan(
+    resource_tree: Path,
+    app_config: AppConfig,
+) -> None:
+    del resource_tree
+    events: list[str] = []
+    output = FakeCo0Output(events, fail_restore=True)
+    session = Co0Session(events=events, versions=_outdated_versions(), output=output)
+
+    with pytest.raises(VerificationError):
+        PreflightService().build_plan(session, _request(_co0_config(app_config)))
+
+    assert events[-1] == "restore"
+
+
+def test_preflight_co0_disabled_never_touches_the_output(
+    resource_tree: Path,
+    app_config: AppConfig,
+) -> None:
+    del resource_tree
+    events: list[str] = []
+    output = FakeCo0Output(events)
+    session = Co0Session(events=events, versions=_outdated_versions(), output=output)
+
+    PreflightService().build_plan(session, _request(app_config))
+
+    assert events == [
+        "connect",
+        "read_architecture",
+        "read_identity",
+        "read_versions",
+    ]
+
+
+def test_preflight_co0_requires_an_output_control(
+    resource_tree: Path,
+    app_config: AppConfig,
+) -> None:
+    del resource_tree
+    session = _session(_outdated_versions(), output=None)
+
+    with pytest.raises(ConfigurationError, match="does not provide CO0 output control"):
+        PreflightService().build_plan(session, _request(_co0_config(app_config)))
+
+    assert session.calls == ["connect", "read_architecture"]

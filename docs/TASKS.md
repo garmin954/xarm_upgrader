@@ -24,7 +24,7 @@
   - 2026-12-04 XS1305 + DG1000 L0 只读联调通过（H1 新固件分支、H2、H3、H4、H5，含真实包 `build_plan`）；同日 192.168.1.51（UF850 + AC8500，非目标机型）验证 H1 老固件密码分支可连接，身份/版本按规则阻断。XS1305 SN `XS130510D43A04`、DG1000 SN `DG100022050L01`。**仍无任何写路径验证**，不得标记为完整支持。见 `docs/HARDWARE_TESTS.md §3.1–3.2`。
     - 2026-12-04 复采更正：`192.168.1.76` 现为 XS1305（SN `XS130510D43A04`）+ DG1000（SN `DG100022050L01`），固件 `2.8.2`，七轴，六类版本均已达目标；12-02 记录的 XS1303（SN `XS130308B22L06`）已不在该 IP。XS1303 本次未接入网络，其代际阻断由单元测试覆盖。
     - 2026-12-04 H6 设备锁真机通过：初始 ABSENT、acquire/release、`/tmp` 暂存清理、HELD/FOREIGN/STALE/UNREADABLE 全部按预期阻断且不自动删除残留。已固化为 `scripts/hardware_lock_smoke.py`（需 `--allow-lock-write`），并在 `192.168.1.76` 复跑通过。见 `docs/HARDWARE_TESTS.md §3.3`。
-    - 2026-12-04 H7 固件降级 `2.8.2 → 2.7.1` 真机通过：安装脚本退出码 0、重启后 SDK 报告 `2.7.1`、boot_id 变化确认实际重启、人工使能后六类版本全部可读。期间修复两个缺陷：Windows CRLF 导致 `/bin/bash^M`；`reboot()` 未走 `sudo=True` 且缺少 boot_id 校验。H11 自动化复检受重启后未使能影响，记 `[~]`。见 `docs/HARDWARE_TESTS.md §3.4`。
+    - 2026-12-04 H7 固件降级 `2.8.2 → 2.7.1` 真机通过：安装脚本退出码 0、重启后 SDK 报告 `2.7.1`、boot_id 变化确认实际重启、人工使能后六类版本全部可读。期间修复两个缺陷：Windows CRLF 导致 `/bin/bash^M`；`reboot()` 未走 `sudo=True` 且缺少 boot_id 校验。H11 当时因重启后未使能记 `[~]`；2026-12-07 已由生产 `run_upgrade()` + CO0 复检路径端到端通过（§3.36）。见 `docs/HARDWARE_TESTS.md §3.4`。
     - 2026-12-04 H7 流程固化为 `scripts/hardware_firmware_upgrade.py`：`--preview-only` 只读预览；实际安装必须同时提供 `--confirm-version` 与 `--allow-firmware-write`，且目标必须等于配置。脚本只在内存中启用 firmware，复用生产 `run_upgrade()`。已在 `192.168.1.76` 用只读预览验证（2.7.1 → 计划目标 2.8.2，`READY`，零写操作）。默认读取 `.h7_config.ini`、默认 IP `192.168.1.76`，便于测试台直接复跑。见 `docs/HARDWARE_TESTS.md §7`。
     - 2026-12-04 H8 流程固化为 `scripts/hardware_studio_upgrade.py`：`--preview-only` 只读预览；实际安装必须同时提供 `--confirm-version` 与 `--allow-studio-write`，且目标必须等于配置。脚本只在内存中启用 studio，复用生产 `run_upgrade()` 完成备份、安装、回滚、最多一次重启、复检与 `software-bak` 清理。默认读取 `.h8_config.ini`、默认 IP `192.168.1.76`。同日用 `xarmstudio-aarch64-2.8.0.tar.gz` 完成 `2.8.2 → 2.8.0` 同 major 降级：安装成功，重启后 WebSocket 报告 Studio `2.8.0`；自动六类复检因机械臂未使能失败，人工使能后 strict smoke 复检通过，H8 记 `[x]`。见 `docs/HARDWARE_TESTS.md §3.5、§8`。
     - 2026-12-04 H9 真机通过：strict smoke 确认 Studio `2.8.0` 后，调用生产 `StudioInstaller.cleanup_backup()`，返回 `succeeded=True`、`exit=0`，`software-bak` 已删除；`software` 目录保持 mtime 14:18，Studio 仍为 `2.8.0`。见 `docs/HARDWARE_TESTS.md §3.6`。
@@ -56,7 +56,10 @@
     - 2026-12-07 H29 控制器磁盘不足注入通过：新增 `scripts/hardware_disk_full.py`，用 `/dev/full` 触发真实内核 `ENOSPC`，不填满真实分区。真机：预检 `dd` 确认 `No space left on device`；真实 19,476,480 bytes 固件包上传到 `/dev/full` 失败，安装报告 `TRANSFER_FAILED`、`failure_step=ssh`、步骤只有 `check_package`；无 `chmod`/安装脚本/烧写/重启；安装日志 stat 前后一致，测试脚本不存在，设备锁已释放。新增 15 例单元测试。见 `docs/HARDWARE_TESTS.md §3.33`。
     - 2026-12-07 H30 包损坏本地预检通过：新增 `scripts/hardware_corrupt_package.py`，全程不连接设备（SpyFactory 记录并拒绝 open）。截断归档 → `RESOURCE_INVALID`、CLI `--check` exit 2、`run_upgrade` 在 `open_calls=0` 时阻断。生产工具审计：`xarm_new_product_tool` 没有 SHA256/MD5 防篡改，只比对上传文件大小（`common/transport/ssh.py:289`），Studio 关键文件大小相等检查还被注释（`handlers/tools/cmds/remote_cmd.py:383-401`）；按用户确认，本工具与其一致，SHA256 仅报告留痕，不拦截结构合法但内容被改动的包。同时修复：`run_upgrade()` 在连接前执行本地资源预检；固件/Studio/驱动归档读取捕获 `EOFError`，截断包不再抛裸异常。新增 11 例单元测试。见 `docs/HARDWARE_TESTS.md §3.34`。
 - [x] **SHA256 防篡改范围确认（H30）**：生产工具没有发布包 SHA256/MD5 校验或签名；SHA 只用于报告留痕。按用户 2026-12-07 指示，不新增防篡改校验。若后续平台要求，需先定义 manifest/签名格式。
-- [x] **H43 CO0 置高 + 复检（通过）**：新增 `scripts/hardware_co0_enable_probe.py` 与 20 例单元测试，并把 CO0 路径接入生产 `VerificationService`（`Dg1000VerificationOutput`）。生产工具没有 CO0 / `set_cgpio_digital` 逻辑，本项为新增流程。真机确认：`set_cgpio_digital` 返回 code 1 但回读已生效；置高 CO0 后 servo 6 轴 `5.0.19` 与 end_io `3.1.7` 均可读，实测 servo 1.242s、end_io 0.002s，**无需 `motion_enable`**。生产 `VerificationService` 在首次读取失败后自动置高 CO0、重试成功，并恢复 CO0=0、电机断使能。当前控制器仍有 `error_code=2`（急停 IO），完整使能路径未执行。下一步：在一次真实 `run_upgrade()` 重启后验证完整六类复检（H11）。见 `docs/HARDWARE_TESTS.md §3.35`。
+- [x] **H43 CO0 置高 + 复检（通过）**：新增 `scripts/hardware_co0_enable_probe.py` 与 20 例单元测试，并把 CO0 路径接入生产 `VerificationService`（`Co0VerificationOutput`）。生产工具没有 CO0 / `set_cgpio_digital` 逻辑，本项为新增流程。真机确认：`set_cgpio_digital` 返回 code 1 但回读已生效；置高 CO0 后 servo 6 轴 `5.0.19` 与 end_io `3.1.7` 均可读，实测 servo 1.242s、end_io 0.002s，**无需 `motion_enable`**。生产 `VerificationService` 在首次读取失败后自动置高 CO0、重试成功，并恢复 CO0=0、电机断使能。当前控制器仍有 `error_code=2`（急停 IO），完整使能路径未执行。2026-12-07 已用真实 `run_upgrade()` 完成 H11 端到端六类复检，见 `docs/HARDWARE_TESTS.md §3.36`。
+- [x] **H11 生产 run_upgrade 重启后六类复检（通过）**：新增 `scripts/hardware_post_reboot_verify.py` 与 13 例单元测试；`run_upgrade()` 增加可选 `factory` 注入，仅用于测试台会话包装。真机：`configs/.h11_config.ini` 让 Studio `2.8.2 → 2.8.0` 成为唯一 READY 项，六项全部启用；生产编排安装 Studio（58.6s）后只重启一次（等待 132.3s，boot_id 变化），重启后首次读版本因 servo code 10 失败，`VerificationService` 自动置高 CO0 并重试成功。复检结果：studio `VERIFIED 2.8.0`，firmware `2.8.2`、servo `5.0.19`、end_io `3.1.7`、safe `5.6.15`、pwr `5.6.11` 均 `SKIPPED` 且未变化；CO0 恢复 0、电机 6 轴断使能、清理完成、批次 `SUCCESS`、退出码 0、总耗时 201.1s。测试台因控制器 `error_code=2` 在身份读取后切换 CO0；该注入是当时的验证方式。生产现已提供显式受控的 `preflight_co0` 开关（H44），默认仍关闭；未开启时升级前 servo/end_io 不可读仍会阻断。见 `docs/HARDWARE_TESTS.md §3.36`。同日已用 `configs/.h11_restore_config.ini` 把 Studio 恢复到 `2.8.2`（§3.37）。
+- [x] **H44 受控生产预检 CO0（通过）**：`CommonConfig.preflight_co0` 默认 false；配置文件 `common.preflight_co0 = true` 或 CLI `--allow-preflight-co0` 才启用。`PreflightService.build_plan()` 开启后按“读架构 → 置 CO0 高 → 读身份并校验 → 拉低/拉高 → 轮询版本 → 恢复 CO0 → 解析包”执行；恢复失败或任一校验失败不进入模块写。真机（`error_code=2`、未使能）：生产预检成功读取 servo/end_io 并生成完整计划，studio READY `2.8.2 → 2.8.0`，CO0 恢复 0，无锁/上传/安装/烧写/重启/使能/运动。新增 `scripts/hardware_preflight_co0.py`、`configs/.h44_preflight_co0.ini`，补充预检/配置/CLI 单元测试。见 `docs/HARDWARE_TESTS.md §3.38`。
+- [x] **H45 生产 preflight_co0 完整 run_upgrade 与恢复（通过）**：用生产 CLI 跑通“预检 CO0 → Studio 安装 → 单次重启 → 六类复检”。升级 `configs/.h44_preflight_co0.ini`（配置开关）Studio `2.8.2 → 2.8.0`，`SUCCESS`、195.6s、退出码 0；恢复 `configs/.h11_restore_config.ini` + `--allow-preflight-co0`（CLI 开关）Studio `2.8.0 → 2.8.2`，`SUCCESS`、143.5s、退出码 0。两次预检均由生产 CO0 路径读取 servo/end_io，重启后复检首次 code 10 后自动置高 CO0 重试成功，CO0 均恢复 0。最终只读检查：Studio `2.8.2`、CO0=0、GPIO 0/0、电机 6 轴断使能、`state=4`、`error_code=0`；未清错、未额外重启、未使能、未运动。见 `docs/HARDWARE_TESTS.md §3.39`。
 - [x] **确认末端板 V1.x / 新版 Boot ID 判定依据（代码）**：`joint_update2.py:167` 的规则为 `io_version[0] == '1'` → `AA 01`，否则 `AA 09`。生产配置 `config.py:77-80` 证明 1.x = 旧 tgpio、2.x/3.x = 新版（1300/Lite6/850），判定依据与代码分支一致。旧代码按首字符判断，`'*.*.*'` 会误选 Boot ID 9、`10.x` 会误判为 1；新项目必须按解析后的 major 判断（1→1，2/3→9，其余阻断）。详见 `protocol-confirmation.md §5.2`。
 - [ ] **实机验证末端板 Boot 进入行为**：需一块已知 V1.x 末端板和一块已知新版末端板，在维护窗口、急停释放、授权使能、恢复流程确认后，分别验证 `AA 01` / `AA 09` 确实进入 Boot。2026-12-02 时 `192.168.1.76` 为 XS1303、急停 IO 触发（err=2），`get_tgpio_version()` 返回 `(10, '*.*.*')`；2026-12-04 该 IP 已换为 XS1305，六类版本可读，但 Boot 行为仍未验证。未执行 Boot/串口/烧写/驱动切换。
 - [x] **向需求方回写两处修正**：固件版本改用 `xarm.version_number`；安全/电源版本改用 `arm.get_power_board_version()` 前 3 位/后 3 位，`get_tgpio_version()` 仅用于 End IO。回写文档见 `docs/REQUIREMENTS_CORRECTIONS.md`（含生产代码行号、SDK 返回结构、实机样本和验收用例）。**待需求方确认后合并回需求/验收文档。**
@@ -65,7 +68,7 @@
 
 交付：`docs/protocol-confirmation.md`、协议样本、`flash.py` 阅读记录和剩余待确认项清单。
 
-**真机核验执行表：`docs/HARDWARE_TESTS.md`**（H1–H43，按只读 / 写操作 / 驱动烧写 / 故障注入 / 型号矩阵分级）。只读联调脚本 `scripts/hardware_smoke.py` 覆盖 H1–H5，不获取设备锁、不写设备；H6 锁联调脚本 `scripts/hardware_lock_smoke.py`，需 `--allow-lock-write` 且只在维护窗口执行；H7 固件安装脚本 `scripts/hardware_firmware_upgrade.py`，先用 `--preview-only`，实际安装需 `--confirm-version` 与 `--allow-firmware-write`；H8 Studio 安装脚本 `scripts/hardware_studio_upgrade.py`，参数相同，授权旗标为 `--allow-studio-write`；H8 失败回滚脚本 `scripts/hardware_studio_rollback.py`，先用 `--preview-only`，实际注入需 `--confirm-version` 与 `--allow-rollback-test`，测试后需人工重启。
+**真机核验执行表：`docs/HARDWARE_TESTS.md`**（H1–H45，按只读 / 写操作 / 驱动烧写 / 故障注入 / 型号矩阵分级）。只读联调脚本 `scripts/hardware_smoke.py` 覆盖 H1–H5，不获取设备锁、不写设备；H6 锁联调脚本 `scripts/hardware_lock_smoke.py`，需 `--allow-lock-write` 且只在维护窗口执行；H7 固件安装脚本 `scripts/hardware_firmware_upgrade.py`，先用 `--preview-only`，实际安装需 `--confirm-version` 与 `--allow-firmware-write`；H8 Studio 安装脚本 `scripts/hardware_studio_upgrade.py`，参数相同，授权旗标为 `--allow-studio-write`；H8 失败回滚脚本 `scripts/hardware_studio_rollback.py`，先用 `--preview-only`，实际注入需 `--confirm-version` 与 `--allow-rollback-test`，测试后需人工重启。
 
 ## Phase 1：工程骨架
 
@@ -95,11 +98,11 @@
   - 2026-12-03 完成：新增 `SshCommandRunner`，包装 `SshTransport.execute()`。`run()` 不因非零退出码抛异常，保留退出码供上层判断；`run_checked()` 在非零时抛 `RemoteCommandError`，异常消息仅含退出码与截断（400 字符）、脱敏后的 stderr，不含命令原文。超时非正值或空白命令在执行前拒绝。不拼接脚本、不插入密码、不做隐式重试。新增 `tests/unit/test_ssh_command.py`（8 例）。
 - [x] `sdk/adapter.py`：按 §3 表格封装 6 个读取接口；`ret != 0` 抛 `DeviceReadError`。
   - 2026-12-03 完成：新增 `XArmSdkAdapter` + `SdkLike` 协议。固件读 `version_number`；关节按 `axis` 逐轴调 `get_servo_version(i)`；末端 `get_tgpio_version()`；电源/安全 `get_power_board_version()` 前三位/后三位；SN、轴数、机型读属性。所有返回值校验 `code == 0` 且可解析，`*.*.*`、结构异常、非整数、空 SN 均抛 `DeviceReadError`；不调用 `clean_error()`，不跳过失败轴。新增 `tests/unit/test_sdk_adapter.py`（13 例，假 SDK）。
-- [x] `dg1000/identity.py`：SN 规则、轴数映射、`islite6controller` 判定。
-  - 实现位于 `devices/dg1000/identity.py`（`read_dg1000_identity` / `expected_axis_count`），规则本体在 `domain/policies/identity.py`；测试 `tests/unit/test_dg1000_identity.py`（9 例）与 `tests/unit/test_identity.py`。
+- [x] `xarm_controller/identity.py`：SN 规则、轴数映射、`islite6controller` 判定。
+  - 实现位于 `devices/xarm_controller/identity.py`（`read_lite6_identity` / `expected_axis_count`），规则本体在 `domain/policies/identity.py`；测试 `tests/unit/test_xarm_controller_identity.py`（9 例）与 `tests/unit/test_identity.py`。
   - 2026-12-03 复核时发现该条目一直未勾选，但实现与测试均已就位（`9 passed`）。运行时轴数以 SDK `xarm.axis` 为准，SN 映射只作交叉校验；旧代码 `sn[1]=='X' → 6` 分支未移植。
-- [x] `dg1000/version_reader.py`：移植 `get_board_version` 的读取部分，转 `Version`。
-  - 2026-12-03 完成：新增 `Dg1000VersionReader`，组合 SDK 适配器与 Studio 配置读取。SDK 部分：固件 `version_number`、逐轴 servo、末端 tgpio、电源/安全（一次读取拆分）。Studio：SSH 读 `xarm_config.json`，`parse_studio_config()` 只接受已解码文本，去掉旧代码 `json.loads(encoding=)` 的 3.9+ 报错。`read()` 在 Studio 失败时只记 warning，不阻断 Agent 其他模块；`read_strict()` 用于重启后复检，任何 warning 抛 `VerificationError`。电源/安全只读一次，servo 每轴一次。新增 `tests/unit/test_version_reader.py`（12 例）。
+- [x] `xarm_controller/version_reader.py`：移植 `get_board_version` 的读取部分，转 `Version`。
+  - 2026-12-03 完成：新增 `XArmControllerVersionReader`，组合 SDK 适配器与 Studio 配置读取。SDK 部分：固件 `version_number`、逐轴 servo、末端 tgpio、电源/安全（一次读取拆分）。Studio：SSH 读 `xarm_config.json`，`parse_studio_config()` 只接受已解码文本，去掉旧代码 `json.loads(encoding=)` 的 3.9+ 报错。`read()` 在 Studio 失败时只记 warning，不阻断 Agent 其他模块；`read_strict()` 用于重启后复检，任何 warning 抛 `VerificationError`。电源/安全只读一次，servo 每轴一次。新增 `tests/unit/test_version_reader.py`（12 例）。
 - [x] `firmware/installer.py`：移植 `install_script`，脚本经 SFTP 上传；`axis`/`device_type` 强制来自设备。
   - 2026-12-03 完成：新增 `FirmwareInstaller`。按旧项目 `firmware.py:66-153` 与 `262-348` 移植：上传包为 `/home/uf/xArm/tmp-xArmController` → SFTP 上传安装脚本 → `chmod` → 执行 `<script> <pkg> <target> <axis> <type>` → 清理脚本。**不用 `echo '<脚本>' > file`**（旧缺陷）。`axis`/`device_type` 强制来自 `DeviceInfo`，缺失或非正数直接拒绝，不回退配置默认值。每步检查退出码，失败写入 `failure_step` 与 `error_code`。不在此重启控制器。新增 `tests/unit/test_firmware_installer.py`（12 例）。
   - 2026-12-03 保守验证补充：安装脚本**未在真机执行**。新增 `scripts/rehearse_install_script.py` 在本地沙箱内预演脚本（路径白名单替换，不连设备、不写生产路径），并给 `FirmwareInstaller.install()` 加 `context.dry_run` 分支（只校验、不上传、不执行）。预演通过：脚本以 0 退出并正确生成控制器与运行文件；缺控制器二进制的包以 1 退出且不写目标目录。新增 `tests/unit/test_rehearse_install_script.py`（9 例）与 2 例 dry-run 测试。真机侧行为（`/bin/sh`、`sudo`、`chmod`、现有软链状态）仍待维护窗口确认。
@@ -164,17 +167,17 @@
 - `tests/unit/test_legacy_defect_regressions.py` 用 AST 扫描替代人工 grep，把 `GLOBAL`、`gen.coroutine`、`report_que`、硬编码密码、`known_hosts` 删除、`json.loads(encoding=)`、无超时、`echo` 写脚本、回滚缺逗号全部固化为可执行断言（19 例）。
 - 守卫有效性用 5 类源码注入实验验证：全部失败（`CAUGHT`），还原后全部通过。
 - `python scripts/check.py` → `452 passed`，ruff/format/mypy 全部通过。
-- Phase 1.5 全部 9 个代码项完成；`dg1000/identity.py` 此前一直未勾选，本轮复核确认实现（`devices/dg1000/identity.py` + `domain/policies/identity.py`）与测试（9 例）均已存在。
+- Phase 1.5 全部 9 个代码项完成；`xarm_controller/identity.py` 此前一直未勾选，本轮复核确认实现（`devices/xarm_controller/identity.py` + `domain/policies/identity.py`）与测试（9 例）均已存在。
 
 ## Phase 2：设备接入与前置检查
 
 - [x] 实现 SDK 适配器（Phase 1.5 已完成：`devices/sdk/adapter.py`，13 例）。
 - [x] 实现 SSH/SFTP 适配器（Phase 1.5 已完成：`infrastructure/ssh/paramiko_transport.py` + `command.py`，20 例）。
 - [x] 实现设备身份、SN、架构读取。
-  - 身份与 SN：Phase 1.5 已完成（`devices/dg1000/identity.py` + `domain/policies/identity.py`，9 例）。
-  - **架构（2026-12-03 新增）**：`devices/dg1000/architecture.py`。主依据 SSH `uname -m`；`aarch64`/`arm64`/`armv8l` → ARM，`x86_64`/`amd64` → x86，其余输出（含 `armv7l`）直接抛 `DeviceReadError`，不猜测。旧项目没有 `uname` 调用，它用 18330 端口是否响应**同时**判定架构和密码（`ssh.py:85-109`），本模块把两件事拆开。
+  - 身份与 SN：Phase 1.5 已完成（`devices/xarm_controller/identity.py` + `domain/policies/identity.py`，9 例）。
+  - **架构（2026-12-03 新增）**：`devices/xarm_controller/architecture.py`。主依据 SSH `uname -m`；`aarch64`/`arm64`/`armv8l` → ARM，`x86_64`/`amd64` → x86，其余输出（含 `armv7l`）直接抛 `DeviceReadError`，不猜测。旧项目没有 `uname` 调用，它用 18330 端口是否响应**同时**判定架构和密码（`ssh.py:85-109`），本模块把两件事拆开。
   - **18330 交叉校验是单向的**：有响应 = 新固件 = ARM 控制器，若此时 `uname -m` 报 x86_64 则阻断；但**无响应不能反推为 x86**（老固件的 ARM 控制器同样没有该服务）。测试覆盖了这两种方向。
-  - `ensure_supported_architecture()` 显式拒绝 x86：初版只实现 ARM 路径。新增 `tests/unit/test_dg1000_architecture.py`（23 例）。
+  - `ensure_supported_architecture()` 显式拒绝 x86：初版只实现 ARM 路径。新增 `tests/unit/test_xarm_controller_architecture.py`（23 例）。
 - [x] 实现版本解析和 major 策略（Phase 1.5 已完成：`domain/models/version.py`、`domain/policies/version_policy.py`、`upgrades/drivers/package_rules.py`）。
 - [x] 实现 PackageResolver 与包校验。
   - 2026-12-03 完成：新增 `upgrades/resolver.py`（`PackageResolver` / `ResolvedPackage`）、`upgrades/firmware/package.py`（固件包结构校验）。此前散落三处的选包入口收敛为一个类：驱动板复用 `find_unique_board_package`，固件/Studio 补上**内容校验**（此前只有文件名匹配）。
@@ -214,8 +217,8 @@
 
 ## Phase 2.5：真实设备会话（Phase 3 前置）
 
-- [x] 实现 `Dg1000DeviceSession` 与 `Dg1000DeviceFactory`。
-  - 2026-12-04 完成：`devices/dg1000/session.py`（`Dg1000DeviceSession` + `SessionOptions`）与 `devices/device_factory.py`（`Dg1000DeviceFactory`、`default_client_id`）。`api.py` 已从 `PendingDeviceFactory` 切到 `Dg1000DeviceFactory`。
+- [x] 实现 `XArmControllerSession` 与 `XArmControllerFactory`。
+  - 2026-12-04 完成：`devices/xarm_controller/session.py`（`XArmControllerSession` + `SessionOptions`）与 `devices/device_factory.py`（`XArmControllerFactory`、`default_client_id`）。`api.py` 已从 `PendingDeviceFactory` 切到 `XArmControllerFactory`。
   - **会话是唯一接缝**：Application 只看到 `DeviceSession` 协议；paramiko、socket、xArm SDK 全部封在 `devices/` 与 `infrastructure/` 内。
   - **每台设备一个独立会话**。旧项目用全局单例 `XArmAPI(do_not_open=True, ...)`（`gl.py:51`），且**从未调用 `xarm.connect()`**——连接代码在 `robot_handler.py:424-457` 被整段注释。新项目从零建立：先 SSH，再 `XArmAPI(ip).connect()`。
   - **架构先读一次再读身份**：`read_architecture()` 执行 `uname -m`（不依赖 18330 探测判定架构），结果缓存后传给身份读取；身份快照的架构与之不符即阻断。18330 探测只用于单向交叉校验（有响应 + x86 = 矛盾）。

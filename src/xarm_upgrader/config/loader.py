@@ -39,9 +39,10 @@ _COMMON_KEYS = {
     "flash_retry",
     "log_dir",
     "allow_arm_models",
+    "preflight_co0",
 }
-#: 必填键；``allow_arm_models`` 是可选的安全例外，缺省为空。
-_COMMON_REQUIRED_KEYS = _COMMON_KEYS - {"allow_arm_models"}
+#: 必填键；``allow_arm_models`` 与 ``preflight_co0`` 是可选的安全例外。
+_COMMON_REQUIRED_KEYS = _COMMON_KEYS - {"allow_arm_models", "preflight_co0"}
 _PATHS_KEYS = {"package_root", "flash_tool_dir"}
 _SSH_KEYS = {"port", "username"}
 _SSH_FORBIDDEN_KEYS = {"password", "passwd", "pwd", "secret", "token", "private_key"}
@@ -187,6 +188,7 @@ def _load_common(parser: configparser.ConfigParser, root: Path) -> CommonConfig:
         flash_retry=_parse_flash_retry(section["flash_retry"]),
         log_dir=_resolve_config_path(root, section["log_dir"], "common.log_dir"),
         allow_arm_models=parse_allow_arm_models(section.get("allow_arm_models", "")),
+        preflight_co0=_parse_bool(section.get("preflight_co0", "false"), "common.preflight_co0"),
     )
 
 
@@ -301,6 +303,19 @@ def _parse_items(raw: str) -> tuple[UpgradeItemType, ...]:
                 cause=exc,
             ) from exc
     return canonical_order(items)
+
+
+def _parse_bool(raw: str, name: str) -> bool:
+    """严格解析布尔值；避免真值表猜测导致误开启 CO0 写路径。"""
+    value = raw.strip().lower()
+    if value in {"true", "1"}:
+        return True
+    if value in {"false", "0"}:
+        return False
+    raise ConfigurationError(
+        f"{name} must be true/false (or 1/0): {raw!r}",
+        stage="configuration",
+    )
 
 
 def _parse_int(raw: str, name: str, *, minimum: int, maximum: int) -> int:

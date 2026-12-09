@@ -22,7 +22,7 @@ from xarm_upgrader.application.verification_service import VerificationService
 from xarm_upgrader.config.ips import select_target_ips
 from xarm_upgrader.config.loader import DEFAULT_CONFIG_PATH, load_config
 from xarm_upgrader.config.models import AppConfig
-from xarm_upgrader.devices.device_factory import Dg1000DeviceFactory
+from xarm_upgrader.devices.device_factory import DeviceFactory, XArmControllerFactory
 from xarm_upgrader.domain.cancellation import CancellationCheck
 from xarm_upgrader.domain.exceptions import ConfigurationError
 from xarm_upgrader.domain.models.results import BatchResult
@@ -38,6 +38,7 @@ def run_upgrade(
     project_root: str | Path | None = None,
     config: AppConfig | None = None,
     cancellation: CancellationCheck | None = None,
+    factory: DeviceFactory | None = None,
 ) -> BatchResult:
     """Run the configured serial upgrade batch.
 
@@ -49,6 +50,10 @@ def run_upgrade(
     pass their own token; the CLI installs a SIGINT handler and passes the
     token here. Cancelling never kills an in-flight remote flash — it is only
     observed at the safe boundaries defined by the application layer.
+
+    ``factory`` 默认是真实 ``XArmControllerFactory``。它只用于测试台注入
+    会话包装（例如 H11 在预检身份读取后重新打开 CO0 读版本窗口），不改变
+    任何身份、版本、包或写操作门禁。
     """
     app_config = config or load_config(config_path, project_root=project_root)
     explicit_ips: Sequence[str] | None = (ips,) if isinstance(ips, str) else ips
@@ -67,10 +72,10 @@ def run_upgrade(
     # 本地预检必须在任何设备连接之前完成：缺包、坏包或包自述版本不一致
     # 不应通过连接设备才发现（docs/CONFIGURATION.md §7）。
     PreflightService().validate_local_resources(app_config)
-    return _build_batch_manager().run(request, cancellation=cancellation)
+    return _build_batch_manager(factory).run(request, cancellation=cancellation)
 
 
-def _build_batch_manager() -> BatchManager:
+def _build_batch_manager(factory: DeviceFactory | None = None) -> BatchManager:
     results = ResultService()
     orchestrator = UpgradeOrchestrator(
         preflight=PreflightService(),
@@ -79,4 +84,4 @@ def _build_batch_manager() -> BatchManager:
         verification=VerificationService(),
         results=results,
     )
-    return BatchManager(Dg1000DeviceFactory(), orchestrator, results=results)
+    return BatchManager(factory or XArmControllerFactory(), orchestrator, results=results)

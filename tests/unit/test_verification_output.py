@@ -1,4 +1,4 @@
-"""``Dg1000VerificationOutput`` 的离线测试。
+"""``Co0VerificationOutput`` 的离线测试。
 
 全部使用假 SDK 与虚拟时钟：不连接设备、不写 CO0、不使能、不运动。
 """
@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 
-from xarm_upgrader.devices.dg1000.verification_output import Dg1000VerificationOutput
+from xarm_upgrader.devices.xarm_controller.verification_output import Co0VerificationOutput
 from xarm_upgrader.domain.exceptions import DeviceReadError, VerificationError
 
 
@@ -98,8 +98,8 @@ class FallbackSdk:
         return 1
 
 
-def _control(sdk: Any, clock: FakeClock) -> Dg1000VerificationOutput:
-    return Dg1000VerificationOutput(
+def _control(sdk: Any, clock: FakeClock) -> Co0VerificationOutput:
+    return Co0VerificationOutput(
         sdk,
         clock=clock,
         sleep=clock.sleep,
@@ -119,6 +119,30 @@ def test_set_high_and_restore_uses_readback_not_return_code() -> None:
 
     assert sdk.report.cgpio_digital_output_configuration_io_status == 0
     assert sdk.calls == [(0, 1, False), (0, 0, False)]
+
+
+def test_reopen_toggles_low_then_high_and_restore_still_wins() -> None:
+    clock = FakeClock()
+    sdk = FakeSdk(return_code=1)
+    control = _control(sdk, clock)
+
+    control.set_high()
+    control.reopen()
+    assert sdk.report.cgpio_digital_output_configuration_io_status == 1
+    control.restore()
+
+    assert sdk.calls == [(0, 1, False), (0, 0, False), (0, 1, False), (0, 0, False)]
+    assert sdk.report.cgpio_digital_output_configuration_io_status == 0
+
+
+def test_reopen_requires_set_high_first() -> None:
+    clock = FakeClock()
+    sdk = FakeSdk()
+
+    with pytest.raises(VerificationError, match="must be set high"):
+        _control(sdk, clock).reopen()
+
+    assert sdk.calls == []
 
 
 def test_set_high_rejects_non_general_output() -> None:
