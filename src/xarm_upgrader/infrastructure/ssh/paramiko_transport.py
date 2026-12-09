@@ -100,7 +100,6 @@ class ParamikoSshTransport:
         self._ssh: Any = None
         self._sftp: Any = None
         self._password: str | None = None
-        self._host: str | None = None
 
     @property
     def connected(self) -> bool:
@@ -155,7 +154,6 @@ class ParamikoSshTransport:
             ) from exc
         self._ssh = client
         self._password = password
-        self._host = host
 
     def execute(
         self,
@@ -271,7 +269,6 @@ class ParamikoSshTransport:
             self._sftp = None
             self._ssh = None
             self._password = None
-            self._host = None
 
     def _require_transport(self) -> Any:
         """返回处于活动状态的底层 transport；不可用时抛连接错误。"""
@@ -368,14 +365,6 @@ class ParamikoSshTransport:
             bytes(stderr).decode("utf-8", errors="replace"),
             exit_status,
         )
-
-    @staticmethod
-    def _read_available(ready: Callable[[], bool], read: Callable[[int], bytes]) -> bytes:
-        """把通道中当前可读的数据一次性读空。"""
-        chunks = bytearray()
-        while ready():
-            chunks += read(_READ_CHUNK_BYTES)
-        return bytes(chunks)
 
 
 __all__ = ["ParamikoSshTransport", "ProgressCallback"]

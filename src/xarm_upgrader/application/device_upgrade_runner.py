@@ -146,30 +146,69 @@ class DeviceUpgradeRunner:
         planned: UpgradeItem,
         cancellation: CancellationCheck,
     ) -> ModuleRun:
+        """安装一个计划项，并把安装器的结果统一映射成 ``ModuleRun``。
+
+        调用前提：``planned`` 已经由 ``run()`` 判定为 ``READY``（需要安装且有
+        唯一包）。本方法只负责“调用哪个升级器、传什么上下文、如何解释结果”，
+        不负责排序、不获取设备锁、不重启、不读取版本——这些时机属于编排层。
+
+        执行步骤：
+
+        1. 取出计划阶段已经解析好的包；``READY`` 但无包属于内部状态错误；
+        2. 用计划快照构造 ``UpgradeContext``，安装期间不重新读设备版本；
+        3. 按 ``item`` 找到对应的升级器实现；
+        4. 调用 ``upgrader.install()``，把三类结果统一映射：
+           - 安装器抛 ``UpgradeCancelled``：模块记为 ``STOPPED``，不是设备故障；
+           - 安装器抛其他 ``UpgradeError``：模块记为 ``FAILED``，并补一份最小
+             ``InstallReport``，保留错误码和失败阶段；
+           - 安装器正常返回报告：报告里带 ``failure_step`` 或 ``error_code``
+             说明安装失败，否则视为 ``INSTALLED``。
+
+        本方法不抛安装失败：``UpgradeCancelled`` 和 ``UpgradeError`` 都在这里
+        转成 ``ModuleRun``，由 ``run()`` 汇总成 ``DeviceUpgradeRun.failure``。
+        这样调用方既知道失败发生在哪个模块，也能据此阻止重启。
+        """
+        # 计划层保证 READY 项一定有唯一包；这里再挡一次，避免把 None 传给
+        # 安装器后才在更深层报出难以定位的 AttributeError。
         package = planned.package
         if package is None:
-            # 计划层保证 READY 必有包；这里再挡一次，避免把 None 传下去。
             raise StateTransitionError(
                 f"plan item {planned.item.value} is READY but has no package",
                 stage=planned.item.value,
             )
+
+        # 上下文里的版本、设备身份、超时和取消令牌全部来自计划快照/配置。
+        # 安装阶段不重新读设备，避免“计划时是一个状态、安装时又变成另一个”
+        # 的竞态；设备锁和重启由编排层在更外层负责。
         context = self.context_for(request, plan, planned, cancellation)
+        # 六类模块各有独立升级器；这里按计划项取实现，不在本层写 if/else。
         upgrader = self._upgrader_for(planned.item)
 
         try:
+            # 安装器是唯一接触设备写操作的层：上传、执行脚本、烧写、校验都在
+            # 它的内部完成。本层只接收它返回的 InstallReport 或领域异常。
             report = upgrader.install(session, context, package)
         except UpgradeCancelled:
-            # 取消不是设备失败。安装器若在安全边界内检查取消，模块记为
-            # STOPPED 而不是 FAILED，否则批次汇总会把它算成设备故障。
+            # 取消不是设备失败。安装器只在定义好的安全边界检查取消；此时
+            # 模块记为 STOPPED，批次汇总不会把它算成设备故障，后续模块也
+            # 不会再启动。
             return ModuleRun(item=planned.item, state=ModuleState.STOPPED)
         except UpgradeError as exc:
+            # 安装器可能直接抛领域异常（例如上传失败、命令超时、包校验失败），
+            # 而不是返回失败报告。补一份最小报告，保留 item/错误码/stage，
+            # 否则最终结果里只剩一个错误码，看不出失败发生在哪个模块哪一步。
             return ModuleRun(
                 item=planned.item,
                 state=ModuleState.FAILED,
                 report=_synthetic_report(planned, exc),
             )
+
+        # 安装器也可能“正常返回但报告失败”：例如脚本退出码非 0、关键文件
+        # 大小不符、回滚失败。不能只看有没有抛异常，必须同时检查报告里的
+        # failure_step / error_code。
         if report.failure_step is not None or report.error_code is not None:
             return ModuleRun(item=planned.item, state=ModuleState.FAILED, report=report)
+        # 报告无失败标记才视为安装成功；是否真正生效仍要等重启后的复检。
         return ModuleRun(item=planned.item, state=ModuleState.INSTALLED, report=report)
 
     def context_for(

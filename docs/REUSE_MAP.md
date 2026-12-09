@@ -89,7 +89,7 @@ class CommandRunner(Protocol):
 | 电源 + 安全驱动 | `ret, v = xarm.arm.get_power_board_version()` | int 列表，**前 3 位=电源，后 3 位=安全** | `robot_test_cmd.py:432,449,482` |
 | 机械臂 SN / 控制器 SN | `xarm.sn` / `xarm.control_box_sn` | str | `robot_test_cmd.py:259,433` |
 | 轴数 / 机型 | `xarm.axis` / `xarm.device_type` | int | `robot_test_cmd.py:277` |
-| Studio 版本 | SSH `cat /home/uf/.UFACTORY/xarm/config/xarm_config.json` → `['version']` | str | `remote_cmd.py:150-156` |
+| Studio 版本 | WS `ws://<ip>:18333/ws` 发送 `get_studio_info`，取 `data.version` | str | `xarm-studio-server/command/info_cmd.py:99-120`；`data.version` 来自 `common/version.py::__version__`，非配置文件 |
 
 要点：
 
@@ -140,7 +140,7 @@ islite6controller = control_box_sn[:2] in ['DL', 'DG'] and control_box_sn[2:5] =
 | 备份/回滚/校验主流程 | `install_offline` (406-520) | A，但需同步化并修 bug（见下）。 |
 | 关键文件大小 | `_get_gz_size` (358-381) / `_check_size` (383-403) | A。恢复被注释掉的"包内大小 == 远端大小"比对（400-402）。 |
 | x86 守护启动脚本 | `studio_start_script` (22-36) | C。`/etc/local.d/xarmdaemon.start`，仅 x86。 |
-| 版本读取 | `get_studio_version` (150-156) | A。注意 145/155 行 `json.loads(data, encoding=...)` 在 3.9+ 报错，去掉 `encoding`。 |
+| 版本读取 | `get_studio_version` (150-156) | **不移植**。该方法读 `xarm_config.json['version']`，当前固件无此字段；`json.loads(..., encoding=...)` 在 3.9+ 也报错。Studio 主版本改由 WS `get_studio_info` 读取，见 `docs/MODULES.md` 的 Studio 小节。 |
 
 **`install_offline` 移植时的必修项**：
 
@@ -149,7 +149,7 @@ islite6controller = control_box_sn[:2] in ['DL', 'DG'] and control_box_sn[2:5] =
 3. `yield self.tool.transport.upload(...)`（414）：`upload` 是同步函数，Tornado 6 下抛 `BadYieldError` → 新项目同步调用，无此问题。
 4. 备份清理时机：旧代码在校验通过后**立即** `rm -rf software-bak`（499）。按 MODULES.md 要求改为**重启复检通过后**再清理。
 5. 成功后 `get_cmd_path('python3')` 为空仅告警（505-510）→ 升级为阻断或至少写入结果 `warnings`。
-6. 离线安装不会更新 `release_config.json`（仅在线流程 `studio.py:272-286` 写）→ 新项目安装后显式写回 `version` 字段（`write_config` 348-356 可参考），否则 Studio 版本复检仍读到旧值。
+6. 离线安装不会更新 `release_config.json`（仅在线流程 `studio.py:272-286` 写）。该文件只影响 `get_studio_info` 的组件版本字段（`xArmCoreVersion` 等），不影响主 `version`。新项目安装后仍写回顶层 `version` 以保持组件元数据一致（参考 `write_config` 348-356），但写回失败只记 `warning`；Studio 复检以 WS `data.version` 为准。
 
 ## 7. 驱动烧写（关节 / 末端 / 安全 / 电源）
 

@@ -38,7 +38,6 @@ REMOTE_WORK_DIR = "/home/uf/xArm"
 REMOTE_PACKAGE_NAME = "tmp-xArmController"
 REMOTE_SCRIPT_PATH = "/home/uf/install_firmware.sh"
 REMOTE_LOG_PATH = "/home/uf/install_firmware.log"
-RUN_FILE_NAME = "xArmX3-controler"
 
 #: 安装脚本正文。参数：$1 包路径，$2 目标目录，$3 轴数，$4 机型编号。
 INSTALL_SCRIPT = """#!/bin/bash

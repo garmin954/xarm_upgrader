@@ -37,7 +37,6 @@ class InstallReport:
     package_sha256: str | None = None
     steps: tuple[InstallStep, ...] = ()
     version_before: Version | None = None
-    version_after: Version | None = None
     requires_reboot_verification: bool = False
     failure_step: str | None = None
     error_code: ErrorCode | None = None

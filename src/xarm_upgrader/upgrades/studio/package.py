@@ -44,10 +44,6 @@ class StudioPackageInfo:
     version: str
     key_file_sizes: dict[str, int]
 
-    def missing_keys(self, expected: set[str]) -> list[str]:
-        """返回缺失的关键文件逻辑名。"""
-        return sorted(name for name in expected if name not in self.key_file_sizes)
-
 
 def read_package_info(package_path: Path) -> StudioPackageInfo:
     """读取并校验 Studio 包结构。

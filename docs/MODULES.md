@@ -44,10 +44,12 @@ class BaseUpgrader(ABC):
 ### Studio
 
 - 包名：`xarmstudio-{architecture}-{version}.tar.gz`。
-- 当前版本：SSH 读取 `/home/uf/.UFACTORY/xarm/config/xarm_config.json` 的 `version` 字段（`remote_cmd.py:150-156`）。
+- 当前版本：通过 Studio WebSocket（`ws://<ip>:18333/ws`）发送 `get_studio_info`，读取响应 `data.version`（`xarm-studio-server/command/info_cmd.py:99-120`）。该值是 `xarm-studio-server/common/version.py::__version__`，打包进 `xarmcore` 二进制，**不是**配置文件字段。
+- 旧项目 `get_studio_version()`（`remote_cmd.py:150-156`）通过 SSH 读 `xarm_config.json['version']`，但当前固件该顶层字段不存在，且 `json.loads(..., encoding=...)` 在 Python 3.9+ 报错，**不移植**。
 - 安装脚本参数 `install_studio.sh <pkg> /home/uf/.UFACTORY/xarm`，两层 `tar -xhf` 解到 `/tmp/linux`，逐项 `mv`（`remote_cmd.py:38-113`）。
 - 备份：`mv software software-bak`；校验 4 个关键文件（`python/bin/python`、`xarmcore/xarmcore`、`xarmdaemon/xarmdaemon`、`xarmjedi/xarm_jedi.py`）存在且大小等于包内大小；失败回滚。
-- 离线安装**不会**更新 `release_config.json`，新项目须显式写回 `version`，否则复检读到旧值。
+- 离线安装**不会**更新 `release_config.json`。该文件只影响 `get_studio_info` 的组件版本字段（`xArmCoreVersion`、`xArmJediVersion`、`xArmDaemonVersion`、`xArmPythonSDKVersion`）；文件缺失或 JSON 损坏时，`xarm-studio-server` 回退到 `default_release_config`。Studio 主版本 `data.version` 不依赖该文件。新项目安装后仍写回顶层 `version` 以保持组件元数据一致，但写回失败只记 `warning`。
+- 2026-12-09 实机只读核对（`192.168.1.76`）：`xarm_config.json` 无顶层 `version`、`xArmStudio.version=''`；`release_config.json` JSON 在第 69 行损坏且旧清单为 `2.0.2`；WS `get_studio_info` 返回 `2.8.2`。
 - 备份 `software-bak` 必须在重启复检通过后清理。
 - x86 平台改写 `/etc/local.d/xarmdaemon.start`（`remote_cmd.py:22-36`）；初版不涉及。
 
@@ -126,7 +128,7 @@ SDK 返回值应在适配层转换为领域模型。业务层不得依赖 SDK �
 - 开始/结束时间、耗时
 - 包路径、包 SHA256
 - 执行步骤及退出码
-- 安装前后版本（可读取时）
+- 安装前版本（可读取时）；安装后版本由重启复检读取
 - 是否要求整机重启后验证
 - 失败步骤、错误码和可读原因
 
@@ -137,7 +139,7 @@ SDK 返回值应在适配层转换为领域模型。业务层不得依赖 SDK �
 | 1 | 末端/安全/电源版本读取方式 | **已核实，已形成回写文档** | 末端 `get_tgpio_version()`；安全/电源 `arm.get_power_board_version()` 前三/后三位。需求文档写法有误，修正说明见 `REQUIREMENTS_CORRECTIONS.md`，待需求方确认。 |
 | 2 | Servo 多轴版本读取方式及轴数识别 | **已核实，需区分失败值** | `get_servo_version(8)` 在 `8 > axis` 时返回全部轴列表，`xarm.axis` 为轴数。`'*.*.*'` **不只表示“无该轴”**：2026-12-02 实测急停/关节 `status=3` 时也返回 code 10 + `'*.*.*'`。新项目必须同时检查 `ret == 0` 和值可解析，不能把 `'*.*.*'` 当作“无此轴”。 |
 | 3 | 架构字段取值与包名对应 | **部分核实** | 包名用 `aarch64` / `x86_64`；DG1000 = aarch64。探测方式建议 `uname -m`，旧工具用 18330 端口探测。 |
-| 4 | Studio 版本文件路径、格式 | **已核实** | `/home/uf/.UFACTORY/xarm/config/xarm_config.json` → `version`。 |
+| 4 | Studio 版本来源 | **已核实（2026-12-09，源码 + 实机）** | `get_studio_info` 的 `data.version` 来自 `xarm-studio-server/common/version.py::__version__`，打包进 `xarmcore`；`release_config.json` 只提供 `xArmCoreVersion` 等组件版本。SSH 读 `xarm_config.json` 的旧路径已废弃。 |
 | 5 | 固件/Studio 安装脚本参数、退出码 | **已核实** | 见 §2；回滚脚本已知缺陷（缺逗号）必须在移植时修复。 |
 | 6 | 控制器端烧写工具运行方式 | **代码已核实，待实机** | 已获取 `tools/arm_tool.tar.gz` 并通读；`flash.py {axis} {id} {0\|1} {600} {io_version}` 中第 1/3/4 参在单板路径未使用。见 `docs/protocol-confirmation.md`。 |
 | 7 | XS1305 + DG1000 下 `xarm.device_type` 真实取值 | **XS1305 仍待实机** | 影响固件包内控制器二进制名 `xarm{axis}-type{type}-controller`。2026-12-02 采样的是 XS1303（SN `XS130308B22L06`），`axis=7`、`device_type=7`；不能据此确认 XS1305，且采样时急停触发。 |

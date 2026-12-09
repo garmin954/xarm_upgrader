@@ -1,5 +1,65 @@
 # CHANGELOG
 
+## v1.82 — 2026-12-09
+
+主题：删除确认无实际调用的私有逻辑、空包和重复制品。
+
+### 变更
+
+- 删除空包 `src/xarm_upgrader/infrastructure/process/`：只有占位 docstring，
+  全仓库无引用。
+- 删除 `ParamikoSshTransport` 的私有死代码：
+  - 未读取的 `_host` 属性（仅赋值，无任何读取方）；
+  - 未调用的 `_read_available()` 静态方法。
+- 删除未使用的 `RUN_FILE_NAME` 常量；安装脚本正文已直接使用
+  `xArmX3-controler`，该常量没有调用方。
+- 删除未调用的 `StudioPackageInfo.missing_keys()`；包校验在
+  `read_package_info()` 内完成。
+- 删除未调用的 `UpgradeItemType.display_name` 及 `_DISPLAY_NAMES` 表。
+- 删除 `InstallReport.version_after` 字段：全仓库从未赋值或读取；
+  安装前版本仍由 `version_before` 记录，安装后版本由重启复检读取。
+- 删除重复制品：
+  - `driver_update_tool/arm_tool.tar.gz`，与 `tools/arm_tool.tar.gz` 同
+    SHA256 `4ff286cf...`；配置和文档只引用 `tools/`；
+  - `packages/firmware/xarmstudio-aarch64-2.8.0.tar.gz`，与
+    `packages/studio/` 下同名文件同 SHA256 `50a139ed...`；Studio 包目录
+    由配置指向 `packages/studio`。
+- 保留仅被测试/脚本使用或承载已核实安全语义的公共 API、状态机策略、
+  安全解包辅助和 CRC 协议辅助；本次不改变 CLI/API 契约。
+
+### 验证
+
+```text
+ruff check / format --check   通过
+mypy src                      通过（95 source files）
+pytest                        1068 passed
+```
+
+## v1.81 — 2026-12-09
+
+主题：更正 Studio 版本来源文档，并以 `xarm-studio-server` 源码确认 WS `get_studio_info` 的取值逻辑。
+
+### 变更
+
+- 核对 `xarm-studio-server/command/info_cmd.py:99-120`：
+  - `data.version` 来自 `common/version.py::__version__`，打包进 `xarmcore` 二进制，不是配置文件字段；
+  - `release_config.json` 只提供 `xArmCoreVersion`、`xArmJediVersion`、
+    `xArmDaemonVersion`、`xArmPythonSDKVersion` 等组件版本；
+  - 该文件缺失或损坏时回退到 `default_release_config`，不影响 `data.version`。
+- 更正 `docs/MODULES.md` Studio 小节、事项状态 #4，以及
+  `docs/REUSE_MAP.md` 的 Studio 版本读取说明：SSH 读
+  `xarm_config.json['version']` 的旧路径已废弃。
+- `docs/TASKS.md` 的 2026-12-03 历史条目补充后续修正说明。
+- 2026-12-09 实机只读核对 `192.168.1.76`：`xarm_config.json` 无顶层
+  `version`、`xArmStudio.version=''`；`release_config.json` JSON 损坏且为
+  `2.0.2`；WS 返回 `2.8.2`。
+
+### 验证
+
+```text
+文档变更；未改代码，未运行 pytest。
+```
+
 ## v1.80 — 2026-12-08
 
 主题：把控制器适配层从具体型号名 `dg1000` 改为更通用的 `xarm_controller`。
