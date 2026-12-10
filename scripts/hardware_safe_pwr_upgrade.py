@@ -12,12 +12,13 @@
   （``--allow-safe-write`` 或 ``--allow-pwr-write``）与
   ``--ack-platform-recovery``，且目标版本必须等于配置中的模块目标；
 * 安全板/电源板烧写**不要求断使能**：断使能门禁只用于 Servo/关节
-  （板号 1-7）。但预检需要读取版本，仍然不要按急停：急停 state 4 会让
-  版本读取返回 code 10；
+  （板号 1-7）。预检与复检只读取本模块（Safe 或 PWR）的版本；
+  ``get_servo_version`` / ``get_tgpio_version`` 只在 Servo/End IO 升级时
+  需要，不会成为本脚本的前置条件；
 * 失败即停，不重试、不继续其它板、不自动重启；操作员手动重启控制器恢复
   驱动/服务，仍不行再硬重启（H23）；
-* 成功后重启一次并复检模块版本；重启窗口内操作员必须使能机械臂，否则
-  自动复检会因版本不可读而 ``FAILED``。脚本不使能、不运动。
+* 成功后重启一次并复检本模块版本；复检不依赖 servo/end_io 版本读取，
+  脚本不使能、不运动。
 
 用法::
 
@@ -421,7 +422,8 @@ def _validate_plan(
                 "board_id": BOARD_IDS[item],
                 "note": (
                     f"{item.value} flashing does not require the arm to be disabled; "
-                    "versions must still be readable, so do not press the emergency stop"
+                    f"only the {item.value} version is read, so servo/end IO version "
+                    "reads are not a gate for this module"
                 ),
             },
         )
@@ -510,16 +512,17 @@ def _report(
             f"This run only enables {item.value}; the production upgrader flashes "
             f"board {BOARD_IDS.get(item)}.",
             "Safe and PWR flashing do not require the arm to be disabled; the "
-            "disabled-arm gate applies only to servo boards 1-7. Versions must still "
-            "be readable, so do not press the emergency stop (code 10).",
+            "disabled-arm gate applies only to servo boards 1-7. This script reads "
+            "only the safe/pwr version; servo/end IO version reads are required only "
+            "for Servo/End IO upgrades and are not a gate here.",
             "A failure stops the device, does not retry, does not continue with other "
             "boards, and does not reboot. The operator must reboot the controller "
             "manually; a controller reboot restores the services. If that fails, "
             "hard-reboot (H23).",
             "After a successful flash the controller reboots once and the module "
-            "version is verified. The arm must be enabled within the reboot window, "
-            "otherwise automatic verification fails because versions are unreadable; "
-            "the script never enables or moves the arm.",
+            "version is verified. Verification reads only the safe/pwr version, so it "
+            "does not depend on servo/end IO version reads; the script never enables "
+            "or moves the arm.",
         ],
     }
 

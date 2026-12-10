@@ -454,6 +454,30 @@ def test_missing_servo_versions_block(
         PreflightService().build_plan(_session(versions), _request(app_config))
 
 
+def test_safe_only_plan_does_not_require_servo_versions(
+    resource_tree: Path,
+    app_config: AppConfig,
+) -> None:
+    """只启用 Safe 时，servo/end_io 读不到不应阻断 Safe 计划。"""
+    del resource_tree
+    config = dataclasses.replace(
+        app_config,
+        common=dataclasses.replace(
+            app_config.common,
+            enabled_items=(UpgradeItemType.SAFE,),
+        ),
+    )
+    versions = DeviceVersions(
+        safe=Version.parse("5.6.14"),
+        pwr=Version.parse("5.6.10"),
+    )
+
+    plan = PreflightService().build_plan(_session(versions), _request(config))
+
+    assert [planned.item for planned in plan.items] == [UpgradeItemType.SAFE]
+    assert plan.items[0].state is ModuleState.READY
+
+
 # ---------------------------------------------------------------------------
 # 阻断条件
 # ---------------------------------------------------------------------------

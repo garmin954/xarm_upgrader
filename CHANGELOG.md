@@ -1,5 +1,30 @@
 # CHANGELOG
 
+## v1.96 — 2026-12-10
+
+主题：版本读取按启用模块收窄，避免无关模块的 code 10 阻断升级。
+
+### 变更
+
+- `XArmControllerVersionReader` 新增 `items` 读取范围：只读取已启用模块的
+  版本；`None` 仍读取全部六类，既有直接调用方行为不变。Servo/End IO 未启用
+  时不再调用 `get_servo_version` / `get_tgpio_version`，设备处于 state=4
+  （未使能/急停）返回的 code 10 不再成为 Safe/PWR 等模块的前置条件。
+- `XArmControllerSession` 新增 `version_items`；`XArmControllerFactory.open()`
+  传入 `config.common.enabled_items`。预检与重启后复检共用同一范围。
+- `scripts/hardware_safe_pwr_upgrade.py`：Safe/PWR 的预检与复检只读
+  safe/pwr 版本，关节/末端版本不再是门禁；同步更新脚本说明与报告 notes。
+
+### 验证
+
+```text
+ruff check / format --check   通过
+mypy src                      通过（102 source files）
+pytest（受影响用例）           138 passed
+pytest                        1108 passed；8 个既有环境失败（WSL bash 无法打开
+                              Windows 临时路径下的安装 .sh，与本次改动无关）
+```
+
 ## v1.95 — 2026-12-10
 
 主题：统一“失败/取消 → 设备结果”的映射。

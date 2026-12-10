@@ -93,6 +93,10 @@ class XArmControllerFactory:
             options=options,
             transport_factory=self._transport_factory,  # type: ignore[arg-type]
             sdk_factory=self._sdk_factory,  # type: ignore[arg-type]
+            # 只读取本次启用模块的版本：关节/末端版本仅在对应模块升级时
+            # 需要，未启用时不应让 get_servo_version/get_tgpio_version 的
+            # code 10 阻断 Safe/PWR 等无关模块。
+            version_items=config.common.enabled_items,
         )
 
 

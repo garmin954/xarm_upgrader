@@ -24,10 +24,11 @@ import json
 import os
 import socket
 import struct
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass
 
 from xarm_upgrader.devices.sdk.adapter import XArmSdkAdapter
+from xarm_upgrader.domain.enums.modules import UpgradeItemType
 from xarm_upgrader.domain.exceptions import DeviceReadError, VerificationError
 from xarm_upgrader.domain.models.device import DeviceVersions
 from xarm_upgrader.domain.models.version import Version
@@ -256,36 +257,70 @@ class VersionReadResult:
 
 
 class XArmControllerVersionReader:
-    """读取 xArm 控制器（当前为 Lite6/DG1000）的六类版本。"""
+    """读取 xArm 控制器（当前为 Lite6/DG1000）的版本。
 
-    def __init__(self, adapter: XArmSdkAdapter) -> None:
+    ``items`` 限定本次读取的模块范围，只读取已启用模块的版本；``None``
+    表示读取全部六类，保持既有调用方的行为。关节（Servo）与末端（End IO）
+    版本只在对应模块升级时需要：设备处于 state=4（未使能/急停）时
+    ``get_servo_version`` 与 ``get_tgpio_version`` 会返回 code 10，若把它
+    当成本次升级的前置条件，会无谓阻断 Safe/PWR 等与它们无关的模块。
+    """
+
+    def __init__(
+        self,
+        adapter: XArmSdkAdapter,
+        *,
+        items: Collection[UpgradeItemType] | None = None,
+    ) -> None:
         self._adapter = adapter
+        self._items = None if items is None else frozenset(items)
+
+    def _wanted(self, item: UpgradeItemType) -> bool:
+        """返回该模块的版本是否属于本次读取范围。"""
+        return self._items is None or item in self._items
 
     def read(
         self,
         *,
         studio_reader: Callable[[], Version] | None = None,
     ) -> VersionReadResult:
-        """读取固件与四类驱动版本；可选读取 Studio。
+        """读取本次范围内各模块的版本；可选读取 Studio。
 
-        ``studio_reader`` 返回已解析的 Studio ``Version``；为 ``None`` 时
-        跳过 Studio。Studio 读取失败不阻断其他模块，只记录警告。
+        ``studio_reader`` 返回已解析的 Studio ``Version``；为 ``None`` 或
+        Studio 不在读取范围时跳过。Studio 读取失败不阻断其他模块，只记录
+        警告。关节/末端不在范围内时不会调用对应的 SDK 接口，因此它们的
+        读取失败不会成为其它模块升级的前置条件。
         """
         warnings: list[str] = []
         studio: Version | None = None
-        if studio_reader is not None:
+        if studio_reader is not None and self._wanted(UpgradeItemType.STUDIO):
             try:
                 studio = studio_reader()
             except DeviceReadError as exc:
                 warnings.append(str(exc))
 
-        # 电源/安全来自同一次 SDK 读取，只调用一次，避免重复往返
-        pwr, safe = self._adapter.read_power_and_safe_versions()
+        # 电源/安全来自同一次 SDK 读取，只调用一次，避免重复往返。
+        # Safe 与 PWR 共用这次读取；只要启用其中之一就需要读取。
+        pwr: Version | None = None
+        safe: Version | None = None
+        if self._wanted(UpgradeItemType.SAFE) or self._wanted(UpgradeItemType.PWR):
+            pwr, safe = self._adapter.read_power_and_safe_versions()
+
         versions = DeviceVersions(
-            firmware=self._adapter.read_firmware_version(),
+            firmware=(
+                self._adapter.read_firmware_version()
+                if self._wanted(UpgradeItemType.FIRMWARE)
+                else None
+            ),
             studio=studio,
-            servo=self._adapter.read_servo_versions(),
-            end_io=self._adapter.read_end_io_version(),
+            servo=(
+                self._adapter.read_servo_versions() if self._wanted(UpgradeItemType.SERVO) else ()
+            ),
+            end_io=(
+                self._adapter.read_end_io_version()
+                if self._wanted(UpgradeItemType.END_IO)
+                else None
+            ),
             safe=safe,
             pwr=pwr,
         )

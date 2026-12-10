@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import os
 from pathlib import Path
 from typing import Any
@@ -20,6 +21,7 @@ from xarm_upgrader.devices.device_factory import (
     default_client_id,
 )
 from xarm_upgrader.devices.xarm_controller.session import XArmControllerSession
+from xarm_upgrader.domain.enums.modules import UpgradeItemType
 from xarm_upgrader.domain.exceptions import ConfigurationError, UpgradeNotImplementedError
 
 IP = "192.168.1.76"
@@ -55,6 +57,21 @@ def test_factory_propagates_ssh_and_timeout_settings(app_config: AppConfig) -> N
     assert options.username == app_config.ssh.username
     assert options.command_timeout_s == app_config.common.command_timeout_s
     assert options.transfer_timeout_s == app_config.common.command_timeout_s
+
+
+def test_factory_scopes_version_reads_to_the_enabled_items(app_config: AppConfig) -> None:
+    """会话只读取已启用模块的版本，避免无关模块阻断本次升级。"""
+    narrow = dataclasses.replace(
+        app_config,
+        common=dataclasses.replace(
+            app_config.common,
+            enabled_items=(UpgradeItemType.SAFE,),
+        ),
+    )
+
+    session = _factory().open(IP, config=narrow)
+
+    assert session._version_items == frozenset({UpgradeItemType.SAFE})
 
 
 def test_factory_records_the_local_pid_not_a_device_pid(app_config: AppConfig) -> None:

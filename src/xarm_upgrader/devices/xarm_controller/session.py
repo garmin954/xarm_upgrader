@@ -23,7 +23,7 @@ from __future__ import annotations
 import contextlib
 import os
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
@@ -45,6 +45,7 @@ from xarm_upgrader.devices.xarm_controller.version_reader import (
     read_studio_version,
 )
 from xarm_upgrader.domain.enums.device import Architecture
+from xarm_upgrader.domain.enums.modules import UpgradeItemType
 from xarm_upgrader.domain.exceptions import (
     ConfigurationError,
     DeviceIdentityError,
@@ -194,6 +195,7 @@ class XArmControllerSession:
         sdk_factory: SdkFactory = default_sdk_factory,
         identity_reader: Callable[[XArmSdkAdapter, Architecture], DeviceInfo] | None = None,
         version_reader: Callable[..., VersionReadResult] | None = None,
+        version_items: Collection[UpgradeItemType] | None = None,
         studio_reader: Callable[[], Version] | None = None,
         new_firmware_probe: Callable[[], bool] | None = None,
         clock: Callable[[], float] = time.monotonic,
@@ -210,7 +212,10 @@ class XArmControllerSession:
                 adapter, ip=ip, architecture=architecture
             )
         )
-        self._version_reader = version_reader or _default_version_reader
+        self._version_reader = version_reader
+        #: 版本读取范围：只读已启用模块的版本。``None`` 表示读取全部，
+        #: 供未经过工厂构造的调用方保持原有行为。
+        self._version_items = None if version_items is None else frozenset(version_items)
         self._studio_reader = studio_reader or (
             lambda: read_studio_version(ip, timeout_s=options.command_timeout_s)
         )
@@ -452,7 +457,13 @@ class XArmControllerSession:
 
     def _read_versions(self) -> VersionReadResult:
         adapter = self._require_adapter()
-        return self._version_reader(adapter, studio_reader=self._studio_reader)
+        if self._version_reader is not None:
+            return self._version_reader(adapter, studio_reader=self._studio_reader)
+        return _default_version_reader(
+            adapter,
+            studio_reader=self._studio_reader,
+            version_items=self._version_items,
+        )
 
     # ------------------------------------------------------------------
     # 写操作 / 传输
@@ -768,8 +779,11 @@ def _default_version_reader(
     adapter: XArmSdkAdapter,
     *,
     studio_reader: Callable[[], Version] | None = None,
+    version_items: Collection[UpgradeItemType] | None = None,
 ) -> VersionReadResult:
-    return XArmControllerVersionReader(adapter).read(studio_reader=studio_reader)
+    return XArmControllerVersionReader(adapter, items=version_items).read(
+        studio_reader=studio_reader
+    )
 
 
 def _close_quietly(target: Any) -> None:

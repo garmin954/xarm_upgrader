@@ -13,6 +13,7 @@ from xarm_upgrader.devices.xarm_controller.version_reader import (
     _parse_studio_info,
     read_studio_version,
 )
+from xarm_upgrader.domain.enums.modules import UpgradeItemType
 from xarm_upgrader.domain.exceptions import DeviceReadError, VerificationError
 from xarm_upgrader.domain.models.version import Version
 
@@ -208,6 +209,84 @@ def test_driver_read_failure_raises() -> None:
 
     with pytest.raises(DeviceReadError):
         reader.read()
+
+
+# --- 按启用模块限定读取范围 -------------------------------------------------
+
+
+@pytest.mark.parametrize("item", [UpgradeItemType.SAFE, UpgradeItemType.PWR])
+def test_safe_or_pwr_scope_skips_servo_and_end_io(item: UpgradeItemType) -> None:
+    """Safe/PWR 升级不需要关节/末端版本，不能因 code 10 阻断。
+
+    servo 映射为空且 tgpio 返回 code 10：若读取范围没有生效，测试会直接
+    失败，而不是等到真机上才发现。
+    """
+    sdk = FakeSdk(servo={}, tgpio=(10, "*.*.*"))
+    reader = XArmControllerVersionReader(XArmSdkAdapter(sdk), items={item})
+
+    result = reader.read()
+
+    assert sdk.servo_calls == []
+    assert sdk.power_board.calls == 1
+    assert result.versions.servo == ()
+    assert result.versions.end_io is None
+    assert result.versions.firmware is None
+    assert result.versions.safe is not None and result.versions.safe.normalized == "5.6.15"
+    assert result.versions.pwr is not None and result.versions.pwr.normalized == "5.6.11"
+
+
+def test_servo_scope_skips_firmware_power_and_end_io() -> None:
+    """Servo 升级只需要各轴版本。"""
+    sdk = FakeSdk(tgpio=(10, "*.*.*"))
+    reader = XArmControllerVersionReader(
+        XArmSdkAdapter(sdk),
+        items={UpgradeItemType.SERVO},
+    )
+
+    result = reader.read()
+
+    assert sdk.servo_calls == [1, 2, 3]
+    assert sdk.power_board.calls == 0
+    assert [axis.axis for axis in result.versions.servo] == [1, 2, 3]
+    assert result.versions.firmware is None
+    assert result.versions.end_io is None
+    assert result.versions.safe is None and result.versions.pwr is None
+
+
+def test_end_io_scope_skips_servo_and_power() -> None:
+    """End IO 升级只需要末端版本。"""
+    sdk = FakeSdk(servo={})
+    reader = XArmControllerVersionReader(
+        XArmSdkAdapter(sdk),
+        items={UpgradeItemType.END_IO},
+    )
+
+    result = reader.read()
+
+    assert sdk.servo_calls == []
+    assert sdk.power_board.calls == 0
+    assert result.versions.end_io is not None and result.versions.end_io.normalized == "3.1.6"
+    assert result.versions.servo == ()
+    assert result.versions.safe is None and result.versions.pwr is None
+
+
+def test_studio_is_not_read_when_out_of_scope() -> None:
+    """Studio 不在读取范围时不得建立 WebSocket 连接。"""
+    sdk = FakeSdk()
+    reader = XArmControllerVersionReader(
+        XArmSdkAdapter(sdk),
+        items={UpgradeItemType.FIRMWARE},
+    )
+
+    def must_not_be_called() -> Version:
+        raise AssertionError("studio reader must not be called when Studio is not enabled")
+
+    result = reader.read(studio_reader=must_not_be_called)
+
+    assert result.versions.studio is None
+    assert result.versions.firmware is not None
+    assert sdk.power_board.calls == 0
+    assert sdk.servo_calls == []
 
 
 def test_read_strict_raises_on_studio_warning() -> None:
