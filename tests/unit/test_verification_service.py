@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.support import RecordingProgressReporter
 from xarm_upgrader.application.verification_service import VerificationService
 from xarm_upgrader.domain.enums.device import Architecture, ArmModel, ControllerModel
 from xarm_upgrader.domain.enums.errors import ErrorCode
@@ -125,6 +126,34 @@ def test_installed_module_matching_the_target_is_verified() -> None:
     assert firmware.state is ModuleState.VERIFIED
     assert firmware.verified_version == Version.parse("2.8.2")
     assert firmware.current_version == Version.parse("2.7.110")
+
+
+def test_failed_verification_is_logged_as_warning() -> None:
+    """模块级复检失败记 WARNING；唯一 ERROR 留给批次层的设备结果。"""
+    reporter = RecordingProgressReporter()
+    versions = _target_versions()
+    versions = DeviceVersions(
+        firmware=Version.parse("2.7.110"),
+        studio=versions.studio,
+        servo=versions.servo,
+        end_io=versions.end_io,
+        safe=versions.safe,
+        pwr=versions.pwr,
+    )
+    session = FakeSession(versions)
+    plan = _plan(
+        _item(UpgradeItemType.FIRMWARE, state=ModuleState.READY, target="2.8.2", current="2.7.110")
+    )
+
+    VerificationService(reporter=reporter).verify(session, plan)
+
+    assert any(
+        record.module == "firmware"
+        and record.level == "warning"
+        and "verification failed" in record.message
+        for record in reporter.records
+    )
+    assert all(record.level != "error" for record in reporter.records)
 
 
 def test_installed_module_mismatch_fails() -> None:

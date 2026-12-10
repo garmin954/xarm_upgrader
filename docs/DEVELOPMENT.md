@@ -83,7 +83,8 @@ Ctrl+C 误判为设备失败。需要同时处理两者时捕获 `UpgradeAbort`�
 `<log_dir>/upgrade.log`，格式沿用
 `[时间] [级别] [IP] [模块] 内容`。控制台用于观察当前进度，文件用于审计。
 
-必须覆盖的步骤（INFO；失败用 ERROR，取消/计划警告用 WARNING）：
+必须覆盖的步骤（INFO；阶段或模块失败、取消与计划警告用 WARNING；
+默认级别下唯一的 ERROR 是批次层输出的设备级最终失败结果）：
 
 1. 批次开始：设备数量与配置路径；
 2. 每台设备：`device i/N: connecting and building the plan`；
@@ -107,6 +108,14 @@ Ctrl+C 误判为设备失败。需要同时处理两者时捕获 `UpgradeAbort`�
 `InstallReport.output_tail` / `ModuleResult.output_tail`，由
 `DeviceUpgradeRunner` 统一逐行写入日志。它只用于诊断，不参与成功判定；
 写入前按脱敏规则处理，并限制为最后 20 行、单行 500 字符。
+
+失败日志采用“阶段 WARNING + 一条设备 ERROR”：
+
+- 预检、加锁、模块、重启、复检、驱动烧写、回滚等阶段失败都记 WARNING，
+  并保留错误码与原因；
+- 只有 `BatchManager` 根据最终 `DeviceUpgradeResult` 输出一条 ERROR，
+  避免同一次失败在控制台出现多条 ERROR；
+- 操作员取消全程记 WARNING（设备状态为 `STOPPED`），不是设备故障。
 
 日志不得包含密码、Token、私钥或完整远端命令；IP、板号、版本、包大小与
 耗时可以记录。新增步骤时使用已注入的

@@ -279,7 +279,8 @@ class ControllerFlashTool:
                 steps.append(self._upload_bin(device, context, board))
                 uploaded.add(board.remote_bin_name)
         except (TransferError, ResourceValidationError, RemoteCommandError) as exc:
-            prepare_log.error("flash preparation failed: %s", exc)
+            # 模块失败用 WARNING；唯一的设备级 ERROR 由批次层输出。
+            prepare_log.warning("flash preparation failed: %s", exc)
             return FlashSession(
                 boards=(),
                 prepare_steps=tuple(steps),
@@ -299,7 +300,7 @@ class ControllerFlashTool:
             if result.succeeded:
                 board_log.info("board %d flashed in %.1fs", board.board_id, elapsed)
             else:
-                board_log.error(
+                board_log.warning(
                     "board %d failed in %.1fs: %s",
                     board.board_id,
                     elapsed,

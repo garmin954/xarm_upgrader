@@ -36,7 +36,7 @@ from xarm_upgrader.domain.models.version import Version
 
 IP = "192.168.1.76"
 
-from tests.support import BASE_CONFIG  # noqa: E402
+from tests.support import BASE_CONFIG, RecordingProgressReporter  # noqa: E402
 
 
 class RecordingCancellation:
@@ -213,6 +213,7 @@ def _orchestrator(
     runner: FakeRunner | None = None,
     reboot: FakeReboot | None = None,
     verification: FakeVerification | None = None,
+    reporter: RecordingProgressReporter | None = None,
 ) -> tuple[UpgradeOrchestrator, FakePreflight, FakeRunner, FakeReboot, FakeVerification]:
     preflight = preflight or FakePreflight(plan=_plan())
     runner = runner or FakeRunner(
@@ -236,6 +237,7 @@ def _orchestrator(
         reboot=reboot,  # type: ignore[arg-type]
         verification=verification,  # type: ignore[arg-type]
         results=ResultService(),
+        **({"reporter": reporter} if reporter is not None else {}),
     )
     return orchestrator, preflight, runner, reboot, verification
 
@@ -660,6 +662,72 @@ def test_verification_read_error_fails(config_file: Path) -> None:
         UpgradeItemType.SAFE,
     ]
     assert all(module.state is ModuleState.INSTALLED for module in result.modules)
+
+
+# ---------------------------------------------------------------------------
+# 失败日志级别：阶段 WARNING，设备级 ERROR 由批次层输出
+# ---------------------------------------------------------------------------
+
+
+def test_preflight_failure_is_logged_as_warning(config_file: Path) -> None:
+    reporter = RecordingProgressReporter()
+    orchestrator, *_ = _orchestrator(
+        preflight=FakePreflight(error=DeviceIdentityError("bad identity", stage="identity")),
+        reporter=reporter,
+    )
+
+    result = orchestrator.upgrade_device(
+        FakeSession(), _request(config_file), cancellation=RecordingCancellation()
+    )
+
+    assert result.state is DeviceState.BLOCKED
+    assert any(
+        record.level == "warning" and "preflight failed" in record.message
+        for record in reporter.records
+    )
+    assert all(record.level != "error" for record in reporter.records)
+
+
+def test_reboot_timeout_is_logged_as_warning(config_file: Path) -> None:
+    reporter = RecordingProgressReporter()
+    orchestrator, *_ = _orchestrator(reboot=FakeReboot(ready=False), reporter=reporter)
+
+    result = orchestrator.upgrade_device(
+        FakeSession(), _request(config_file), cancellation=RecordingCancellation()
+    )
+
+    assert result.state is DeviceState.FAILED
+    assert any(
+        record.level == "warning" and "did not become ready" in record.message
+        for record in reporter.records
+    )
+    assert all(record.level != "error" for record in reporter.records)
+
+
+def test_verification_mismatch_is_logged_as_warning(config_file: Path) -> None:
+    reporter = RecordingProgressReporter()
+    verification = FakeVerification(
+        (
+            ModuleResult(
+                item=UpgradeItemType.FIRMWARE,
+                state=ModuleState.FAILED,
+                message="firmware is 2.7.110 after the reboot",
+            ),
+            ModuleResult(item=UpgradeItemType.SAFE, state=ModuleState.VERIFIED),
+        )
+    )
+    orchestrator, *_ = _orchestrator(verification=verification, reporter=reporter)
+
+    result = orchestrator.upgrade_device(
+        FakeSession(), _request(config_file), cancellation=RecordingCancellation()
+    )
+
+    assert result.state is DeviceState.FAILED
+    assert any(
+        record.level == "warning" and "did not match the target" in record.message
+        for record in reporter.records
+    )
+    assert all(record.level != "error" for record in reporter.records)
 
 
 # ---------------------------------------------------------------------------

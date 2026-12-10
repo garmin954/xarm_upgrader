@@ -1,5 +1,36 @@
 # CHANGELOG
 
+## v2.01 — 2026-12-10
+
+主题：统一失败日志的发出策略——阶段 WARNING，设备级唯一 ERROR。
+
+### 变更
+
+- `UpgradeOrchestrator` 的阶段中止（预检 / 加锁 / 模块 / 重启 / 复检）
+  统一记 WARNING，不再各打一条 ERROR；`_log_abort` 保留错误码与原因。
+- 重启未就绪、复检版本不匹配由 ERROR 降为 WARNING。
+- `VerificationService` 的模块级复检失败由 ERROR 降为 WARNING。
+- `ControllerFlashTool` 的工具准备失败与逐板烧写失败由 ERROR 降为 WARNING；
+  失败原因仍写入 `InstallReport` / `FlashSession`。
+- `StudioInstaller` 的回滚失败由 ERROR 降为 WARNING；回滚失败仍会拼进
+  安装报告 reason，并出现在批次层的设备 ERROR 中。
+- 默认级别下唯一的 ERROR 仍由 `BatchManager._log_device_result()` 按最终
+  `DeviceUpgradeResult` 输出；取消/失败设备各只有一条。
+
+### 兼容性
+
+- 只改变日志级别，不改变设备状态、结果模型、异常码或退出码。
+- 控制台上失败诊断从多条 ERROR 变为“阶段 WARNING + 一条设备 ERROR”，
+  文件日志仍保留全部阶段信息。
+
+### 验证
+
+```text
+ruff check / format --check   通过
+mypy src                      通过（105 source files）
+pytest                        1155 passed（Git Bash 环境）
+```
+
 ## v2.00 — 2026-12-10
 
 主题：把进度日志收敛到可注入的 `ProgressReporter` 端口。

@@ -186,7 +186,9 @@ class UpgradeOrchestrator:
                 started_at=started,
             )
         if not outcome.succeeded:
-            device_log.error(
+            # 阶段失败用 WARNING；默认级别下唯一的 ERROR 由批次层按最终
+            # 设备结果输出，避免同一次失败在控制台出现多条 ERROR。
+            device_log.warning(
                 "reboot: the controller did not become ready after %.1fs: %s",
                 outcome.waited_s,
                 outcome.reason or "no detail",
@@ -231,7 +233,7 @@ class UpgradeOrchestrator:
         verified = _with_output_tails(verified, modules)
         mismatched = [module for module in verified if module.state is ModuleState.FAILED]
         if mismatched:
-            device_log.error(
+            device_log.warning(
                 "verification: %d module(s) did not match the target: %s",
                 len(mismatched),
                 ", ".join(module.item.value for module in mismatched),
@@ -284,11 +286,15 @@ class UpgradeOrchestrator:
 
 
 def _log_abort(device_log: ProgressLogger, stage: str, error: UpgradeAbort) -> None:
-    """取消记 WARNING，失败记 ERROR；设备状态由 ``ResultService`` 决定。"""
+    """阶段中止统一记 WARNING；设备状态由 ``ResultService`` 决定。
+
+    默认级别下只保留一条 ERROR：批次层按最终设备结果输出。阶段日志保留
+    错误码与原因，用于定位发生在哪一步；它不再单独升级为 ERROR。
+    """
     if is_cancellation(error):
         device_log.warning("%s cancelled: %s", stage, error)
     else:
-        device_log.error("%s failed [%s]: %s", stage, error.code.value, error)
+        device_log.warning("%s failed [%s]: %s", stage, error.code.value, error)
 
 
 def _not_started_modules(plan: UpgradePlan) -> tuple[ModuleResult, ...]:

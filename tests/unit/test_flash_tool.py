@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.support import RecordingProgressReporter
 from xarm_upgrader.domain.enums.device import Architecture, ArmModel, ControllerModel
 from xarm_upgrader.domain.enums.errors import ErrorCode
 from xarm_upgrader.domain.enums.modules import UpgradeItemType
@@ -198,6 +199,23 @@ def test_first_board_failure_stops_remaining_boards(tmp_path: Path) -> None:
     assert session.failed_board is not None
     assert session.failed_board.board_id == 1
     assert not any("flash.py 6 2 " in c for c in device.commands)
+
+
+def test_board_failure_is_logged_as_warning(tmp_path: Path) -> None:
+    """模块级烧写失败记 WARNING；设备级唯一 ERROR 由批次层输出。"""
+    reporter = RecordingProgressReporter()
+    device = FakeDevice()
+    device.responses.append(("python3 ", RemoteCommandResult(0, stdout=FAIL_OUTPUT)))
+    _archive(tmp_path)
+    tool = ControllerFlashTool(reporter=reporter)
+
+    tool.flash(device, _context(tmp_path), [_board(1, tmp_path)])
+
+    assert any(
+        record.level == "warning" and "board 1 failed" in record.message
+        for record in reporter.records
+    )
+    assert all(record.level != "error" for record in reporter.records)
 
 
 def test_missing_marker_is_failure(tmp_path: Path) -> None:

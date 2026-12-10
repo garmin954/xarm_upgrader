@@ -219,7 +219,9 @@ class StudioInstaller:
                         "rollback completed; the previous software directory was restored"
                     )
                 else:
-                    studio_log.error("rollback failed: %s", rollback_step.message or "no detail")
+                    # 模块失败用 WARNING；原因会进入安装报告，并由批次层的
+                    # 唯一设备级 ERROR 汇总输出。
+                    studio_log.warning("rollback failed: %s", rollback_step.message or "no detail")
             else:
                 rollback_step = InstallStep(
                     name="rollback",

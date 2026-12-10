@@ -143,7 +143,8 @@ class VerificationService:
 def _log_verify_result(module_log: ProgressLogger, result: ModuleResult) -> None:
     """输出单个模块的复检结果。"""
     if result.state is ModuleState.FAILED:
-        module_log.error("verification failed: %s", result.message or "no detail")
+        # 模块级失败记 WARNING；设备级唯一 ERROR 由批次层统一输出。
+        module_log.warning("verification failed: %s", result.message or "no detail")
         return
     version = result.verified_version or result.current_version
     text = "-" if version is None else version.normalized

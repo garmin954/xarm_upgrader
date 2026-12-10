@@ -10,6 +10,7 @@ import logging
 from pathlib import Path
 from typing import Any
 
+from tests.support import RecordingProgressReporter
 from xarm_upgrader.application.batch_manager import BatchManager, _log_device_result
 from xarm_upgrader.application.cancellation_service import CancellationToken
 from xarm_upgrader.application.models import BatchRequest
@@ -211,6 +212,22 @@ def test_orchestrator_cancellation_exception_stops_the_batch(config_file: Path) 
     assert factory.opened == ["192.168.1.10"]
     assert result.devices[0].state is DeviceState.STOPPED
     assert result.cancelled is True
+
+
+def test_failed_device_emits_exactly_one_error(config_file: Path) -> None:
+    """设备级最终结果是默认级别下唯一的 ERROR。"""
+    reporter = RecordingProgressReporter()
+    manager = BatchManager(
+        FakeFactory(),  # type: ignore[arg-type]
+        FakeOrchestrator(states={"192.168.1.10": DeviceState.FAILED}),  # type: ignore[arg-type]
+        reporter=reporter,
+    )
+
+    manager.run(_request(config_file, ("192.168.1.10",)))
+
+    errors = [record for record in reporter.records if record.level == "error"]
+    assert len(errors) == 1
+    assert "FAILED" in errors[0].message
 
 
 def test_failed_device_logs_only_one_error_with_module_context(caplog) -> None:

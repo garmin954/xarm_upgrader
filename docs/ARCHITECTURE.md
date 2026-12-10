@@ -146,7 +146,8 @@ UPGRADE_ORDER = (
 - 预期中止（`UpgradeError` 或 `UpgradeCancelled`）统一由
   `application/failure_policy.py` 的 `device_state_for_failure()` 映射为设备
   状态。取消优先，任何阶段都映射为 `STOPPED`；调用方不按 `except` 顺序
-  判断结果。
+  判断结果。日志级别同样集中：阶段/模块失败记 WARNING，默认级别下唯一的
+  ERROR 是批次层输出的设备级最终失败结果。
 - Infrastructure 实现接口，不决定业务升级顺序。
 - 进度日志通过 `application/progress.py` 的 `ProgressReporter` 端口注入：
   Application / Device / Upgrade 层只调用 `for_device(ip, module)`，不直接
