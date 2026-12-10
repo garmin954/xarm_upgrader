@@ -1,5 +1,33 @@
 # CHANGELOG
 
+## v1.91 — 2026-12-10
+
+主题：把 `PreflightService` 拆成本地校验、设备快照读取和计划装配。
+
+### 变更
+
+- 新增 `upgrades/local_validation.py`：`LocalPackageValidator` 与
+  `LocalResourceReport`。本地包目录、候选唯一性、固件/Studio 内容校验从
+  Application 下沉到 upgrades；`PreflightService.validate_local_resources`
+  只做参数转接。
+- 新增 `application/device_snapshot_reader.py`：连接、架构、身份、CO0 版本
+  窗口、六类版本读取与预检门禁，返回不可变的 `DeviceSnapshot`。
+- 新增 `application/plan_assembler.py`：只依赖 `DeviceSnapshot + AppConfig`
+  生成 `UpgradePlan`，按固定顺序判定 SKIP/READY；`PackageResolver` 可注入。
+- `PreflightService` 保留为兼容 facade，两个公开方法的签名不变；
+  `LocalResourceReport` 继续从 `preflight_service` 导出，脚本和现有测试
+  无需修改。
+- 新增 `tests/unit/test_plan_assembler.py`（5 例）：固定顺序/READY、全部跳过、
+  snapshot warnings、Servo 部分轴、跨 major。
+
+### 验证
+
+```text
+ruff check / format --check   通过
+mypy src                      通过（99 source files）
+pytest                        1091 passed（Git Bash 环境）
+```
+
 ## v1.90 — 2026-12-10
 
 主题：把预检/复检的 CO0 版本读取窗口收敛为共享模块。

@@ -8,6 +8,7 @@ from xarm_upgrader.config.models import AppConfig
 from xarm_upgrader.domain.enums.modules import UpgradeItemType
 from xarm_upgrader.domain.enums.states import ModuleState
 from xarm_upgrader.domain.exceptions import UpgradeError
+from xarm_upgrader.domain.models.device import DeviceInfo, DeviceVersions
 from xarm_upgrader.domain.models.upgrade import InstallReport
 
 
@@ -17,6 +18,19 @@ class BatchRequest:
 
     ips: tuple[str, ...]
     config: AppConfig
+
+
+@dataclass(frozen=True, slots=True)
+class DeviceSnapshot:
+    """一次预检读取到的设备身份与版本快照。
+
+    计划装配只依赖这个快照，不再触碰设备；``warnings`` 是读取阶段已经
+    发现、但不阻断计划的异常情况（例如 CO0 辅助已开启、机型由显式配置放宽）。
+    """
+
+    device: DeviceInfo
+    versions: DeviceVersions
+    warnings: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
