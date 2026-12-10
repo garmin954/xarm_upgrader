@@ -29,6 +29,7 @@ from xarm_upgrader.domain.models.packages import Package
 from xarm_upgrader.domain.models.upgrade import InstallReport, InstallStep, UpgradeContext
 from xarm_upgrader.domain.models.version import Version
 from xarm_upgrader.domain.ports import DeviceSession
+from xarm_upgrader.infrastructure.ssh.output import collect_output_tail
 from xarm_upgrader.upgrades.base import BaseUpgrader
 from xarm_upgrader.upgrades.drivers.flash_tool import (
     BoardRequest,
@@ -91,6 +92,10 @@ def _to_report(
     可能停在"驱动已切换、服务已停止"，操作员需要这些信息才能人工恢复。
     """
     finished = datetime.now(timezone.utc)
+    prefixed = (
+        f"board {board.board_id}: {line}" for board in session.boards for line in board.output_tail
+    )
+    output_tail = collect_output_tail(*prefixed)
     steps: list[InstallStep] = list(session.prepare_steps)
     for board in session.boards:
         steps.append(
@@ -117,6 +122,7 @@ def _to_report(
             version_before=version_before,
             requires_reboot_verification=True,
             warnings=warnings,
+            output_tail=output_tail,
         )
 
     reason = session.reason or "driver flashing failed"
@@ -137,6 +143,7 @@ def _to_report(
         error_code=session.error_code or ErrorCode.FLASH_PROTOCOL_FAILED,
         reason=reason,
         warnings=(),
+        output_tail=output_tail,
     )
 
 

@@ -56,6 +56,7 @@ class FakeDevice:
         self.fail_upload = False
         self.fail_on: dict[str, RemoteCommandResult] = {}
         self.raise_on: str | None = None
+        self.remote_log = ""
 
     def upload_file(self, local_path: Path, remote_path: str, *, timeout_s: float) -> None:
         del timeout_s
@@ -80,6 +81,8 @@ class FakeDevice:
                 return result
         if "test -e" in command and REMOTE_BACKUP_DIR in command:
             return RemoteCommandResult(0, "present" if self.backup_exists else "absent")
+        if command.startswith("tail "):
+            return RemoteCommandResult(0, self.remote_log)
         if command.startswith("cat "):
             return RemoteCommandResult(0, self.release_config_text)
         if "wc -c" in command:
@@ -181,6 +184,16 @@ def test_install_happy_path_keeps_backup(tmp_path: Path) -> None:
     ]
 
 
+def test_install_records_remote_log_tail(tmp_path: Path) -> None:
+    device = FakeDevice()
+    device.remote_log = "start install\nupdate xarmcore"
+
+    report = StudioInstaller().install(device, _context(tmp_path), _package(tmp_path))
+
+    assert report.output_tail[-2:] == ("start install", "update xarmcore")
+    assert any(command.startswith("tail -n 20") for command, _ in device.commands)
+
+
 def test_rollback_uses_three_separate_commands(tmp_path: Path) -> None:
     """回归：回滚必须是三条独立命令，不能因缺逗号拼成一条。"""
     device = FakeDevice()
@@ -200,6 +213,17 @@ def test_rollback_uses_three_separate_commands(tmp_path: Path) -> None:
         assert command.count(" mv ") <= 1
     assert report.error_code is ErrorCode.REMOTE_COMMAND_FAILED
     assert report.failure_step == "run_install"
+
+
+def test_install_failure_records_remote_log_tail(tmp_path: Path) -> None:
+    device = FakeDevice()
+    device.fail_on[INSTALL_FAILURE_FRAGMENT] = RemoteCommandResult(1, stderr="boom")
+    device.remote_log = "start install\nxarmcore is not in package or is null"
+
+    report = StudioInstaller().install(device, _context(tmp_path), _package(tmp_path))
+
+    assert report.failure_step == "run_install"
+    assert "xarmcore is not in package or is null" in report.output_tail
 
 
 def test_backup_failure_aborts_before_install(tmp_path: Path) -> None:

@@ -22,6 +22,8 @@ class ModuleResult:
     verified_version: Version | None = None
     error_code: ErrorCode | None = None
     message: str | None = None
+    #: 安装阶段远端输出的末尾若干行（已脱敏）；用于诊断，不参与成功判定。
+    output_tail: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

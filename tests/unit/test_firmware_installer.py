@@ -35,6 +35,7 @@ class FakeDevice:
         self.fail_upload = False
         self.fail_command_contains: str | None = None
         self.fail_chmod = False
+        self.remote_log = ""
 
     def upload_file(self, local_path: Path, remote_path: str, *, timeout_s: float) -> None:
         del timeout_s
@@ -49,6 +50,8 @@ class FakeDevice:
     ) -> RemoteCommandResult:
         del timeout_s, sudo
         self.commands.append(command)
+        if command.startswith("tail "):
+            return RemoteCommandResult(exit_status=0, stdout=self.remote_log)
         if self.fail_chmod and command.startswith("chmod"):
             return RemoteCommandResult(exit_status=1, stderr="chmod failed")
         if self.fail_command_contains and command.startswith(self.fail_command_contains):
@@ -238,6 +241,31 @@ def test_install_report_has_timestamps(tmp_path: Path) -> None:
     assert isinstance(report.started_at, datetime)
     assert isinstance(report.finished_at, datetime)
     assert report.finished_at >= report.started_at
+
+
+def test_install_records_remote_log_tail(tmp_path: Path) -> None:
+    """固件安装脚本把过程写进远端日志；最终报告要带上脱敏后的尾部。"""
+    device = FakeDevice()
+    device.remote_log = "\n".join(f"line {i}" for i in range(30)) + "\npassword=hunter2\n"
+
+    report = FirmwareInstaller().install(device, _context(tmp_path), _package(tmp_path))
+
+    assert any(command.startswith("tail -n 20") for command in device.commands)
+    assert len(report.output_tail) == 20
+    assert report.output_tail[-1] == "password=***"
+    assert "line 29" in report.output_tail
+
+
+def test_install_failure_records_remote_log_tail(tmp_path: Path) -> None:
+    """安装脚本失败时，远端日志尾部仍要保留，便于现场定位。"""
+    device = FakeDevice()
+    device.fail_command_contains = REMOTE_SCRIPT_PATH
+    device.remote_log = "start install\ncontroller is not in pack, exit"
+
+    report = FirmwareInstaller().install(device, _context(tmp_path), _package(tmp_path))
+
+    assert report.failure_step == "run_install"
+    assert "controller is not in pack, exit" in report.output_tail
 
 
 @pytest.mark.parametrize("field", ["axis_count"])

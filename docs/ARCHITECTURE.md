@@ -130,6 +130,8 @@ UPGRADE_ORDER = (
 - `UpgradePlan`：设备信息、按固定顺序排列的模块计划、是否需要整机重启；
   同样冻结，执行结果由 `ModuleRun` / `ModuleResult` 另行记录。
 - `UpgradeResult`：设备级状态、模块结果、版本前后值、耗时和错误信息。
+- `InstallReport`：单个模块的安装步骤、退出码、错误码与远端输出尾部
+  （`output_tail`，已脱敏、最多 20 行、单行 500 字符，仅用于诊断）。
 - `UpgradeState`：设备级与模块级状态枚举。
 
 所有版本对象必须保留 `raw` 原始值；不能因解析失败而丢失设备返回的原始版本信息。

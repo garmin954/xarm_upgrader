@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -30,7 +31,7 @@ from xarm_upgrader.domain.exceptions import (
 )
 from xarm_upgrader.domain.models.device import DeviceInfo, DeviceVersions
 from xarm_upgrader.domain.models.results import ModuleResult
-from xarm_upgrader.domain.models.upgrade import InstallStep, UpgradeItem, UpgradePlan
+from xarm_upgrader.domain.models.upgrade import InstallReport, InstallStep, UpgradeItem, UpgradePlan
 from xarm_upgrader.domain.models.version import Version
 
 IP = "192.168.1.76"
@@ -562,6 +563,40 @@ def test_cancellation_during_verification_stops_and_preserves_module_results(
         UpgradeItemType.SAFE,
     ]
     assert all(module.state is ModuleState.INSTALLED for module in result.modules)
+
+
+def test_success_preserves_device_output_tail(config_file: Path) -> None:
+    """复检会重建模块结果；安装阶段记录的输出尾部必须合并回去。"""
+    now = datetime.now(timezone.utc)
+    firmware_report = InstallReport(
+        item=UpgradeItemType.FIRMWARE,
+        started_at=now,
+        finished_at=now,
+        package_path=Path("firmware.tar.gz"),
+        output_tail=("controller_is_exists: 1",),
+    )
+    orchestrator, _, _, _, _ = _orchestrator(
+        runner=FakeRunner(
+            DeviceUpgradeRun(
+                modules=(
+                    ModuleRun(
+                        item=UpgradeItemType.FIRMWARE,
+                        state=ModuleState.INSTALLED,
+                        report=firmware_report,
+                    ),
+                    ModuleRun(item=UpgradeItemType.SAFE, state=ModuleState.INSTALLED),
+                )
+            )
+        )
+    )
+
+    result = orchestrator.upgrade_device(
+        FakeSession(), _request(config_file), cancellation=RecordingCancellation()
+    )
+
+    firmware = next(module for module in result.modules if module.item is UpgradeItemType.FIRMWARE)
+    assert firmware.output_tail == ("controller_is_exists: 1",)
+    assert result.state is DeviceState.SUCCESS
 
 
 def test_reboot_not_ready_fails(config_file: Path) -> None:

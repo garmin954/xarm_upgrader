@@ -90,8 +90,14 @@ def _package(item: UpgradeItemType, tmp_path: Path, version: str = "5.0.19") -> 
 class RecordingFlashTool:
     """记录 ``flash()`` 的调用参数并返回预置结果。"""
 
-    def __init__(self, *, succeeded: bool = True) -> None:
+    def __init__(
+        self,
+        *,
+        succeeded: bool = True,
+        output_tail: tuple[str, ...] = (),
+    ) -> None:
         self.succeeded = succeeded
+        self.output_tail = output_tail
         self.calls: list[dict[str, Any]] = []
 
     def flash(
@@ -114,6 +120,7 @@ class RecordingFlashTool:
                 flag=FlagState.TRUE if self.succeeded else FlagState.FALSE,
                 failure_step=None if self.succeeded else "flash",
                 reason=None if self.succeeded else "ALL_SUCCEED_FLAG:F reported",
+                output_tail=self.output_tail,
             )
             for board in boards
         )
@@ -152,6 +159,17 @@ def test_registry_returns_all_four_driver_upgraders_wired() -> None:
     assert isinstance(by_item[UpgradeItemType.END_IO], EndIOUpgrader)
     assert isinstance(by_item[UpgradeItemType.SAFE], SafeUpgrader)
     assert isinstance(by_item[UpgradeItemType.PWR], PwrUpgrader)
+
+
+def test_report_carries_board_output_tail(tmp_path: Path) -> None:
+    """驱动板的 flash.py 输出尾部要进入 InstallReport，供日志和结果使用。"""
+    tool = RecordingFlashTool(output_tail=("ALL_SUCCEED_FLAG:T",))
+
+    report = PwrUpgrader(flash_tool=tool).install(
+        object(), _context(tmp_path), _package(UpgradeItemType.PWR, tmp_path)
+    )
+
+    assert report.output_tail == ("board 11: ALL_SUCCEED_FLAG:T",)
 
 
 def test_no_upgrader_is_still_a_placeholder() -> None:

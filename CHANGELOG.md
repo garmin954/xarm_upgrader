@@ -1,5 +1,43 @@
 # CHANGELOG
 
+## v1.98 — 2026-12-10
+
+主题：记录设备端脚本输出尾部，完善升级日志。
+
+### 变更
+
+- `InstallReport` 与 `ModuleResult` 新增 `output_tail`：保存远端脚本输出
+  最后 20 行（非空、已脱敏），只用于诊断，不参与成功判定。
+- 新增 `infrastructure/ssh/output.py::collect_output_tail()`，统一
+  stdout/stderr/远端日志的截断与脱敏规则（最多 20 行、单行最多 500 字符）；
+  `flash_tool` 改用该实现。
+- 固件安装：执行脚本后读取远端 `/home/uf/install_firmware.log` 尾部，与
+  命令 stdout/stderr 合并写入报告；读取失败只记 WARNING，不覆盖安装结果。
+  安装脚本失败时同样保留日志尾部。
+- Studio 安装：执行脚本后读取远端 `/home/uf/install_studio.log` 尾部，与
+  命令 stdout/stderr 合并写入报告；回滚失败时仍保留安装阶段输出。
+- 驱动板：把每块板的 `flash.py` 输出尾部按 `board N: ...` 汇总进
+  `InstallReport.output_tail`。
+- `DeviceUpgradeRunner` 在模块结束后逐行记录设备输出
+  （`device output (last N non-empty line(s))` + `  | ...`），成功和失败
+  都记录。
+- `UpgradeOrchestrator` 在复检通过后把安装阶段记录的 `output_tail` 合并
+  回复检重建的 `ModuleResult`，避免成功设备丢失输出。
+
+### 兼容性
+
+- 新增字段均带默认值，现有 `InstallReport` / `ModuleResult` 构造与
+  dataclass 相等性不受影响。
+- 日志新增设备输出行（INFO）；输出内容先脱敏并限制为 20 行。
+
+### 验证
+
+```text
+ruff check / format --check   通过
+mypy src                      通过（103 source files）
+pytest                        1136 passed（Git Bash 环境）
+```
+
 ## v1.97 — 2026-12-10
 
 主题：让升级计划真正不可变，并删除计划模型上的死字段。

@@ -38,12 +38,14 @@ from xarm_upgrader.domain.exceptions import (
     RemoteCommandError,
     ResourceValidationError,
     TransferError,
+    UpgradeError,
 )
 from xarm_upgrader.domain.models.commands import RemoteCommandResult
 from xarm_upgrader.domain.models.packages import Package
 from xarm_upgrader.domain.models.upgrade import InstallReport, InstallStep, UpgradeContext
 from xarm_upgrader.domain.ports import DeviceSession
 from xarm_upgrader.infrastructure.logging import progress_logger
+from xarm_upgrader.infrastructure.ssh.output import OUTPUT_TAIL_LINES, collect_output_tail
 from xarm_upgrader.upgrades.base import BaseUpgrader
 from xarm_upgrader.upgrades.studio.package import KEY_FILES, StudioPackageInfo, read_package_info
 from xarm_upgrader.upgrades.studio.script import INSTALL_SCRIPT
@@ -148,6 +150,8 @@ class StudioInstaller:
         # 回滚，否则会 ``rm -rf`` 删掉仍在使用的现场目录。
         backup_created = False
         config_step: InstallStep | None = None
+        output_tail: tuple[str, ...] = ()
+        install_attempted = False
         try:
             studio_log.info("stopping Studio processes")
             steps.append(self._stop_studio(device, context))
@@ -162,7 +166,26 @@ class StudioInstaller:
             backup_created = True
             studio_log.info("running the Studio install script")
             steps.append(self._upload_script(device, context))
-            steps.append(self._run_install(device, context, remote_package))
+            install_attempted = True
+            result = self._run_install(device, context, remote_package)
+            steps.append(
+                InstallStep(
+                    name="run_install",
+                    exit_status=result.exit_status,
+                    message=REMOTE_LOG_PATH,
+                )
+            )
+            output_tail = collect_output_tail(
+                result.stdout,
+                result.stderr,
+                self._read_remote_log(device, context),
+            )
+            if not result.succeeded:
+                raise RemoteCommandError(
+                    f"studio install script failed with exit status {result.exit_status}: "
+                    f"{_preview(result)}",
+                    stage="run_install",
+                )
             studio_log.info("install script finished; verifying key files")
             steps.append(self._verify_key_files(device, context, package_info))
             studio_log.info("key files verified; writing release_config.json")
@@ -171,6 +194,8 @@ class StudioInstaller:
             )
             steps.append(config_step)
         except (RemoteCommandError, TransferError, ResourceValidationError) as exc:
+            if install_attempted and not output_tail:
+                output_tail = collect_output_tail(self._read_remote_log(device, context))
             if backup_created:
                 studio_log.warning("install failed; rolling back: %s", exc)
                 rollback_step = self._rollback(device, context)
@@ -194,6 +219,7 @@ class StudioInstaller:
                 steps,
                 exc=exc,
                 rollback_failed=backup_created and not rollback_step.succeeded,
+                output_tail=output_tail,
             )
         finally:
             self._cleanup_remote_artifacts(device, context, remote_package)
@@ -221,6 +247,7 @@ class StudioInstaller:
             version_before=context.versions.studio,
             requires_reboot_verification=True,
             warnings=tuple(warnings),
+            output_tail=output_tail,
         )
 
     def cleanup_backup(self, device: DeviceSession, context: UpgradeContext) -> InstallStep:
@@ -366,23 +393,35 @@ class StudioInstaller:
         device: DeviceSession,
         context: UpgradeContext,
         remote_package: str,
-    ) -> InstallStep:
-        """执行安装脚本；非零退出码视为失败。"""
-        result = device.execute_command(
+    ) -> RemoteCommandResult:
+        """执行安装脚本；返回原始输出，由调用方判定退出码。"""
+        return device.execute_command(
             f"{REMOTE_SCRIPT_PATH} {remote_package} {REMOTE_ROOT}",
             timeout_s=context.command_timeout_s,
         )
-        if not result.succeeded:
-            raise RemoteCommandError(
-                f"studio install script failed with exit status {result.exit_status}: "
-                f"{_preview(result)}",
-                stage="run_install",
+
+    def _read_remote_log(self, device: DeviceSession, context: UpgradeContext) -> str:
+        """读取安装脚本写入的远端日志尾部；失败只记警告。"""
+        try:
+            result = device.execute_command(
+                f"tail -n {OUTPUT_TAIL_LINES} {REMOTE_LOG_PATH}",
+                timeout_s=context.command_timeout_s,
             )
-        return InstallStep(
-            name="run_install",
-            exit_status=result.exit_status,
-            message=REMOTE_LOG_PATH,
-        )
+        except UpgradeError as exc:
+            progress_logger(str(getattr(device, "ip", "-")), "studio").warning(
+                "cannot read %s: %s", REMOTE_LOG_PATH, exc
+            )
+            return ""
+        if not result.succeeded:
+            detail = result.stderr.strip()[:200] or "no stderr"
+            progress_logger(str(getattr(device, "ip", "-")), "studio").warning(
+                "cannot read %s: exit status %s (%s)",
+                REMOTE_LOG_PATH,
+                result.exit_status,
+                detail,
+            )
+            return ""
+        return result.stdout
 
     def _verify_key_files(
         self,
@@ -586,6 +625,7 @@ def _install_failure(
     *,
     exc: Exception,
     rollback_failed: bool,
+    output_tail: tuple[str, ...] = (),
 ) -> InstallReport:
     """构造安装过程失败报告。"""
     reason = str(exc)
@@ -607,6 +647,7 @@ def _install_failure(
             else getattr(exc, "code", ErrorCode.STUDIO_INSTALL_FAILED)
         ),
         reason=reason,
+        output_tail=output_tail,
     )
 
 

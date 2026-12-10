@@ -26,6 +26,8 @@ PENDING -> PREFLIGHT -> READY -> UPGRADING -> REBOOTING -> VERIFYING -> SUCCESS
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 from xarm_upgrader.application.device_upgrade_runner import DeviceUpgradeRunner
 from xarm_upgrader.application.failure_policy import FailurePhase, is_cancellation
 from xarm_upgrader.application.models import BatchRequest, DeviceUpgradeRun, ModuleRun
@@ -218,6 +220,9 @@ class UpgradeOrchestrator:
                 started_at=started,
             )
 
+        # 复检会重建 ModuleResult；把安装阶段保留下来的设备输出并回去，
+        # 否则成功设备的 output_tail 会在最终报告里丢失。
+        verified = _with_output_tails(verified, modules)
         mismatched = [module for module in verified if module.state is ModuleState.FAILED]
         if mismatched:
             device_log.error(
@@ -374,6 +379,21 @@ def _module_result(planned: UpgradeItem, module: ModuleRun) -> ModuleResult:
         target_version=planned.target_version,
         error_code=report.error_code if report is not None and failed else None,
         message=(report.reason if report is not None and failed and report.reason else None),
+        output_tail=report.output_tail if report is not None else (),
+    )
+
+
+def _with_output_tails(
+    verified: tuple[ModuleResult, ...],
+    installed: tuple[ModuleResult, ...],
+) -> tuple[ModuleResult, ...]:
+    """把安装阶段记录的设备输出并入复检结果。"""
+    tails = {module.item: module.output_tail for module in installed if module.output_tail}
+    if not tails:
+        return verified
+    return tuple(
+        replace(module, output_tail=tails[module.item]) if module.item in tails else module
+        for module in verified
     )
 
 

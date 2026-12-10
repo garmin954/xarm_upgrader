@@ -28,11 +28,13 @@ from pathlib import Path
 
 from xarm_upgrader.domain.enums.errors import ErrorCode
 from xarm_upgrader.domain.enums.modules import UpgradeItemType
-from xarm_upgrader.domain.exceptions import RemoteCommandError, TransferError
+from xarm_upgrader.domain.exceptions import RemoteCommandError, TransferError, UpgradeError
+from xarm_upgrader.domain.models.commands import RemoteCommandResult
 from xarm_upgrader.domain.models.packages import Package
 from xarm_upgrader.domain.models.upgrade import InstallReport, InstallStep, UpgradeContext
 from xarm_upgrader.domain.ports import DeviceSession
 from xarm_upgrader.infrastructure.logging import progress_logger
+from xarm_upgrader.infrastructure.ssh.output import OUTPUT_TAIL_LINES, collect_output_tail
 
 REMOTE_WORK_DIR = "/home/uf/xArm"
 REMOTE_PACKAGE_NAME = "tmp-xArmController"
@@ -186,6 +188,8 @@ class FirmwareInstaller:
                 warnings=("dry run: no upload or install command was executed",),
             )
 
+        output_tail: tuple[str, ...] = ()
+        install_attempted = False
         try:
             progress_logger(str(getattr(device, "ip", "-")), "firmware").info(
                 "uploading package %.1f MB",
@@ -198,11 +202,33 @@ class FirmwareInstaller:
                 time.monotonic() - upload_started,
             )
             steps.append(self._upload_script(device, context))
-            steps.append(self._run_install(device, context))
+            install_attempted = True
+            result = self._run_install(device, context)
+            steps.append(
+                InstallStep(
+                    name="run_install",
+                    exit_status=result.exit_status,
+                    message=REMOTE_LOG_PATH,
+                )
+            )
+            # 安装脚本把过程写入 REMOTE_LOG_PATH；同时保留命令的 stdout/stderr。
+            output_tail = collect_output_tail(
+                result.stdout,
+                result.stderr,
+                self._read_remote_log(device, context),
+            )
+            if not result.succeeded:
+                raise RemoteCommandError(
+                    f"install script failed with exit status {result.exit_status}: "
+                    f"{result.stderr.strip()[:400]}",
+                    stage="run_install",
+                )
             progress_logger(str(getattr(device, "ip", "-")), "firmware").info(
                 "firmware files installed; the version is confirmed after the controller reboot"
             )
         except (TransferError, RemoteCommandError) as exc:
+            if install_attempted and not output_tail:
+                output_tail = collect_output_tail(self._read_remote_log(device, context))
             return _failed(
                 started,
                 package_path,
@@ -210,6 +236,7 @@ class FirmwareInstaller:
                 step=exc.stage or "install",
                 reason=str(exc),
                 error_code=exc.code,
+                output_tail=output_tail,
             )
         finally:
             self._cleanup_script(device, context)
@@ -224,6 +251,7 @@ class FirmwareInstaller:
             version_before=context.versions.firmware,
             requires_reboot_verification=True,
             warnings=("firmware version is confirmed only after the controller reboots",),
+            output_tail=output_tail,
         )
 
     def _upload_package(
@@ -264,24 +292,43 @@ class FirmwareInstaller:
             )
         return InstallStep(name="upload_script", message=REMOTE_SCRIPT_PATH)
 
-    def _run_install(self, device: DeviceSession, context: UpgradeContext) -> InstallStep:
-        """执行安装脚本；非零退出码视为失败。"""
+    def _run_install(self, device: DeviceSession, context: UpgradeContext) -> RemoteCommandResult:
+        """执行安装脚本；返回原始输出，由调用方判定退出码。
+
+        不在这里抛异常，是为了让调用方在判定失败前仍能读到 stdout/stderr 与
+        远端日志，并写入报告的 ``output_tail``。
+        """
         command = (
             f"{REMOTE_SCRIPT_PATH} {REMOTE_WORK_DIR}/{REMOTE_PACKAGE_NAME} "
             f"{REMOTE_WORK_DIR} {context.device.axis_count} {context.device.device_type}"
         )
-        result = device.execute_command(command, timeout_s=context.command_timeout_s)
-        if not result.succeeded:
-            raise RemoteCommandError(
-                f"install script failed with exit status {result.exit_status}: "
-                f"{result.stderr.strip()[:400]}",
-                stage="run_install",
+        return device.execute_command(command, timeout_s=context.command_timeout_s)
+
+    def _read_remote_log(self, device: DeviceSession, context: UpgradeContext) -> str:
+        """读取安装脚本写入的远端日志尾部。
+
+        读取失败只记警告，不覆盖安装结果；日志是诊断信息，不是成功判据。
+        """
+        try:
+            result = device.execute_command(
+                f"tail -n {OUTPUT_TAIL_LINES} {REMOTE_LOG_PATH}",
+                timeout_s=context.command_timeout_s,
             )
-        return InstallStep(
-            name="run_install",
-            exit_status=result.exit_status,
-            message=REMOTE_LOG_PATH,
-        )
+        except UpgradeError as exc:
+            progress_logger(str(getattr(device, "ip", "-")), "firmware").warning(
+                "cannot read %s: %s", REMOTE_LOG_PATH, exc
+            )
+            return ""
+        if not result.succeeded:
+            detail = result.stderr.strip()[:200] or "no stderr"
+            progress_logger(str(getattr(device, "ip", "-")), "firmware").warning(
+                "cannot read %s: exit status %s (%s)",
+                REMOTE_LOG_PATH,
+                result.exit_status,
+                detail,
+            )
+            return ""
+        return result.stdout
 
     def _cleanup_script(self, device: DeviceSession, context: UpgradeContext) -> None:
         """尽力删除远端脚本；失败不覆盖安装结果。"""
@@ -300,6 +347,7 @@ def _failed(
     step: str,
     reason: str,
     error_code: ErrorCode = ErrorCode.FIRMWARE_INSTALL_FAILED,
+    output_tail: tuple[str, ...] = (),
 ) -> InstallReport:
     """构造失败报告；失败步骤写入 ``failure_step``。"""
     return InstallReport(
@@ -312,6 +360,7 @@ def _failed(
         failure_step=step,
         error_code=error_code,
         reason=reason,
+        output_tail=output_tail,
     )
 
 

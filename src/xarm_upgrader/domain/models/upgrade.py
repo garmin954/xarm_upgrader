@@ -42,6 +42,8 @@ class InstallReport:
     error_code: ErrorCode | None = None
     reason: str | None = None
     warnings: tuple[str, ...] = ()
+    #: 远端脚本输出末尾若干行（已脱敏）。用于诊断，不参与成功判定。
+    output_tail: tuple[str, ...] = ()
 
     @property
     def duration_s(self) -> float:

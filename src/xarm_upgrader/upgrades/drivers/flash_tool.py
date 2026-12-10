@@ -50,6 +50,7 @@ from xarm_upgrader.domain.policies.boot import end_io_boot_id
 from xarm_upgrader.domain.ports import DeviceSession
 from xarm_upgrader.infrastructure.logging import progress_logger
 from xarm_upgrader.infrastructure.logging.redaction import redact_text
+from xarm_upgrader.infrastructure.ssh.output import OUTPUT_TAIL_LINES, collect_output_tail
 
 REMOTE_HOME = "/home/uf"
 REMOTE_ARCHIVE_NAME = "tmp-joint-flash-tool"
@@ -85,8 +86,6 @@ SINGLE_SUCCEED_MARKER = "SINGLE_SUCCEED_FLAG:"
 #: 生产 wrapper 固定的第 3/4 参数：``flash.py`` 实际未使用，但命令行契约固定。
 FLASH_ARG_SOFT_RESET = 0
 FLASH_ARG_HARD_REBOOT_TIMES = 600
-#: 保留的输出行数上限，避免报告里塞入整段烧写日志。
-_OUTPUT_TAIL_LINES = 20
 
 
 class FlagState(str, Enum):
@@ -616,15 +615,9 @@ def _flag_values(result: RemoteCommandResult, marker: str) -> list[str]:
     return found
 
 
-def _tail(result: RemoteCommandResult, limit: int = _OUTPUT_TAIL_LINES) -> tuple[str, ...]:
+def _tail(result: RemoteCommandResult, limit: int = OUTPUT_TAIL_LINES) -> tuple[str, ...]:
     """保留输出末尾若干行，写入报告前脱敏。"""
-    lines = [
-        line
-        for text in (result.stdout, result.stderr)
-        for line in text.splitlines()
-        if line.strip()
-    ]
-    return tuple(redact_text(line) for line in lines[-limit:])
+    return collect_output_tail(result.stdout, result.stderr, limit=limit)
 
 
 def _needs_motor_gate(boards: list[BoardRequest]) -> bool:

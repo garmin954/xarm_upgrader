@@ -84,6 +84,7 @@ def _report(
     *,
     failed: bool = False,
     error_code: ErrorCode = ErrorCode.FLASH_PROTOCOL_FAILED,
+    output_tail: tuple[str, ...] = (),
 ) -> InstallReport:
     from datetime import datetime, timezone
 
@@ -97,8 +98,15 @@ def _report(
             failure_step="flash",
             error_code=error_code,
             reason="ALL_SUCCEED_FLAG:F reported",
+            output_tail=output_tail,
         )
-    return InstallReport(item=item, started_at=now, finished_at=now, package_path=Path("x.bin"))
+    return InstallReport(
+        item=item,
+        started_at=now,
+        finished_at=now,
+        package_path=Path("x.bin"),
+        output_tail=output_tail,
+    )
 
 
 class RecordingUpgrader(BaseUpgrader):
@@ -112,12 +120,14 @@ class RecordingUpgrader(BaseUpgrader):
         fail: bool = False,
         raise_error: Exception | None = None,
         contexts: list[UpgradeContext] | None = None,
+        output_tail: tuple[str, ...] = (),
     ) -> None:
         self.item = item
         self._calls = calls
         self._fail = fail
         self._raise = raise_error
         self._contexts = contexts if contexts is not None else []
+        self._output_tail = output_tail
 
     def install(
         self,
@@ -130,7 +140,7 @@ class RecordingUpgrader(BaseUpgrader):
         self._contexts.append(context)
         if self._raise is not None:
             raise self._raise
-        return _report(self.item, failed=self._fail)
+        return _report(self.item, failed=self._fail, output_tail=self._output_tail)
 
 
 def _upgraders(
@@ -139,6 +149,7 @@ def _upgraders(
     failing: UpgradeItemType | None = None,
     raising: tuple[UpgradeItemType, Exception] | None = None,
     contexts: list[UpgradeContext] | None = None,
+    output_tail: tuple[str, ...] = (),
 ) -> list[BaseUpgrader]:
     return [
         RecordingUpgrader(
@@ -147,6 +158,7 @@ def _upgraders(
             fail=item is failing,
             raise_error=raising[1] if raising and raising[0] is item else None,
             contexts=contexts,
+            output_tail=output_tail,
         )
         for item in (
             UpgradeItemType.FIRMWARE,
@@ -643,3 +655,36 @@ def test_runner_emits_console_progress_for_skip_and_install(
         for module, message in messages
     )
     assert all(record.ip == IP for record in handler.records)
+
+
+def test_runner_logs_device_output_tail(tmp_path: Path, config_file: Path) -> None:
+    """安装器返回的输出尾部要进入日志，成功和失败都不能丢。"""
+    from xarm_upgrader.infrastructure.logging import get_logger
+
+    logger = get_logger()
+    handler = _CollectingHandler()
+    old_level = logger.level
+    old_propagate = logger.propagate
+    logger.addHandler(handler)
+    logger.setLevel(logging.INFO)
+    logger.propagate = False
+    try:
+        calls: list[UpgradeItemType] = []
+        runner = DeviceUpgradeRunner(
+            _upgraders(calls, output_tail=("ALL_SUCCEED_FLAG:T", "Programming"))
+        )
+        runner.run(
+            SimpleNamespace(ip=IP),  # type: ignore[arg-type]
+            _request(config_file),
+            _plan(tmp_path, ready=(UpgradeItemType.FIRMWARE,)),
+            cancellation=RecordingCancellation(),
+        )
+    finally:
+        logger.removeHandler(handler)
+        logger.setLevel(old_level)
+        logger.propagate = old_propagate
+
+    messages = [(record.upgrade_module, record.getMessage()) for record in handler.records]
+    assert ("firmware", "device output (last 2 non-empty line(s)):") in messages
+    assert ("firmware", "  | ALL_SUCCEED_FLAG:T") in messages
+    assert ("firmware", "  | Programming") in messages

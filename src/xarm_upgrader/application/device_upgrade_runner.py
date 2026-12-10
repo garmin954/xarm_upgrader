@@ -277,6 +277,7 @@ def _log_module_result(
     """输出单模块结果；失败时带错误码、目标版本和耗时。"""
     if module.state is ModuleState.INSTALLED:
         module_log.info("module %d/%d: installed in %.1fs", position, total, elapsed_s)
+        _log_output_tail(module_log, module.report)
         return
     if module.state is ModuleState.STOPPED:
         module_log.warning(
@@ -300,6 +301,16 @@ def _log_module_result(
         code,
         planned.target_version.normalized,
     )
+    _log_output_tail(module_log, report)
+
+
+def _log_output_tail(module_log: DeviceLoggerAdapter, report: InstallReport | None) -> None:
+    """把设备端脚本输出尾部写入日志；不进入成功判定。"""
+    if report is None or not report.output_tail:
+        return
+    module_log.info("device output (last %d non-empty line(s)):", len(report.output_tail))
+    for line in report.output_tail:
+        module_log.info("  | %s", line)
 
 
 def _failure_for(planned: UpgradeItem, module: ModuleRun) -> UpgradeError:
