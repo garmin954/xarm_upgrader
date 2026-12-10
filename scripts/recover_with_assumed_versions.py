@@ -52,7 +52,7 @@ from xarm_upgrader.domain.models.results import BatchResult
 from xarm_upgrader.domain.models.version import Version
 from xarm_upgrader.domain.ports import DeviceSession
 from xarm_upgrader.exit_codes import ExitCode
-from xarm_upgrader.infrastructure.logging import configure_logging
+from xarm_upgrader.infrastructure.logging import logging_run
 
 
 class AssumedVersionSession:
@@ -317,59 +317,61 @@ def main(argv: list[str] | None = None) -> int:
         print(f"error: local resources: {exc}", file=sys.stderr)
         return int(ExitCode.FAILURE)
 
-    configure_logging(config.common.log_dir)
-    factory = AssumedVersionFactory(
-        module=module,
-        current_version=current_version,
-        assume_motors_disabled=args.assume_motors_disabled,
-    )
-
-    if args.dry_run:
-        return _run_dry_run(args.ip, config, factory)
-
-    try:
-        batch = run_upgrade(ips=(args.ip,), config=config, factory=factory)
-    except UpgradeError as exc:
-        print(f"error: [{exc.code.value}] {exc}", file=sys.stderr)
-        return int(ExitCode.FAILURE)
-
-    if args.json:
-        print(
-            {
-                "module": module.value,
-                "current_version": current_version.normalized,
-                "assume_motors_disabled": args.assume_motors_disabled,
-                "succeeded": batch.succeeded,
-                "installed": _installed(batch),
-                "devices": [
-                    {
-                        "ip": device.ip,
-                        "state": device.state.value,
-                        "message": device.message,
-                        "modules": [
-                            {
-                                "item": result.item.value,
-                                "state": result.state.value,
-                                "error_code": (
-                                    None if result.error_code is None else result.error_code.value
-                                ),
-                                "message": result.message,
-                                "verified_version": (
-                                    None
-                                    if result.verified_version is None
-                                    else result.verified_version.normalized
-                                ),
-                            }
-                            for result in device.modules
-                        ],
-                    }
-                    for device in batch.devices
-                ],
-            }
+    with logging_run(config.common.log_dir):
+        factory = AssumedVersionFactory(
+            module=module,
+            current_version=current_version,
+            assume_motors_disabled=args.assume_motors_disabled,
         )
-    else:
-        _print_report(batch, module=module)
-    return int(ExitCode.SUCCESS if _installed(batch) else ExitCode.FAILURE)
+
+        if args.dry_run:
+            return _run_dry_run(args.ip, config, factory)
+
+        try:
+            batch = run_upgrade(ips=(args.ip,), config=config, factory=factory)
+        except UpgradeError as exc:
+            print(f"error: [{exc.code.value}] {exc}", file=sys.stderr)
+            return int(ExitCode.FAILURE)
+
+        if args.json:
+            print(
+                {
+                    "module": module.value,
+                    "current_version": current_version.normalized,
+                    "assume_motors_disabled": args.assume_motors_disabled,
+                    "succeeded": batch.succeeded,
+                    "installed": _installed(batch),
+                    "devices": [
+                        {
+                            "ip": device.ip,
+                            "state": device.state.value,
+                            "message": device.message,
+                            "modules": [
+                                {
+                                    "item": result.item.value,
+                                    "state": result.state.value,
+                                    "error_code": (
+                                        None
+                                        if result.error_code is None
+                                        else result.error_code.value
+                                    ),
+                                    "message": result.message,
+                                    "verified_version": (
+                                        None
+                                        if result.verified_version is None
+                                        else result.verified_version.normalized
+                                    ),
+                                }
+                                for result in device.modules
+                            ],
+                        }
+                        for device in batch.devices
+                    ],
+                }
+            )
+        else:
+            _print_report(batch, module=module)
+        return int(ExitCode.SUCCESS if _installed(batch) else ExitCode.FAILURE)
 
 
 if __name__ == "__main__":

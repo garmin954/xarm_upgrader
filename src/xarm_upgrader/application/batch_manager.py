@@ -8,6 +8,8 @@ from xarm_upgrader.application.models import BatchRequest
 from xarm_upgrader.application.ports import DeviceFactory
 from xarm_upgrader.application.progress import (
     DEFAULT_PROGRESS_REPORTER,
+    ProgressEvent,
+    ProgressLevel,
     ProgressLogger,
     ProgressReporter,
 )
@@ -70,10 +72,14 @@ class BatchManager:
 
         total = len(request.ips)
         # 批次日志用 "-" 作为伪 IP，和设备级日志区分。
-        self._reporter.for_device("-").info(
-            "batch start: %d device(s), config=%s",
-            total,
-            request.config.config_path,
+        self._reporter.for_device("-").emit(
+            ProgressEvent(
+                name="batch.start",
+                fields=(
+                    ("devices", str(total)),
+                    ("config", str(request.config.config_path)),
+                ),
+            )
         )
 
         # 严格按输入顺序逐台执行：这里是同步循环，下一台必须等上一台结束。
@@ -82,15 +88,18 @@ class BatchManager:
             # 启动新设备前检查取消：取消后不再建立新连接，也不创建新会话。
             if token.is_cancelled:
                 cancelled = True
-                device_log.warning(
-                    "device %d/%d: not started because cancellation was requested",
-                    index,
-                    total,
+                device_log.emit(
+                    ProgressEvent(
+                        name="device.not_started",
+                        level="warning",
+                        index=index,
+                        total=total,
+                    )
                 )
                 break
             # 先置 None，保证 finally 能区分“尚未创建会话”和“创建后失败”。
             session = None
-            device_log.info("device %d/%d: connecting and building the plan", index, total)
+            device_log.emit(ProgressEvent(name="device.start", index=index, total=total))
             try:
                 # factory.open() 只构造未连接会话；真正的 SSH/SDK 连接由
                 # orchestrator 的预检完成。每台设备都新建会话，绝不复用。
@@ -129,7 +138,13 @@ class BatchManager:
                             f"{ip}: closing the session or releasing the device lock "
                             f"failed: {close_error}"
                         )
-                        device_log.warning("session close or lock release failed: %s", close_error)
+                        device_log.emit(
+                            ProgressEvent(
+                                name="device.close_failed",
+                                level="warning",
+                                detail=str(close_error),
+                            )
+                        )
 
             # 到这里 result 一定已赋值；先记录并输出设备最终状态。
             devices.append(result)
@@ -152,12 +167,16 @@ class BatchManager:
             cancelled=cancelled,
         )
         # 汇总日志和返回值使用同一个 BatchResult，避免两处口径不一致。
-        self._reporter.for_device("-").info(
-            "batch finished: %d/%d device(s) succeeded, cancelled=%s, duration=%.1fs",
-            len(batch.successful_devices),
-            len(devices),
-            batch.cancelled,
-            batch.duration_s or 0.0,
+        self._reporter.for_device("-").emit(
+            ProgressEvent(
+                name="batch.finish",
+                duration_s=batch.duration_s,
+                fields=(
+                    ("succeeded", str(len(batch.successful_devices))),
+                    ("total", str(len(devices))),
+                    ("cancelled", str(batch.cancelled)),
+                ),
+            )
         )
         return batch
 
@@ -168,45 +187,34 @@ def _log_device_result(
     total: int,
     result: DeviceUpgradeResult,
 ) -> None:
-    """输出设备级最终状态；失败时带错误码与原因。"""
-    duration = result.duration_s
-    duration_text = "-" if duration is None else f"{duration:.1f}s"
+    """输出设备级最终状态；失败时带错误码与失败模块。
+
+    最终设备结果是默认级别下唯一的一条 ERROR；把失败模块名带进来，这样
+    既保留模块上下文，又不需要模块层再打印一条重复的长错误。取消仍用
+    WARNING，避免控制台误读为设备故障。
+    """
+    level: ProgressLevel
     if result.state is DeviceState.STOPPED:
-        # 操作员取消不是设备故障；用 WARNING，避免控制台误读为失败。
-        device_log.warning(
-            "device %d/%d: %s (%s): %s",
-            index,
-            total,
-            result.state.value,
-            duration_text,
-            result.message or "cancellation requested",
-        )
-        return
-    if result.succeeded:
-        device_log.info(
-            "device %d/%d: %s (%s)",
-            index,
-            total,
-            result.state.value,
-            duration_text,
-        )
-        return
-    code = "" if result.error_code is None else f" [{result.error_code.value}]"
-    # 最终设备结果是默认级别下唯一的一条 ERROR；把失败模块名带进来，
-    # 这样既保留模块上下文，又不需要模块层再打印一条重复的长错误。
+        level = "warning"
+    elif result.succeeded:
+        level = "info"
+    else:
+        level = "error"
     failed_items = [
         module.item.value for module in result.modules if module.state is ModuleState.FAILED
     ]
-    prefix = f"{', '.join(failed_items)}: " if failed_items else ""
-    device_log.error(
-        "device %d/%d: %s%s (%s): %s%s",
-        index,
-        total,
-        result.state.value,
-        code,
-        duration_text,
-        prefix,
-        result.message or "no detail",
+    device_log.emit(
+        ProgressEvent(
+            name="device.finish",
+            level=level,
+            index=index,
+            total=total,
+            state=result.state.value,
+            duration_s=result.duration_s,
+            error_code=None if result.error_code is None else result.error_code.value,
+            detail=result.message,
+            fields=(("failed_modules", ", ".join(failed_items)),),
+        )
     )
 
 

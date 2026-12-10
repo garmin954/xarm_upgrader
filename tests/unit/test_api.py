@@ -39,7 +39,8 @@ class RecordingManager:
 def manager(monkeypatch: pytest.MonkeyPatch) -> RecordingManager:
     recording = RecordingManager()
 
-    def build(factory=None):
+    def build(factory=None, *, reporter=None):
+        del reporter
         recording.factories.append(factory)
         return recording
 

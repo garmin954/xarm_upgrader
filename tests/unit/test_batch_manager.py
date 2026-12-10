@@ -26,7 +26,7 @@ from xarm_upgrader.domain.exceptions import (
     UpgradeCancelled,
 )
 from xarm_upgrader.domain.models.results import DeviceUpgradeResult, ModuleResult
-from xarm_upgrader.infrastructure.logging import progress_logger
+from xarm_upgrader.infrastructure.logging import LoggingProgressReporter
 
 
 class FakeSession:
@@ -228,6 +228,9 @@ def test_failed_device_emits_exactly_one_error(config_file: Path) -> None:
     errors = [record for record in reporter.records if record.level == "error"]
     assert len(errors) == 1
     assert "FAILED" in errors[0].message
+    finished = next(event for event in reporter.events if event.name == "device.finish")
+    assert finished.state == "FAILED"
+    assert (finished.index, finished.total) == (1, 1)
 
 
 def test_failed_device_logs_only_one_error_with_module_context(caplog) -> None:
@@ -244,7 +247,7 @@ def test_failed_device_logs_only_one_error_with_module_context(caplog) -> None:
     )
 
     with caplog.at_level(logging.ERROR, logger="xarm_upgrader"):
-        _log_device_result(progress_logger("192.168.1.10"), 1, 1, result)
+        _log_device_result(LoggingProgressReporter().for_device("192.168.1.10"), 1, 1, result)
 
     errors = [
         record

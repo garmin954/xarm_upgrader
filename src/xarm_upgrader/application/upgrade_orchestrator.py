@@ -34,6 +34,7 @@ from xarm_upgrader.application.models import BatchRequest, DeviceUpgradeRun, Mod
 from xarm_upgrader.application.preflight_service import PreflightService
 from xarm_upgrader.application.progress import (
     DEFAULT_PROGRESS_REPORTER,
+    ProgressEvent,
     ProgressLogger,
     ProgressReporter,
 )
@@ -88,7 +89,13 @@ class UpgradeOrchestrator:
         device_log = self._reporter.for_device(ip)
 
         try:
-            device_log.info("preflight: connecting and reading identity/versions")
+            device_log.emit(
+                ProgressEvent(
+                    name="stage.start",
+                    stage="preflight",
+                    detail="connecting and reading identity/versions",
+                )
+            )
             plan = self._preflight.build_plan(session, request)
         except UpgradeAbort as exc:
             _log_abort(device_log, "preflight", exc)
@@ -119,7 +126,14 @@ class UpgradeOrchestrator:
             # 必须在这里停下，不能先写锁文件再等模块边界。
             cancellation.raise_if_cancelled("lock")
         except UpgradeCancelled as exc:
-            device_log.warning("cancellation requested before the device lock; no write performed")
+            device_log.emit(
+                ProgressEvent(
+                    name="stage.cancelled",
+                    level="warning",
+                    stage="lock",
+                    detail="cancellation requested before the device lock; no write performed",
+                )
+            )
             return self._results.failure_device(
                 ip,
                 exc,
@@ -129,7 +143,7 @@ class UpgradeOrchestrator:
             )
 
         try:
-            device_log.info("lock: acquiring the device upgrade lock")
+            device_log.emit(ProgressEvent(name="lock.acquiring", stage="lock"))
             session.acquire_upgrade_lock()
         except UpgradeAbort as exc:
             _log_abort(device_log, "lock", exc)
@@ -140,7 +154,7 @@ class UpgradeOrchestrator:
                 modules=_not_started_modules(plan),
                 started_at=started,
             )
-        device_log.info("lock: acquired")
+        device_log.emit(ProgressEvent(name="lock.acquired", stage="lock"))
 
         try:
             run = self._runner.run(session, request, plan, cancellation=cancellation)
@@ -166,10 +180,12 @@ class UpgradeOrchestrator:
             )
 
         try:
-            device_log.info(
-                "reboot: all modules installed; sending the single controller reboot "
-                "(wait up to %ss)",
-                request.config.common.reboot_wait_s,
+            device_log.emit(
+                ProgressEvent(
+                    name="reboot.sending",
+                    stage="reboot",
+                    fields=(("timeout_s", str(request.config.common.reboot_wait_s)),),
+                )
             )
             outcome = self._reboot.reboot_once_and_wait(
                 session,
@@ -188,10 +204,14 @@ class UpgradeOrchestrator:
         if not outcome.succeeded:
             # 阶段失败用 WARNING；默认级别下唯一的 ERROR 由批次层按最终
             # 设备结果输出，避免同一次失败在控制台出现多条 ERROR。
-            device_log.warning(
-                "reboot: the controller did not become ready after %.1fs: %s",
-                outcome.waited_s,
-                outcome.reason or "no detail",
+            device_log.emit(
+                ProgressEvent(
+                    name="reboot.failed",
+                    level="warning",
+                    stage="reboot",
+                    duration_s=outcome.waited_s,
+                    detail=outcome.reason,
+                )
             )
             return self._results.failure_device(
                 ip,
@@ -203,10 +223,22 @@ class UpgradeOrchestrator:
                 modules=modules,
                 started_at=started,
             )
-        device_log.info("reboot: controller ready after %.1fs", outcome.waited_s)
+        device_log.emit(
+            ProgressEvent(
+                name="reboot.ready",
+                stage="reboot",
+                duration_s=outcome.waited_s,
+            )
+        )
 
         try:
-            device_log.info("verification: re-reading all module versions")
+            device_log.emit(
+                ProgressEvent(
+                    name="stage.start",
+                    stage="verification",
+                    detail="re-reading all module versions",
+                )
+            )
             # 具体会话可提供 CO0 临时输出控制：重启后未使能时，置高 CO0 即可
             # 读取 servo/end_io，无需使能电机。协议要求返回 None 表示不支持。
             output_control = session.verification_output
@@ -233,10 +265,14 @@ class UpgradeOrchestrator:
         verified = _with_output_tails(verified, modules)
         mismatched = [module for module in verified if module.state is ModuleState.FAILED]
         if mismatched:
-            device_log.warning(
-                "verification: %d module(s) did not match the target: %s",
-                len(mismatched),
-                ", ".join(module.item.value for module in mismatched),
+            device_log.emit(
+                ProgressEvent(
+                    name="verification.failed",
+                    level="warning",
+                    stage="verification",
+                    detail=", ".join(module.item.value for module in mismatched),
+                    fields=(("mismatched", str(len(mismatched))),),
+                )
             )
             return self._results.failure_device(
                 ip,
@@ -245,13 +281,20 @@ class UpgradeOrchestrator:
                 modules=verified,
                 started_at=started,
             )
-        device_log.info("verification: every enabled module matches its target version")
+        device_log.emit(ProgressEvent(name="verification.ok", stage="verification"))
 
         warnings = self._cleanup(session, request, plan, run, cancellation)
         for warning in warnings:
-            device_log.warning("cleanup: %s", warning)
+            device_log.emit(
+                ProgressEvent(
+                    name="cleanup.warning",
+                    level="warning",
+                    stage="cleanup",
+                    detail=warning,
+                )
+            )
         if not warnings:
-            device_log.info("cleanup: post-verification cleanup completed")
+            device_log.emit(ProgressEvent(name="cleanup.done", stage="cleanup"))
         return self._results.success_device(
             ip,
             verified,
@@ -292,9 +335,24 @@ def _log_abort(device_log: ProgressLogger, stage: str, error: UpgradeAbort) -> N
     错误码与原因，用于定位发生在哪一步；它不再单独升级为 ERROR。
     """
     if is_cancellation(error):
-        device_log.warning("%s cancelled: %s", stage, error)
+        device_log.emit(
+            ProgressEvent(
+                name="stage.cancelled",
+                level="warning",
+                stage=stage,
+                detail=str(error),
+            )
+        )
     else:
-        device_log.warning("%s failed [%s]: %s", stage, error.code.value, error)
+        device_log.emit(
+            ProgressEvent(
+                name="stage.failed",
+                level="warning",
+                stage=stage,
+                error_code=error.code.value,
+                detail=str(error),
+            )
+        )
 
 
 def _not_started_modules(plan: UpgradePlan) -> tuple[ModuleResult, ...]:
@@ -331,13 +389,23 @@ def _log_plan(device_log: ProgressLogger, plan: UpgradePlan) -> None:
             parts.append(f"{item.item.value}={current}(skip)")
         else:
             parts.append(f"{item.item.value}:{current}->{target}")
-    device_log.info(
-        "plan: %s; requires_reboot=%s",
-        "; ".join(parts),
-        plan.requires_reboot,
+    device_log.emit(
+        ProgressEvent(
+            name="plan",
+            stage="plan",
+            detail="; ".join(parts),
+            fields=(("requires_reboot", str(plan.requires_reboot)),),
+        )
     )
     for warning in plan.warnings:
-        device_log.warning("plan warning: %s", warning)
+        device_log.emit(
+            ProgressEvent(
+                name="plan.warning",
+                level="warning",
+                stage="plan",
+                detail=warning,
+            )
+        )
 
 
 def _planned_modules(plan: UpgradePlan) -> tuple[ModuleResult, ...]:

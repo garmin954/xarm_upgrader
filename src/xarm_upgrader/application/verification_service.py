@@ -23,6 +23,7 @@ from xarm_upgrader.application.co0_version_window import (
 )
 from xarm_upgrader.application.progress import (
     DEFAULT_PROGRESS_REPORTER,
+    ProgressEvent,
     ProgressLogger,
     ProgressReporter,
 )
@@ -144,14 +145,28 @@ def _log_verify_result(module_log: ProgressLogger, result: ModuleResult) -> None
     """输出单个模块的复检结果。"""
     if result.state is ModuleState.FAILED:
         # 模块级失败记 WARNING；设备级唯一 ERROR 由批次层统一输出。
-        module_log.warning("verification failed: %s", result.message or "no detail")
+        module_log.emit(
+            ProgressEvent(
+                name="module.verification_failed",
+                level="warning",
+                item=result.item.value,
+                state=result.state.value,
+                error_code=None if result.error_code is None else result.error_code.value,
+                detail=result.message,
+            )
+        )
         return
     version = result.verified_version or result.current_version
     text = "-" if version is None else version.normalized
-    if result.state is ModuleState.VERIFIED:
-        module_log.info("verified %s", text)
-    else:
-        module_log.info("unchanged %s (skipped)", text)
+    name = "module.verified" if result.state is ModuleState.VERIFIED else "module.unchanged"
+    module_log.emit(
+        ProgressEvent(
+            name=name,
+            item=result.item.value,
+            state=result.state.value,
+            detail=text,
+        )
+    )
 
 
 def _planned_item(plan: UpgradePlan, item: UpgradeItemType) -> UpgradeItem | None:

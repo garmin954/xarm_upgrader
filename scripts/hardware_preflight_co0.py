@@ -41,7 +41,7 @@ from xarm_upgrader.domain.exceptions import ConfigurationError, UpgradeError
 from xarm_upgrader.domain.models.upgrade import UpgradePlan
 from xarm_upgrader.domain.ports import DeviceSession
 from xarm_upgrader.exit_codes import ExitCode, exit_code_for_error
-from xarm_upgrader.infrastructure.logging import configure_logging
+from xarm_upgrader.infrastructure.logging import logging_run
 
 DEFAULT_IP = "192.168.1.76"
 DEFAULT_CONFIG_PATH = "configs/.h44_preflight_co0.ini"
@@ -148,8 +148,8 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
         config = load_config(args.config)
-        configure_logging(config.common.log_dir)
-        report = execute(args.ip, config)
+        with logging_run(config.common.log_dir):
+            report = execute(args.ip, config)
     except UpgradeError as exc:
         print(f"error: [{exc.code.value}] {exc}", file=sys.stderr)
         return int(exit_code_for_error(exc))

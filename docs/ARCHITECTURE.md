@@ -154,6 +154,13 @@ UPGRADE_ORDER = (
   导入 `infrastructure.logging`。生产组合根 `api.py` 注入
   `LoggingProgressReporter`；测试可注入收集器或
   `NULL_PROGRESS_REPORTER`。
+- 主链路（批次、设备、阶段、模块、复检）以 `ProgressEvent` 表达结构化
+  字段，文本由 `ProgressRenderer` 统一生成；测试断言事件字段而不是日志
+  散文。未来 JSON 审计只需替换 renderer，不改调用点。
+- 日志 handler 的生命周期由 `logging_run()` 返回的 `LoggingRun` 句柄持有：
+  只附加/移除本次运行的 handler，不替换其它 handler，也不修改
+  `propagate`。CLI 把句柄的 reporter 传给 `run_upgrade()`；库调用方也可
+  通过 `reporter=` 注入自己的实现。
 - CLI/API 不得绕过 `UpgradeOrchestrator` 直接调用某个升级器。
 
 ## 7. 设备端锁与互斥

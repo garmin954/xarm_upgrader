@@ -690,6 +690,12 @@ def test_runner_uses_injected_progress_reporter(tmp_path: Path, config_file: Pat
         record.module == "studio" and "installed in" in record.message
         for record in reporter.records
     )
+    # 事件字段比英文散文稳定：测试直接断言 stage/item/index/total。
+    start = next(event for event in reporter.events if event.name == "module.start")
+    assert (start.item, start.index, start.total) == ("studio", 1, 1)
+    finished = next(event for event in reporter.events if event.name == "module.installed")
+    assert (finished.item, finished.index, finished.total) == ("studio", 1, 1)
+    assert finished.duration_s is not None
 
 
 def test_runner_logs_device_output_tail(tmp_path: Path, config_file: Path) -> None:

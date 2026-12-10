@@ -10,9 +10,8 @@ from xarm_upgrader.infrastructure.logging import (
     LOG_FORMAT,
     RedactingFilter,
     build_formatter,
-    configure_logging,
-    device_logger,
     get_logger,
+    logging_run,
     progress_logger,
     redact_mapping,
     redact_text,
@@ -106,23 +105,47 @@ def test_progress_logger_adds_ip_and_module_context() -> None:
     assert "[192.168.1.76] [servo] flashing board 1" in formatted
 
 
-def test_configure_logging_silences_paramiko_tracebacks(tmp_path: Path) -> None:
+def test_logging_run_silences_paramiko_tracebacks(tmp_path: Path) -> None:
     """连接失败的结构化错误由本工具输出，paramiko 不再重复打印 traceback。"""
-    configure_logging(tmp_path / "logs", console=False)
+    paramiko = logging.getLogger("paramiko")
+    previous_level = paramiko.level
 
-    assert logging.getLogger("paramiko").level == logging.CRITICAL
+    with logging_run(tmp_path / "logs", console=False):
+        assert paramiko.level == logging.CRITICAL
+
+    assert paramiko.level == previous_level
 
 
-def test_configure_logging_redacts_file_output(tmp_path: Path) -> None:
-    logger = configure_logging(tmp_path / "logs", console=False)
-    adapter = device_logger(logger, ip="192.168.1.10", upgrade_module="studio")
-    adapter.info("ssh password=%s", "hunter2")
-    for handler in logger.handlers:
-        handler.flush()
+def test_logging_run_redacts_file_output(tmp_path: Path) -> None:
+    with logging_run(tmp_path / "logs", console=False) as run:
+        run.reporter.for_device("192.168.1.10", "studio").info("ssh password=%s", "hunter2")
+        for handler in run.logger.handlers:
+            handler.flush()
+        assert run.logger is get_logger()
     log_file = tmp_path / "logs" / LOG_FILENAME
     text = log_file.read_text(encoding="utf-8")
     assert "hunter2" not in text
     assert "password=***" in text
     assert "[192.168.1.10] [studio]" in text
     assert LOG_FORMAT.startswith("[")
-    assert logger is get_logger()
+
+
+def test_logging_run_owns_only_its_handlers_and_restores_level(tmp_path: Path) -> None:
+    """句柄不替换别人的 handler，也不修改 propagate；关闭时恢复级别。"""
+    logger = get_logger()
+    existing = logging.NullHandler()
+    logger.addHandler(existing)
+    previous_level = logger.level
+    previous_propagate = logger.propagate
+    try:
+        run = logging_run(tmp_path / "logs", console=False)
+        added = tuple(handler for handler in logger.handlers if handler is not existing)
+        assert added
+        run.close()
+        assert existing in logger.handlers
+        assert logger.level == previous_level
+        assert logger.propagate == previous_propagate
+        assert all(handler not in logger.handlers for handler in added)
+        run.close()  # 幂等
+    finally:
+        logger.removeHandler(existing)

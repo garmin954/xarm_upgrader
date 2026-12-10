@@ -1,5 +1,73 @@
 # CHANGELOG
 
+## v2.03 — 2026-12-10
+
+主题：日志生命周期改为显式句柄，不再全局 `configure_logging`。
+
+### 变更
+
+- 删除 `configure_logging()`，新增 `logging_run()` 与 `LoggingRun`：
+  句柄拥有本次运行创建的 handler，`close()` / `with` 退出时移除并关闭，
+  并恢复 logger 与 paramiko 的级别；可重复关闭。
+- `logging_run()` 不再替换已有的 handler，也不再修改 `propagate`；重复运行
+  或库调用方自己的 handler 不会被覆盖。
+- `LoggingRun.reporter` 暴露绑定同一 logger 的 `LoggingProgressReporter`；
+  该 reporter 现在也接受显式 `logger`。
+- `run_upgrade()` 新增可选 `reporter` 参数；CLI 在 `with logging_run(...)`
+  中把 `run.reporter` 注入整条调用链。
+- `scripts/hardware_preflight_co0.py`、`scripts/hardware_post_reboot_verify.py`、
+  `scripts/recover_with_assumed_versions.py` 改用 `with logging_run(...)`。
+- 测试新增：句柄只移除自己的 handler、恢复级别、不修改 propagate、重复
+  关闭幂等。
+
+### 兼容性
+
+- `configure_logging()` 是内部基础设施函数，仓库内调用点已全部迁移；
+  CLI/API 的日志格式、文件位置、退出码与结果模型未改变。
+- `run_upgrade(reporter=...)` 是向后兼容的可选参数。
+
+### 验证
+
+```text
+ruff check / format --check   通过
+mypy src                      通过（105 source files）
+pytest                        1160 passed（Git Bash 环境）
+```
+
+## v2.02 — 2026-12-10
+
+主题：主链路日志改为结构化事件 + 统一 renderer，测试可断言字段。
+
+### 变更
+
+- 新增 `application.progress.ProgressEvent`：主链路用 `name`（如
+  `module.failed`）、`stage`、`item`、`index/total`、`duration_s`、
+  `attempts`、`error_code`、`state` 等字段表达进度，不再由调用点拼句子。
+- 新增 `ProgressRenderer` 协议与 `TextProgressRenderer`；所有主链路文本只
+  由 renderer 生成，输出与 v2.01 保持一致。`render_progress_event()` 供测试
+  与收集器复用。
+- `ProgressLogger` 新增 `emit(event)`；`LoggingProgressReporter` 接受可选
+  `renderer`，为将来的 JSON 审计 renderer 留出位置。
+- 迁移范围：`BatchManager`（批次/设备开始结束）、`UpgradeOrchestrator`
+  （阶段、计划、锁、重启、复检、清理）、`DeviceUpgradeRunner`（模块生命周期）、
+  `VerificationService`（模块复检结果）。installer 内部自由文本日志不变。
+- 测试可用 `RecordingProgressReporter.events` 直接断言
+  `item/index/total/stage/error_code`，不再依赖英文散文。
+
+### 兼容性
+
+- 迁移事件的文本与原有格式一致；CLI 输出、结果模型与设备行为未改变。
+- 尚未提供 JSON renderer；需要时在组合根向 `LoggingProgressReporter`
+  传入另一个 `ProgressRenderer` 即可。
+
+### 验证
+
+```text
+ruff check / format --check   通过
+mypy src                      通过（105 source files）
+pytest                        1159 passed（Git Bash 环境）
+```
+
 ## v2.01 — 2026-12-10
 
 主题：统一失败日志的发出策略——阶段 WARNING，设备级唯一 ERROR。

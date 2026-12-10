@@ -25,6 +25,7 @@ from xarm_upgrader.application.models import (
 )
 from xarm_upgrader.application.progress import (
     DEFAULT_PROGRESS_REPORTER,
+    ProgressEvent,
     ProgressLogger,
     ProgressReporter,
 )
@@ -97,7 +98,15 @@ class DeviceUpgradeRunner:
                 current = (
                     "-" if planned.current_version is None else planned.current_version.normalized
                 )
-                module_log.info("module %d/%d: skipped, already at %s", position, total, current)
+                module_log.emit(
+                    ProgressEvent(
+                        name="module.skipped",
+                        item=planned.item.value,
+                        index=position,
+                        total=total,
+                        current_version=current,
+                    )
+                )
                 modules.append(ModuleRun(item=planned.item, state=ModuleState.SKIPPED))
                 continue
             if planned.state is not ModuleState.READY:
@@ -111,21 +120,28 @@ class DeviceUpgradeRunner:
                 cancellation.raise_if_cancelled(planned.item.value)
             except UpgradeCancelled as exc:
                 # 取消不是设备失败：保留已完成的模块，由调用方记为 STOPPED。
-                module_log.warning(
-                    "module %d/%d: cancelled before it started; no write performed",
-                    position,
-                    total,
+                module_log.emit(
+                    ProgressEvent(
+                        name="module.cancelled",
+                        level="warning",
+                        item=planned.item.value,
+                        index=position,
+                        total=total,
+                    )
                 )
                 modules.append(ModuleRun(item=planned.item, state=ModuleState.STOPPED))
                 return DeviceUpgradeRun(modules=tuple(modules), failure=exc)
 
             current = "-" if planned.current_version is None else planned.current_version.normalized
-            module_log.info(
-                "module %d/%d: installing %s -> %s",
-                position,
-                total,
-                current,
-                planned.target_version.normalized,
+            module_log.emit(
+                ProgressEvent(
+                    name="module.start",
+                    item=planned.item.value,
+                    index=position,
+                    total=total,
+                    current_version=current,
+                    target_version=planned.target_version.normalized,
+                )
             )
             module_started = time.monotonic()
             module = self._install_one(session, request, plan, planned, cancellation)
@@ -287,31 +303,46 @@ def _log_module_result(
 ) -> None:
     """输出单模块结果；失败时带错误码、目标版本和耗时。"""
     if module.state is ModuleState.INSTALLED:
-        module_log.info("module %d/%d: installed in %.1fs", position, total, elapsed_s)
+        module_log.emit(
+            ProgressEvent(
+                name="module.installed",
+                item=planned.item.value,
+                index=position,
+                total=total,
+                duration_s=elapsed_s,
+            )
+        )
         _log_report_details(module_log, module.report)
         _log_output_tail(module_log, module.report)
         return
     if module.state is ModuleState.STOPPED:
-        module_log.warning(
-            "module %d/%d: stopped after cancellation (%.1fs)",
-            position,
-            total,
-            elapsed_s,
+        module_log.emit(
+            ProgressEvent(
+                name="module.stopped",
+                level="warning",
+                item=planned.item.value,
+                index=position,
+                total=total,
+                duration_s=elapsed_s,
+            )
         )
         return
     report = module.report
-    code = ""
-    if report is not None and report.error_code is not None:
-        code = f" [{report.error_code.value}]"
     # 失败原因由设备级最终结果统一输出；这里只保留模块序号、错误码、
     # target 和耗时，避免同一段 reason 在模块层和设备层各打印一次。
-    module_log.warning(
-        "module %d/%d: failed in %.1fs%s (target %s)",
-        position,
-        total,
-        elapsed_s,
-        code,
-        planned.target_version.normalized,
+    module_log.emit(
+        ProgressEvent(
+            name="module.failed",
+            level="warning",
+            item=planned.item.value,
+            index=position,
+            total=total,
+            duration_s=elapsed_s,
+            error_code=(
+                None if report is None or report.error_code is None else report.error_code.value
+            ),
+            target_version=planned.target_version.normalized,
+        )
     )
     _log_report_details(module_log, report)
     _log_output_tail(module_log, report)

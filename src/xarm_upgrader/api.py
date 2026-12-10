@@ -16,6 +16,7 @@ from xarm_upgrader.application.device_upgrade_runner import DeviceUpgradeRunner
 from xarm_upgrader.application.models import BatchRequest
 from xarm_upgrader.application.ports import DeviceFactory
 from xarm_upgrader.application.preflight_service import PreflightService
+from xarm_upgrader.application.progress import ProgressReporter
 from xarm_upgrader.application.reboot_service import RebootService
 from xarm_upgrader.application.result_service import ResultService
 from xarm_upgrader.application.upgrade_orchestrator import UpgradeOrchestrator
@@ -41,6 +42,7 @@ def run_upgrade(
     config: AppConfig | None = None,
     cancellation: CancellationCheck | None = None,
     factory: DeviceFactory | None = None,
+    reporter: ProgressReporter | None = None,
 ) -> BatchResult:
     """Run the configured serial upgrade batch.
 
@@ -56,6 +58,10 @@ def run_upgrade(
     ``factory`` 默认是真实 ``XArmControllerFactory``。它只用于测试台注入
     会话包装（例如 H11 在预检身份读取后重新打开 CO0 读版本窗口），不改变
     任何身份、版本、包或写操作门禁。
+
+    ``reporter`` 允许库调用方接管进度日志；缺省使用包 logger。CLI 会传入
+    ``logging_run()`` 句柄的 reporter，使日志 handler 的生命周期与本次运行
+    绑定。
     """
     app_config = config or load_config(config_path, project_root=project_root)
     explicit_ips: Sequence[str] | None = (ips,) if isinstance(ips, str) else ips
@@ -74,13 +80,17 @@ def run_upgrade(
     # 本地预检必须在任何设备连接之前完成：缺包、坏包或包自述版本不一致
     # 不应通过连接设备才发现（docs/CONFIGURATION.md §7）。
     PreflightService().validate_local_resources(app_config)
-    return _build_batch_manager(factory).run(request, cancellation=cancellation)
+    return _build_batch_manager(factory, reporter=reporter).run(request, cancellation=cancellation)
 
 
-def _build_batch_manager(factory: DeviceFactory | None = None) -> BatchManager:
+def _build_batch_manager(
+    factory: DeviceFactory | None = None,
+    *,
+    reporter: ProgressReporter | None = None,
+) -> BatchManager:
     # 组合根统一选择一个日志落点，再注入所有协作者；Application/Device/
     # Upgrade 层不再各自导入 infrastructure.logging。
-    reporter = LoggingProgressReporter()
+    reporter = reporter or LoggingProgressReporter()
     results = ResultService()
     orchestrator = UpgradeOrchestrator(
         preflight=PreflightService(reporter=reporter),

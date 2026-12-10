@@ -32,7 +32,7 @@ from xarm_upgrader.exit_codes import (
     exit_code_for_batch,
     exit_code_for_error,
 )
-from xarm_upgrader.infrastructure.logging import configure_logging
+from xarm_upgrader.infrastructure.logging import logging_run
 from xarm_upgrader.utils.paths import resolve_input_path
 
 
@@ -112,17 +112,20 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
         if args.check:
             return _run_check(config, args.ip, args.ip_file)
-        configure_logging(config.common.log_dir)
-        # Ctrl+C 只设置取消标志；真正的停止发生在应用层定义的安全边界
-        # （模块之间、重启之前）。烧写中的远端进程不会被客户端中断。
-        cancellation = CancellationService()
-        with cancellation.install_sigint_handler() as token:
-            result = run_upgrade(
-                ips=[args.ip] if args.ip else None,
-                ip_file=args.ip_file,
-                config=config,
-                cancellation=token,
-            )
+        # handler 的生命周期与本次运行绑定；退出 with 时关闭并移除，
+        # 不修改全局 logger 的 propagate，也不替换其它 handler。
+        with logging_run(config.common.log_dir) as run:
+            # Ctrl+C 只设置取消标志；真正的停止发生在应用层定义的安全边界
+            # （模块之间、重启之前）。烧写中的远端进程不会被客户端中断。
+            cancellation = CancellationService()
+            with cancellation.install_sigint_handler() as token:
+                result = run_upgrade(
+                    ips=[args.ip] if args.ip else None,
+                    ip_file=args.ip_file,
+                    config=config,
+                    cancellation=token,
+                    reporter=run.reporter,
+                )
         _print_result(result)
         return int(exit_code_for_batch(result))
     except UpgradeAbort as exc:

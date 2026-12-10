@@ -12,6 +12,8 @@ import tarfile
 from dataclasses import dataclass
 from pathlib import Path
 
+from xarm_upgrader.application.progress import ProgressEvent, render_progress_event
+
 BASE_CONFIG = """\
 [common]
 ip_file = ips.txt
@@ -64,12 +66,25 @@ class ProgressRecord:
 
 
 class RecordingProgressLogger:
-    """收集某一设备/模块上下文的进度消息。"""
+    """收集某一设备/模块上下文的进度消息与结构化事件。"""
 
-    def __init__(self, records: list[ProgressRecord], ip: str, module: str) -> None:
+    def __init__(
+        self,
+        records: list[ProgressRecord],
+        events: list[ProgressEvent],
+        ip: str,
+        module: str,
+    ) -> None:
         self._records = records
+        self._events = events
         self._ip = ip
         self._module = module
+
+    def emit(self, event: ProgressEvent) -> None:
+        self._events.append(event)
+        self._records.append(
+            ProgressRecord(self._ip, self._module, event.level, render_progress_event(event))
+        )
 
     def debug(self, message: str, *args: object) -> None:
         self._append("debug", message, args)
@@ -93,9 +108,10 @@ class RecordingProgressReporter:
 
     def __init__(self) -> None:
         self.records: list[ProgressRecord] = []
+        self.events: list[ProgressEvent] = []
 
     def for_device(self, ip: str, upgrade_module: str = "-") -> RecordingProgressLogger:
-        return RecordingProgressLogger(self.records, ip, upgrade_module)
+        return RecordingProgressLogger(self.records, self.events, ip, upgrade_module)
 
     def messages(self, *, level: str | None = None) -> list[str]:
         return [record.message for record in self.records if level is None or record.level == level]

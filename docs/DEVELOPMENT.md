@@ -83,6 +83,13 @@ Ctrl+C 误判为设备失败。需要同时处理两者时捕获 `UpgradeAbort`�
 `<log_dir>/upgrade.log`，格式沿用
 `[时间] [级别] [IP] [模块] 内容`。控制台用于观察当前进度，文件用于审计。
 
+日志 handler 由 `infrastructure.logging.logging_run()` 返回的 `LoggingRun`
+句柄持有：进入时附加本次运行的文件/控制台 handler，退出时只移除并关闭
+自己附加的 handler，并恢复 logger / paramiko 级别。它不替换其它 handler，
+也不修改 `propagate`。库调用方可用 `run_upgrade(..., reporter=...)` 注入
+自己的 `ProgressReporter`；测试使用 `RecordingProgressReporter` 即可，无需
+保存和恢复全局日志状态。
+
 必须覆盖的步骤（INFO；阶段或模块失败、取消与计划警告用 WARNING；
 默认级别下唯一的 ERROR 是批次层输出的设备级最终失败结果）：
 
@@ -122,6 +129,12 @@ Ctrl+C 误判为设备失败。需要同时处理两者时捕获 `UpgradeAbort`�
 `ProgressReporter.for_device(ip, module)`，不要直接导入 `progress_logger`
 或用 `print()` 绕过日志体系；只有组合根（`api.py`、脚本入口）选择具体
 `ProgressReporter` 实现。
+
+主链路的新日志应优先用 `ProgressEvent` + `emit()`：把 `stage`、`item`、
+`index/total`、`duration_s`、`attempts`、`error_code` 等作为字段传入，
+文本由 `TextProgressRenderer` 统一生成。测试用
+`RecordingProgressReporter.events` 断言字段，避免绑定英文措辞；只有
+installer 内部的叙述性日志继续使用 `info()` / `warning()`。
 
 ## 10. 工程质量门禁
 

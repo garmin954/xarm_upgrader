@@ -7,7 +7,12 @@ import sys
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
-from xarm_upgrader.application.progress import ProgressLogger
+from xarm_upgrader.application.progress import (
+    ProgressEvent,
+    ProgressLogger,
+    ProgressRenderer,
+    TextProgressRenderer,
+)
 from xarm_upgrader.domain.exceptions import ResourceValidationError
 from xarm_upgrader.infrastructure.logging.context import (
     DeviceLoggerAdapter,
@@ -40,7 +45,7 @@ def get_logger() -> logging.Logger:
 def progress_logger(ip: str, upgrade_module: str = "-") -> DeviceLoggerAdapter:
     """返回带 IP/模块上下文的进度日志适配器。
 
-    控制台与文件 handler 的级别由 ``configure_logging()`` 统一决定；本函数
+    控制台与文件 handler 的级别由 ``logging_run()`` 统一决定；本函数
     只补上下文，不做任何 handler 配置，便于 Application/Upgrade 层在任意
     步骤输出同格式的进度行。
     """
@@ -50,14 +55,30 @@ def progress_logger(ip: str, upgrade_module: str = "-") -> DeviceLoggerAdapter:
 class LoggingProgressLogger:
     """把 ``ProgressLogger`` 调用转交给设备上下文日志适配器。
 
-    ``DeviceLoggerAdapter`` 负责补 IP/模块字段；本类只做协议适配，不改变
-    级别、格式或脱敏规则。
+    ``DeviceLoggerAdapter`` 负责补 IP/模块字段；``ProgressRenderer`` 负责把
+    结构化事件渲染成文本。本类只做协议适配，不改变级别或脱敏规则。
     """
 
-    __slots__ = ("_adapter",)
+    __slots__ = ("_adapter", "_renderer")
 
-    def __init__(self, adapter: DeviceLoggerAdapter) -> None:
+    def __init__(
+        self,
+        adapter: DeviceLoggerAdapter,
+        renderer: ProgressRenderer | None = None,
+    ) -> None:
         self._adapter = adapter
+        self._renderer = renderer or TextProgressRenderer()
+
+    def emit(self, event: ProgressEvent) -> None:
+        text = self._renderer.render(event)
+        if event.level == "debug":
+            self._adapter.debug(text)
+        elif event.level == "warning":
+            self._adapter.warning(text)
+        elif event.level == "error":
+            self._adapter.error(text)
+        else:
+            self._adapter.info(text)
 
     def debug(self, message: str, *args: object) -> None:
         self._adapter.debug(message, *args)
@@ -73,28 +94,105 @@ class LoggingProgressLogger:
 
 
 class LoggingProgressReporter:
-    """``ProgressReporter`` 的生产实现：写入 ``xarm_upgrader`` logger。
+    """``ProgressReporter`` 的生产实现：写入一个已配置的 logger。
 
-    需要把进度日志导向其它落点（测试收集器、内存缓冲、外部 sink）时，
-    由组合根（``api.py`` 或脚本）注入别的实现。
+    ``logger`` 缺省为包 logger；``LoggingRun`` 会把同一次运行的 logger 传给
+    本类，库调用方也可以传入自己的 logger。``renderer`` 缺省为文本
+    renderer；将来需要 JSON 审计时，只需传入另一个 ``ProgressRenderer``。
     """
 
-    __slots__ = ()
+    __slots__ = ("_logger", "_renderer")
+
+    def __init__(
+        self,
+        renderer: ProgressRenderer | None = None,
+        *,
+        logger: logging.Logger | None = None,
+    ) -> None:
+        self._renderer = renderer
+        self._logger = logger
 
     def for_device(self, ip: str, upgrade_module: str = "-") -> ProgressLogger:
-        return LoggingProgressLogger(progress_logger(ip, upgrade_module))
+        adapter = (
+            progress_logger(ip, upgrade_module)
+            if self._logger is None
+            else device_logger(self._logger, ip=ip, upgrade_module=upgrade_module)
+        )
+        return LoggingProgressLogger(adapter, self._renderer)
 
 
-def configure_logging(
+class LoggingRun:
+    """一次运行的日志生命周期句柄。
+
+    句柄只拥有自己创建的 handler：``logging_run()`` 构造时附加，
+    ``close()`` 时移除并关闭。它**不替换**其它 handler，也不修改
+    ``propagate``；重复运行或库调用方自己的 handler 不会被覆盖。
+    ``logger`` 与 ``reporter`` 指向同一个已配置的 logger。
+    """
+
+    __slots__ = (
+        "_closed",
+        "_handlers",
+        "_logger",
+        "_paramiko_level",
+        "_previous_level",
+        "_reporter",
+    )
+
+    def __init__(
+        self,
+        logger: logging.Logger,
+        handlers: tuple[logging.Handler, ...],
+        *,
+        previous_level: int,
+        paramiko_level: int,
+    ) -> None:
+        self._logger = logger
+        self._handlers = handlers
+        self._previous_level = previous_level
+        self._paramiko_level = paramiko_level
+        self._closed = False
+        self._reporter = LoggingProgressReporter(logger=logger)
+
+    @property
+    def logger(self) -> logging.Logger:
+        return self._logger
+
+    @property
+    def reporter(self) -> LoggingProgressReporter:
+        return self._reporter
+
+    def __enter__(self) -> LoggingRun:
+        return self
+
+    def __exit__(self, *exc_info: object) -> None:
+        del exc_info
+        self.close()
+
+    def close(self) -> None:
+        """移除并关闭本次运行的 handler，恢复 logger 级别；可重复调用。"""
+        if self._closed:
+            return
+        self._closed = True
+        for handler in self._handlers:
+            self._logger.removeHandler(handler)
+            handler.close()
+        self._handlers = ()
+        self._logger.setLevel(self._previous_level)
+        logging.getLogger("paramiko").setLevel(self._paramiko_level)
+
+
+def logging_run(
     log_dir: Path,
     *,
     level: int = logging.INFO,
     console: bool = True,
-) -> logging.Logger:
-    """Configure the package logger with rotating file and console handlers.
+) -> LoggingRun:
+    """为一次运行创建 handler 并返回可关闭的句柄。
 
-    Safe to call repeatedly in tests: previous handlers on the package logger
-    are closed and replaced. The root logger is never modified.
+    与旧的全局 ``configure_logging`` 不同：本函数不删除已有 handler，也不
+    修改 ``propagate``。句柄关闭时只移除自己附加的 handler。日志目录初始化
+    失败仍抛 ``ResourceValidationError``。
     """
     try:
         log_dir.mkdir(parents=True, exist_ok=True)
@@ -121,23 +219,26 @@ def configure_logging(
         handler.addFilter(LogContextFilter())
 
     logger = get_logger()
-    for old_handler in tuple(logger.handlers):
-        logger.removeHandler(old_handler)
-        old_handler.close()
+    paramiko_logger = logging.getLogger("paramiko")
+    run = LoggingRun(
+        logger,
+        tuple(handlers),
+        previous_level=logger.level,
+        paramiko_level=paramiko_logger.level,
+    )
     for handler in handlers:
         logger.addHandler(handler)
     logger.setLevel(level)
-    logger.propagate = False
     # Paramiko 在连接失败时会用 logger.exception 把整段 traceback 打到
     # stderr；本工具已在 Application 层输出带 stage 的结构化错误，这里压低
-    # paramiko 的日志，避免控制台被重复 traceback 淹没。
-    logging.getLogger("paramiko").setLevel(logging.CRITICAL)
+    # paramiko 的日志，避免控制台被重复 traceback 淹没。关闭句柄时恢复。
+    paramiko_logger.setLevel(logging.CRITICAL)
     logger.info(
         "logging configured: console=%s file=%s",
         console,
         log_dir / LOG_FILENAME,
     )
-    return logger
+    return run
 
 
 __all__ = [
@@ -147,12 +248,13 @@ __all__ = [
     "LogContextFilter",
     "LoggingProgressLogger",
     "LoggingProgressReporter",
+    "LoggingRun",
     "RedactingFilter",
     "RedactingFormatter",
     "build_formatter",
-    "configure_logging",
     "device_logger",
     "get_logger",
+    "logging_run",
     "progress_logger",
     "redact_mapping",
     "redact_text",

@@ -56,10 +56,14 @@ class RecordingProgressLogger:
         self.info_messages: list[str] = []
         self.warning_messages: list[str] = []
         self.devices: list[tuple[str, str]] = []
+        self.events: list[Any] = []
 
     def for_device(self, ip: str, upgrade_module: str = "-") -> RecordingProgressLogger:
         self.devices.append((ip, upgrade_module))
         return self
+
+    def emit(self, event: Any) -> None:
+        self.events.append(event)
 
     def info(self, message: str, *args: object) -> None:
         self.info_messages.append(message % args if args else message)

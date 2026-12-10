@@ -686,6 +686,9 @@ def test_preflight_failure_is_logged_as_warning(config_file: Path) -> None:
         for record in reporter.records
     )
     assert all(record.level != "error" for record in reporter.records)
+    failure = next(event for event in reporter.events if event.name == "stage.failed")
+    assert failure.stage == "preflight"
+    assert failure.error_code == "DEVICE_IDENTITY_INVALID"
 
 
 def test_reboot_timeout_is_logged_as_warning(config_file: Path) -> None:

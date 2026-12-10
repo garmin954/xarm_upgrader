@@ -82,7 +82,7 @@ from xarm_upgrader.domain.models.upgrade import UpgradePlan
 from xarm_upgrader.domain.models.version import Version
 from xarm_upgrader.domain.ports import DeviceSession
 from xarm_upgrader.exit_codes import ExitCode, exit_code_for_batch, exit_code_for_error
-from xarm_upgrader.infrastructure.logging import configure_logging
+from xarm_upgrader.infrastructure.logging import logging_run
 
 #: 测试台便利默认值；实际连接后仍执行完整身份、机型与包校验。
 DEFAULT_IP = "192.168.1.76"
@@ -1323,16 +1323,17 @@ def main(argv: list[str] | None = None) -> int:
             return int(ExitCode.CONFIGURATION_ERROR)
 
     try:
-        configure_logging(config.common.log_dir)
+        run = logging_run(config.common.log_dir)
     except UpgradeError as exc:
         print(f"error: [{exc.code.value}] {exc}", file=sys.stderr)
         return int(exit_code_for_error(exc))
 
-    if args.preview_only:
-        report = execute(args.ip, config, preview_only=True)
-    else:
-        with CancellationService().install_sigint_handler() as token:
-            report = execute(args.ip, config, cancellation=token)
+    with run:
+        if args.preview_only:
+            report = execute(args.ip, config, preview_only=True)
+        else:
+            with CancellationService().install_sigint_handler() as token:
+                report = execute(args.ip, config, cancellation=token)
 
     if args.json:
         print(json.dumps(report, ensure_ascii=False, indent=2, default=str))
