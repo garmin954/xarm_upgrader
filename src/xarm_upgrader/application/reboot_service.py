@@ -28,7 +28,7 @@ from dataclasses import dataclass
 from xarm_upgrader.domain.cancellation import CancellationCheck
 from xarm_upgrader.domain.exceptions import ConfigurationError, RemoteCommandError
 from xarm_upgrader.domain.exceptions import ConnectionError as DeviceConnectionError
-from xarm_upgrader.domain.ports import DeviceSession
+from xarm_upgrader.domain.ports import RebootableSession
 from xarm_upgrader.infrastructure.logging import progress_logger
 
 #: 重启命令本身失败时可能出现的异常。
@@ -72,7 +72,7 @@ class RebootService:
 
     def reboot_once_and_wait(
         self,
-        session: DeviceSession,
+        session: RebootableSession,
         *,
         timeout_s: float,
         cancellation: CancellationCheck | None = None,
@@ -100,7 +100,7 @@ class RebootService:
         except _REBOOT_DROP_EXCEPTIONS:
             # 连接中断是重启的预期表现，不视为失败；判断权交给重连等待。
             dropped = True
-        progress_logger(str(getattr(session, "ip", "-")), "reboot").info(
+        progress_logger(session.ip, "reboot").info(
             "reboot command sent (connection_dropped=%s); waiting up to %.0fs for reconnect",
             dropped,
             timeout_s,

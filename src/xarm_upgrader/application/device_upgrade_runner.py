@@ -40,16 +40,15 @@ from xarm_upgrader.domain.models.upgrade import (
     UpgradePlan,
 )
 from xarm_upgrader.domain.policies.ordering import UPGRADE_ORDER
-from xarm_upgrader.domain.ports import DeviceSession
+from xarm_upgrader.domain.ports import DeviceSession, ModuleInstaller
 from xarm_upgrader.infrastructure.logging import DeviceLoggerAdapter, progress_logger
-from xarm_upgrader.upgrades.base import BaseUpgrader
 
 
 class DeviceUpgradeRunner:
     """Runs enabled modules in the fixed order, one at a time."""
 
-    def __init__(self, upgraders: Iterable[BaseUpgrader]) -> None:
-        by_item: dict[UpgradeItemType, BaseUpgrader] = {}
+    def __init__(self, upgraders: Iterable[ModuleInstaller]) -> None:
+        by_item: dict[UpgradeItemType, ModuleInstaller] = {}
         for upgrader in upgraders:
             if upgrader.item in by_item:
                 raise ValueError(f"duplicate upgrader for {upgrader.item.value}")
@@ -260,7 +259,7 @@ class DeviceUpgradeRunner:
             )
         return tuple(steps)
 
-    def _upgrader_for(self, item: UpgradeItemType) -> BaseUpgrader:
+    def _upgrader_for(self, item: UpgradeItemType) -> ModuleInstaller:
         for upgrader in self._upgraders:
             if upgrader.item is item:
                 return upgrader

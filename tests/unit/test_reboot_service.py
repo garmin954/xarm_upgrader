@@ -37,6 +37,7 @@ class FakeSession:
         wait_duration_s: float = 0.0,
         clock: FakeClock | None = None,
     ) -> None:
+        self.ip = "192.168.1.76"
         self.reboot_calls = 0
         self.wait_calls: list[float] = []
         self._reboot_error = reboot_error

@@ -4,16 +4,14 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
+from xarm_upgrader.application.failure_policy import (
+    FailurePhase,
+    device_state_for_failure,
+)
 from xarm_upgrader.config.models import AppConfig
 from xarm_upgrader.domain.enums.errors import ErrorCode
 from xarm_upgrader.domain.enums.states import DeviceState, ModuleState
-from xarm_upgrader.domain.exceptions import (
-    ConnectionError as DeviceConnectionError,
-)
-from xarm_upgrader.domain.exceptions import (
-    UpgradeCancelled,
-    UpgradeError,
-)
+from xarm_upgrader.domain.exceptions import UpgradeAbort
 from xarm_upgrader.domain.models.results import (
     BatchResult,
     DeviceUpgradeResult,
@@ -49,51 +47,24 @@ class ResultService:
             finished_at=utcnow(),
         )
 
-    def failed_device(
+    def failure_device(
         self,
         ip: str,
-        error: UpgradeError,
+        error: UpgradeAbort,
         *,
+        phase: FailurePhase,
         modules: tuple[ModuleResult, ...] = (),
         started_at: datetime | None = None,
     ) -> DeviceUpgradeResult:
-        return self.device(
-            ip,
-            DeviceState.FAILED,
-            modules=modules,
-            error_code=error.code,
-            message=str(error),
-            started_at=started_at,
-        )
+        """把一次预期中止统一映射成设备结果。
 
-    def stopped_device(
-        self,
-        ip: str,
-        error: UpgradeError,
-        *,
-        modules: tuple[ModuleResult, ...] = (),
-        started_at: datetime | None = None,
-    ) -> DeviceUpgradeResult:
+        状态由 ``device_state_for_failure`` 按阶段决定；取消永远优先，
+        因此调用方不需要关心 ``UpgradeCancelled`` 与 ``UpgradeError``
+        的捕获顺序。
+        """
         return self.device(
             ip,
-            DeviceState.STOPPED,
-            modules=modules,
-            error_code=error.code,
-            message=str(error),
-            started_at=started_at,
-        )
-
-    def blocked_device(
-        self,
-        ip: str,
-        error: UpgradeError,
-        *,
-        modules: tuple[ModuleResult, ...] = (),
-        started_at: datetime | None = None,
-    ) -> DeviceUpgradeResult:
-        return self.device(
-            ip,
-            DeviceState.BLOCKED,
+            device_state_for_failure(error, phase),
             modules=modules,
             error_code=error.code,
             message=str(error),
@@ -152,25 +123,6 @@ class ResultService:
             for item in config.common.enabled_items
         )
 
-    def device_for_error(
-        self,
-        ip: str,
-        error: UpgradeError,
-        *,
-        modules: tuple[ModuleResult, ...] = (),
-        started_at: datetime | None = None,
-    ) -> DeviceUpgradeResult:
-        """把设备外层的异常映射成设备状态。
-
-        连接失败说明设备不可达（``FAILED``）；其余前置校验类错误说明设备
-        被阻断（``BLOCKED``）；取消单独记为 ``STOPPED``。
-        """
-        if is_cancellation(error):
-            return self.stopped_device(ip, error, modules=modules, started_at=started_at)
-        if isinstance(error, DeviceConnectionError):
-            return self.failed_device(ip, error, modules=modules, started_at=started_at)
-        return self.blocked_device(ip, error, modules=modules, started_at=started_at)
-
     def batch(
         self,
         devices: tuple[DeviceUpgradeResult, ...],
@@ -187,8 +139,3 @@ class ResultService:
             warnings=warnings,
             cancelled=cancelled,
         )
-
-
-def is_cancellation(error: UpgradeError) -> bool:
-    """Typed check used to choose STOPPED instead of FAILED."""
-    return isinstance(error, UpgradeCancelled)

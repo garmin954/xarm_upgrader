@@ -34,19 +34,24 @@
 
 ## 4. 错误处理
 
-定义统一异常基类 `UpgradeError`，至少区分：
-- `ConfigurationError`
-- `ResourceValidationError`
-- `ConnectionError`
-- `DeviceIdentityError`
-- `VersionPolicyError`
-- `PackageResolutionError`
-- `RemoteCommandError`
-- `TransferError`
-- `FlashProtocolError`
-- `VerificationError`
-- `DeviceBusyError`
-- `UpgradeCancelled`
+预期终止以 `UpgradeAbort` 为共同基类，分成两个**互不继承**的分支：
+
+- `UpgradeError`：设备或环境失败，至少区分：
+  - `ConfigurationError`
+  - `ResourceValidationError`
+  - `ConnectionError`
+  - `DeviceIdentityError`
+  - `VersionPolicyError`
+  - `PackageResolutionError`
+  - `RemoteCommandError`
+  - `TransferError`
+  - `FlashProtocolError`
+  - `VerificationError`
+  - `DeviceBusyError`
+- `UpgradeCancelled`：操作员在安全边界取消，**不是** `UpgradeError`。
+
+取消与失败刻意做成兄弟类：任何 `except UpgradeError` 都不会按捕获顺序把
+Ctrl+C 误判为设备失败。需要同时处理两者时捕获 `UpgradeAbort`。
 
 异常应携带稳定错误码、阶段、可读说明和可选原始异常。不要用异常文本作为程序分支条件。
 

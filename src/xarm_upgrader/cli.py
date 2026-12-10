@@ -20,7 +20,7 @@ from xarm_upgrader.config.loader import (
 )
 from xarm_upgrader.config.models import AppConfig
 from xarm_upgrader.domain.enums.states import DeviceState, ModuleState
-from xarm_upgrader.domain.exceptions import UpgradeError
+from xarm_upgrader.domain.exceptions import UpgradeAbort
 from xarm_upgrader.domain.models.results import (
     BatchResult,
     DeviceUpgradeResult,
@@ -125,7 +125,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
         _print_result(result)
         return int(exit_code_for_batch(result))
-    except UpgradeError as exc:
+    except UpgradeAbort as exc:
         print(f"error: [{exc.code.value}] {exc}", file=sys.stderr)
         return int(exit_code_for_error(exc))
 

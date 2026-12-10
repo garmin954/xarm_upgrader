@@ -9,8 +9,18 @@ from __future__ import annotations
 from xarm_upgrader.domain.enums.errors import ErrorCode
 
 
-class UpgradeError(Exception):
-    """Base class for every expected tool failure.
+class UpgradeAbort(Exception):
+    """一次预期中止：设备/环境失败，或操作员取消。
+
+    这里刻意把两类结果做成**兄弟**类，而不是让 ``UpgradeCancelled`` 继承
+    ``UpgradeError``：
+
+    * ``UpgradeError``：确实出了问题，设备或批次应记为失败；
+    * ``UpgradeCancelled``：操作员在安全边界要求停止，不是设备故障。
+
+    若取消属于 ``UpgradeError``，任何 ``except UpgradeError`` 都可能按捕获
+    顺序把 Ctrl+C 误判为设备失败。分开后，只有显式捕获
+    ``UpgradeCancelled``（或 ``UpgradeAbort``）的处理路径才会接收取消。
 
     ``code`` 默认是类属性，但允许实例覆盖：``ModuleInstallError`` 需要保留
     底层模块的真实错误码（见该类说明）。因此这里不声明为 ``ClassVar``。
@@ -34,6 +44,10 @@ class UpgradeError(Exception):
         if self.stage:
             return f"{self.message} (stage: {self.stage})"
         return self.message
+
+
+class UpgradeError(UpgradeAbort):
+    """Base class for every expected tool failure."""
 
 
 class ConfigurationError(UpgradeError):
@@ -153,8 +167,12 @@ class StateTransitionError(UpgradeError):
     code = ErrorCode.STATE_TRANSITION_INVALID
 
 
-class UpgradeCancelled(UpgradeError):
-    """The operator cancelled the batch at a safe boundary."""
+class UpgradeCancelled(UpgradeAbort):
+    """操作员在安全边界取消了批次。
+
+    这不是设备失败：``ResultService`` 必须把它映射为 ``STOPPED``，而不是
+    ``FAILED``。与 ``UpgradeError`` 是兄弟类，原因见 ``UpgradeAbort``。
+    """
 
     code = ErrorCode.UPGRADE_CANCELLED
 

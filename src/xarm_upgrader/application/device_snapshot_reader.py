@@ -30,7 +30,7 @@ from xarm_upgrader.domain.policies.identity import (
     SUPPORTED_UPGRADE_ARM_MODELS,
     ensure_upgrade_supported,
 )
-from xarm_upgrader.domain.ports import DeviceSession, VerificationOutputControl
+from xarm_upgrader.domain.ports import PreflightSession, VerificationOutputControl
 from xarm_upgrader.infrastructure.logging import progress_logger
 
 
@@ -50,7 +50,7 @@ class DeviceSnapshotReader:
         self._co0_timeout_s = co0_timeout_s
         self._co0_poll_s = co0_poll_s
 
-    def read(self, session: DeviceSession, config: AppConfig) -> DeviceSnapshot:
+    def read(self, session: PreflightSession, config: AppConfig) -> DeviceSnapshot:
         """连接设备，按固定顺序读取身份与六类版本。
 
         顺序（任一失败立即抛异常，不继续）：
@@ -66,7 +66,7 @@ class DeviceSnapshotReader:
         设备锁不在这里获取：锁保护的是写操作阶段，锁只在计划构建成功、
         准备进入写操作之前才获取。
         """
-        device_log = progress_logger(str(getattr(session, "ip", "-")))
+        device_log = progress_logger(session.ip)
         device_log.info("connect: opening the device session")
         session.connect(timeout_s=config.common.connect_timeout_s)
         device_log.info("connect: session established")
@@ -156,13 +156,13 @@ class DeviceSnapshotReader:
 
     def _preflight_output(
         self,
-        session: DeviceSession,
+        session: PreflightSession,
         config: AppConfig,
     ) -> VerificationOutputControl | None:
         """按配置返回 CO0 控制对象；默认关闭时不触碰任何输出。"""
         if not config.common.preflight_co0:
             return None
-        control = getattr(session, "verification_output", None)
+        control = session.verification_output
         if control is None:
             raise ConfigurationError(
                 "common.preflight_co0 is enabled but the device session does not "

@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from xarm_upgrader.config.models import AppConfig
 from xarm_upgrader.domain.enums.modules import UpgradeItemType
 from xarm_upgrader.domain.enums.states import ModuleState
-from xarm_upgrader.domain.exceptions import UpgradeError
+from xarm_upgrader.domain.exceptions import UpgradeAbort
 from xarm_upgrader.domain.models.device import DeviceInfo, DeviceVersions
 from xarm_upgrader.domain.models.upgrade import InstallReport
 
@@ -55,7 +55,7 @@ class DeviceUpgradeRun:
     """
 
     modules: tuple[ModuleRun, ...]
-    failure: UpgradeError | None = None
+    failure: UpgradeAbort | None = None
 
     @property
     def succeeded(self) -> bool:

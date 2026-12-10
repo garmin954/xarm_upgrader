@@ -1,8 +1,8 @@
 """每台设备一个会话的创建入口。
 
 ``PendingDeviceFactory`` 保留为"明确未实现"的占位（Phase 1 骨架的默认值），
-``XArmControllerFactory`` 是真实实现。两者都满足 ``DeviceFactory`` 协议，API
-只需要换一个对象，不必改调用方。
+``XArmControllerFactory`` 是真实实现。两者都满足
+``application.ports.DeviceFactory`` 协议，API 只需要换一个对象，不必改调用方。
 
 工厂**不打开连接**：``open()`` 只构造会话对象，``connect()`` 由编排层调用。
 这样「构造会话」与「占用 SSH/SDK 连接」的时机分开，测试可以只检查工厂
@@ -18,7 +18,6 @@ import os
 import socket
 import uuid
 from collections.abc import Callable
-from typing import Protocol
 
 from xarm_upgrader.config.models import AppConfig
 from xarm_upgrader.devices.xarm_controller.session import (
@@ -28,12 +27,6 @@ from xarm_upgrader.devices.xarm_controller.session import (
 )
 from xarm_upgrader.domain.exceptions import UpgradeNotImplementedError
 from xarm_upgrader.domain.ports import DeviceSession
-
-
-class DeviceFactory(Protocol):
-    """Create a disconnected session for one IP."""
-
-    def open(self, ip: str, *, config: AppConfig) -> DeviceSession: ...
 
 
 class PendingDeviceFactory:
@@ -111,7 +104,6 @@ def _default_transport_factory() -> object:
 
 
 __all__ = [
-    "DeviceFactory",
     "PendingDeviceFactory",
     "XArmControllerFactory",
     "default_client_id",

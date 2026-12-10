@@ -7,7 +7,7 @@ from enum import IntEnum
 from xarm_upgrader.domain.exceptions import (
     ConfigurationError,
     ResourceValidationError,
-    UpgradeError,
+    UpgradeAbort,
 )
 from xarm_upgrader.domain.models.results import BatchResult
 
@@ -20,8 +20,8 @@ class ExitCode(IntEnum):
     CONFIGURATION_ERROR = 2
 
 
-def exit_code_for_error(error: UpgradeError) -> ExitCode:
-    """Map a typed tool error to the documented process exit code."""
+def exit_code_for_error(error: UpgradeAbort) -> ExitCode:
+    """Map a typed tool error or cancellation to the documented exit code."""
     if isinstance(error, (ConfigurationError, ResourceValidationError)):
         return ExitCode.CONFIGURATION_ERROR
     return ExitCode.FAILURE

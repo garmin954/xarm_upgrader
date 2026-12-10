@@ -9,7 +9,12 @@ from __future__ import annotations
 import pytest
 
 from xarm_upgrader.application.co0_version_window import Co0VersionWindow
-from xarm_upgrader.domain.exceptions import DeviceReadError, UpgradeError, VerificationError
+from xarm_upgrader.domain.exceptions import (
+    DeviceReadError,
+    UpgradeCancelled,
+    UpgradeError,
+    VerificationError,
+)
 from xarm_upgrader.domain.models.device import AxisVersion, DeviceVersions
 from xarm_upgrader.domain.models.version import Version
 
@@ -211,4 +216,29 @@ def test_non_upgrade_exception_propagates_and_restores() -> None:
     ):
         window.read()
 
+    assert output.calls == ["set_high", "restore"]
+
+
+def test_cancellation_is_not_retried_and_restores() -> None:
+    """取消不是版本读取错误：不得在 CO0 窗口内重试到超时。"""
+    clock = FakeClock()
+    output = FakeOutput()
+
+    def read() -> DeviceVersions:
+        raise UpgradeCancelled("operator pressed Ctrl+C", stage="verification")
+
+    with (
+        pytest.raises(UpgradeCancelled),
+        Co0VersionWindow(
+            read,
+            output,
+            clock=clock,
+            sleep=clock.sleep,
+            timeout_s=30.0,
+            poll_s=0.5,
+        ) as window,
+    ):
+        window.read()
+
+    assert clock.sleeps == []
     assert output.calls == ["set_high", "restore"]

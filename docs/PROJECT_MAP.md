@@ -44,7 +44,7 @@ flowchart TB
     subgraph DOMAIN["领域层 Domain（不依赖第三方 I/O）"]
         MODELS["模型<br/>DeviceInfo / Version / UpgradePlan<br/>UpgradeItem / UpgradeResult"]
         POLICY["策略<br/>identity / architecture<br/>version_policy / ordering / states / boot"]
-        ENUMS["枚举与异常<br/>DeviceState / ModuleState<br/>UpgradeError"]
+        ENUMS["枚举与异常<br/>DeviceState / ModuleState<br/>UpgradeAbort（错误 / 取消）"]
     end
 
     subgraph DEVICE["设备与升级模块层"]

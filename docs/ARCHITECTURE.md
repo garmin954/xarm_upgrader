@@ -138,6 +138,12 @@ UPGRADE_ORDER = (
 - Domain 不得导入 Application、Infrastructure 或第三方 I/O 库。
 - Upgrade 模块通过接口使用设备端能力，不得直接散落 SSH 命令。
 - Application 负责流程，不实现私有协议细节。
+- 设备能力通过 `domain/ports.py` 的窄协议组合；预检、复检、重启分别依赖
+  `PreflightSession`、`VersionReadSession`、`RebootableSession`，不要求完整会话。
+- 预期中止（`UpgradeError` 或 `UpgradeCancelled`）统一由
+  `application/failure_policy.py` 的 `device_state_for_failure()` 映射为设备
+  状态。取消优先，任何阶段都映射为 `STOPPED`；调用方不按 `except` 顺序
+  判断结果。
 - Infrastructure 实现接口，不决定业务升级顺序。
 - CLI/API 不得绕过 `UpgradeOrchestrator` 直接调用某个升级器。
 

@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 from xarm_upgrader.application.cancellation_service import CancellationToken
+from xarm_upgrader.application.failure_policy import FailurePhase, is_cancellation
 from xarm_upgrader.application.models import BatchRequest
+from xarm_upgrader.application.ports import DeviceFactory
 from xarm_upgrader.application.result_service import ResultService, utcnow
 from xarm_upgrader.application.upgrade_orchestrator import UpgradeOrchestrator
-from xarm_upgrader.devices.device_factory import DeviceFactory
 from xarm_upgrader.domain.cancellation import CancellationCheck
 from xarm_upgrader.domain.enums.states import DeviceState, ModuleState
-from xarm_upgrader.domain.exceptions import UpgradeCancelled, UpgradeError
+from xarm_upgrader.domain.exceptions import UpgradeAbort
 from xarm_upgrader.domain.models.results import BatchResult, DeviceUpgradeResult
 from xarm_upgrader.domain.ports import DeviceSession
 from xarm_upgrader.infrastructure.logging import DeviceLoggerAdapter, progress_logger
@@ -89,25 +90,27 @@ class BatchManager:
                 session = self._factory.open(ip, config=request.config)
                 # 单设备完整流程：预检→计划→锁→模块→重启→复检→清理。
                 # 预期错误已在 orchestrator 内转成 DeviceUpgradeResult；这里
-                # 主要兜底工厂构造阶段逃逸出来的 UpgradeError。
+                # 主要兜底工厂构造阶段逃逸出来的 UpgradeAbort。
                 result = self._orchestrator.upgrade_device(session, request, cancellation=token)
-            except UpgradeCancelled as exc:
+            except UpgradeAbort as exc:
                 # 取消不是设备故障：当前设备记 STOPPED，并阻止后续 IP 启动。
+                # 其余错误只影响当前设备，记录后继续下一台；批次退出码会
+                # 体现本次失败。状态映射统一交给 ResultService。
+                cancelled = is_cancellation(exc)
                 modules = self._results.unplanned_modules(
                     request.config,
-                    message="not planned: cancelled before device setup",
+                    message=(
+                        "not planned: cancelled before device setup"
+                        if cancelled
+                        else "not planned: device setup failed"
+                    ),
                 )
-                result = self._results.stopped_device(ip, exc, modules=modules, started_at=started)
-                cancelled = True
-            except UpgradeError as exc:
-                # 连接/身份/版本/包/锁等失败：只影响当前设备。记录结果后
-                # 继续下一台；批次退出码会体现本次失败。
-                modules = self._results.unplanned_modules(
-                    request.config,
-                    message="not planned: device setup failed",
-                )
-                result = self._results.device_for_error(
-                    ip, exc, modules=modules, started_at=started
+                result = self._results.failure_device(
+                    ip,
+                    exc,
+                    phase=FailurePhase.DEVICE_SETUP,
+                    modules=modules,
+                    started_at=started,
                 )
             finally:
                 # 无论成功、失败还是取消，都必须关闭会话并释放设备锁。
@@ -200,11 +203,11 @@ def _log_device_result(
     )
 
 
-def _close_quietly(session: DeviceSession) -> UpgradeError | None:
+def _close_quietly(session: DeviceSession) -> UpgradeAbort | None:
     """关闭会话；锁释放失败作为警告返回，不让它掩盖设备结果。"""
     try:
         session.close()
-    except UpgradeError as exc:
+    except UpgradeAbort as exc:
         return exc
     return None
 

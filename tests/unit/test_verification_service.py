@@ -14,7 +14,11 @@ from xarm_upgrader.domain.enums.device import Architecture, ArmModel, Controller
 from xarm_upgrader.domain.enums.errors import ErrorCode
 from xarm_upgrader.domain.enums.modules import UpgradeItemType
 from xarm_upgrader.domain.enums.states import ModuleState
-from xarm_upgrader.domain.exceptions import DeviceReadError, VerificationError
+from xarm_upgrader.domain.exceptions import (
+    DeviceReadError,
+    UpgradeCancelled,
+    VerificationError,
+)
 from xarm_upgrader.domain.models.device import AxisVersion, DeviceInfo, DeviceVersions
 from xarm_upgrader.domain.models.upgrade import UpgradeItem, UpgradePlan
 from xarm_upgrader.domain.models.version import Version
@@ -490,6 +494,23 @@ def test_co0_not_used_when_plan_has_no_servo_or_end_io() -> None:
     with pytest.raises(DeviceReadError):
         VerificationService(clock=clock, sleep=clock.sleep).verify(
             session, plan, output_control=control
+        )
+
+    assert control.calls == []
+
+
+def test_cancellation_during_first_read_does_not_open_co0() -> None:
+    """取消不是版本读取失败：不得为了重试而临时改动 CO0。"""
+    clock = FakeClock()
+    control = FakeOutputControl()
+
+    class CancellingSession(FakeSession):
+        def read_versions(self) -> DeviceVersions:
+            raise UpgradeCancelled("operator pressed Ctrl+C", stage="verification")
+
+    with pytest.raises(UpgradeCancelled):
+        VerificationService(clock=clock, sleep=clock.sleep).verify(
+            CancellingSession(_target_versions()), _servo_plan(), output_control=control
         )
 
     assert control.calls == []

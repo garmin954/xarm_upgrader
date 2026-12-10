@@ -1,5 +1,79 @@
 # CHANGELOG
 
+## v1.95 — 2026-12-10
+
+主题：统一“失败/取消 → 设备结果”的映射。
+
+### 变更
+
+- `domain/exceptions.py`：新增公共基类 `UpgradeAbort`；`UpgradeError` 与
+  `UpgradeCancelled` 改为**互不继承**的兄弟类。取消不再可能被
+  `except UpgradeError` 按捕获顺序误判为设备失败，也不会在 CO0 版本窗口
+  或复检的 `UpgradeError` 重试路径中被反复重试。
+- 新增 `application/failure_policy.py`：`FailurePhase` 与
+  `device_state_for_failure()`，按设备生命周期阶段映射状态；取消永远优先
+  映射为 `STOPPED`。
+- `application/result_service.py`：新增 `failure_device()` 作为唯一映射入口；
+  移除 `failed_device` / `stopped_device` / `blocked_device` /
+  `device_for_error`。
+- `UpgradeOrchestrator` 与 `BatchManager` 改用同一入口，删除成对的
+  `except UpgradeCancelled` / `except UpgradeError`。锁或模块阶段中止时会
+  补齐计划中的未执行模块（`PENDING` / `SKIPPED`）。
+- `DeviceUpgradeRun.failure`、`exit_code_for_error()` 与 CLI 顶层捕获改为
+  `UpgradeAbort`。
+
+### 兼容性
+
+- `UpgradeCancelled` 不再是 `UpgradeError` 子类。捕获取消请用
+  `UpgradeCancelled`，需要同时处理失败与取消时用 `UpgradeAbort`；
+  `UpgradeError` 仍只表示真实失败。
+- 复检期间取消映射为 `STOPPED`，并保留已执行的模块结果；复检通过后的
+  清理期间取消只记批次/设备警告，设备仍为 `SUCCESS`。
+
+### 验证
+
+```text
+ruff check / format --check   通过
+mypy src                      通过（102 source files）
+pytest                        1109 passed（Git Bash 环境）
+```
+
+## v1.94 — 2026-12-10
+
+主题：收窄并集中端口。
+
+### 变更
+
+- `domain/ports.py`：`DeviceSession` 拆成 `DeviceConnection`、
+  `DeviceIdentityReader`、`DeviceVersionReader`、`MotorStateReader`、
+  `DeviceRemoteOperations`、`DeviceRebootControl`、`UpgradeLockOwner`、
+  `VerificationOutputProvider`；`DeviceSession` 仍组合全部能力，并新增
+  `PreflightSession`、`VersionReadSession`、`RebootableSession` 供窄依赖使用。
+- `verification_output` 进入协议：`DeviceSnapshotReader` 与
+  `UpgradeOrchestrator` 不再用 `getattr` 探测，可直接访问类型化属性。
+- 新增 `ModuleInstaller` 协议；`DeviceUpgradeRunner` 从依赖
+  `upgrades.base.BaseUpgrader` 改为依赖 Domain 端口。
+- 新增 `application/ports.py::DeviceFactory`；`BatchManager`、`api.py` 与硬件
+  脚本改从 Application 端口导入。`devices/device_factory.py` 只保留具体工厂。
+- `DeviceSnapshotReader`、`VerificationService`、`RebootService` 改为依赖
+  `PreflightSession` / `VersionReadSession` / `RebootableSession`，并直接使用
+  `session.ip`。
+- 测试 fake 补齐 `ip` / `verification_output`。
+
+### 兼容性
+
+- `devices.device_factory.DeviceFactory` 已移除；类型/协议改从
+  `xarm_upgrader.application.ports` 导入。运行时工厂类
+  `XArmControllerFactory` / `PendingDeviceFactory` 不变。
+
+### 验证
+
+```text
+ruff check / format --check   通过
+mypy src                      通过（101 source files）
+pytest                        1089 passed（Git Bash 环境）
+```
+
 ## v1.93 — 2026-12-10
 
 主题：把架构识别与支持范围策略移回 Domain。

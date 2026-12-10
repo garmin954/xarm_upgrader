@@ -102,6 +102,7 @@ class FakeSession:
         self.ip = IP
         self.calls: list[str] = []
         self._lock_error = lock_error
+        self.verification_output: object | None = None
 
     def acquire_upgrade_lock(self) -> None:
         self.calls.append("acquire_upgrade_lock")
@@ -334,6 +335,30 @@ def test_cleanup_failure_does_not_fail_a_verified_device(config_file: Path) -> N
     assert "cleanup" in (result.message or "")
 
 
+def test_cancellation_during_cleanup_keeps_the_verified_device_successful(
+    config_file: Path,
+) -> None:
+    """复检已通过；此时取消只影响清理，不能把设备改成 STOPPED。"""
+    orchestrator, _, _, _, _ = _orchestrator(
+        runner=FakeRunner(
+            DeviceUpgradeRun(
+                modules=(
+                    ModuleRun(item=UpgradeItemType.FIRMWARE, state=ModuleState.INSTALLED),
+                    ModuleRun(item=UpgradeItemType.SAFE, state=ModuleState.INSTALLED),
+                )
+            ),
+            cleanup_error=UpgradeCancelled("operator pressed Ctrl+C", stage="cleanup"),
+        )
+    )
+
+    result = orchestrator.upgrade_device(
+        FakeSession(), _request(config_file), cancellation=RecordingCancellation()
+    )
+
+    assert result.state is DeviceState.SUCCESS
+    assert "cleanup" in (result.message or "")
+
+
 def test_failed_cleanup_step_is_reported_as_a_warning(config_file: Path) -> None:
     orchestrator, _, _, _, _ = _orchestrator(
         runner=FakeRunner(
@@ -506,6 +531,37 @@ def test_cancellation_before_reboot_stops_without_reboot(config_file: Path) -> N
     )
 
     assert result.state is DeviceState.STOPPED
+
+
+def test_cancellation_during_verification_stops_and_preserves_module_results(
+    config_file: Path,
+) -> None:
+    """复检期间取消同样不是设备失败，且已安装的模块明细必须保留。"""
+
+    class CancellingVerification:
+        def verify(
+            self,
+            session: Any,
+            plan: Any,
+            *,
+            output_control: Any = None,
+        ) -> tuple[ModuleResult, ...]:
+            del session, plan, output_control
+            raise UpgradeCancelled("operator pressed Ctrl+C", stage="verification")
+
+    orchestrator, _, _, _, _ = _orchestrator()
+    orchestrator._verification = CancellingVerification()  # type: ignore[assignment]
+
+    result = orchestrator.upgrade_device(
+        FakeSession(), _request(config_file), cancellation=RecordingCancellation()
+    )
+
+    assert result.state is DeviceState.STOPPED
+    assert [module.item for module in result.modules] == [
+        UpgradeItemType.FIRMWARE,
+        UpgradeItemType.SAFE,
+    ]
+    assert all(module.state is ModuleState.INSTALLED for module in result.modules)
 
 
 def test_reboot_not_ready_fails(config_file: Path) -> None:

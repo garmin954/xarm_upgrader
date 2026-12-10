@@ -1,9 +1,9 @@
 """Public Python API.
 
 Library callers receive a structured result and must handle typed
-``UpgradeError`` exceptions. The API does not configure global logging; the CLI
-does that. In Phase 1 the batch manager deliberately stops before any device
-connection and raises ``UpgradeNotImplementedError``.
+``UpgradeError`` / ``UpgradeCancelled`` exceptions (both derive from
+``UpgradeAbort``). The API does not configure global logging; the CLI does
+that.
 """
 
 from __future__ import annotations
@@ -14,6 +14,7 @@ from pathlib import Path
 from xarm_upgrader.application.batch_manager import BatchManager
 from xarm_upgrader.application.device_upgrade_runner import DeviceUpgradeRunner
 from xarm_upgrader.application.models import BatchRequest
+from xarm_upgrader.application.ports import DeviceFactory
 from xarm_upgrader.application.preflight_service import PreflightService
 from xarm_upgrader.application.reboot_service import RebootService
 from xarm_upgrader.application.result_service import ResultService
@@ -22,7 +23,7 @@ from xarm_upgrader.application.verification_service import VerificationService
 from xarm_upgrader.config.ips import select_target_ips
 from xarm_upgrader.config.loader import DEFAULT_CONFIG_PATH, load_config
 from xarm_upgrader.config.models import AppConfig
-from xarm_upgrader.devices.device_factory import DeviceFactory, XArmControllerFactory
+from xarm_upgrader.devices.device_factory import XArmControllerFactory
 from xarm_upgrader.domain.cancellation import CancellationCheck
 from xarm_upgrader.domain.exceptions import ConfigurationError
 from xarm_upgrader.domain.models.results import BatchResult

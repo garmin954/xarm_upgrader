@@ -27,6 +27,7 @@ PENDING -> PREFLIGHT -> READY -> UPGRADING -> REBOOTING -> VERIFYING -> SUCCESS
 from __future__ import annotations
 
 from xarm_upgrader.application.device_upgrade_runner import DeviceUpgradeRunner
+from xarm_upgrader.application.failure_policy import FailurePhase, is_cancellation
 from xarm_upgrader.application.models import BatchRequest, DeviceUpgradeRun, ModuleRun
 from xarm_upgrader.application.preflight_service import PreflightService
 from xarm_upgrader.application.reboot_service import RebootService
@@ -38,9 +39,8 @@ from xarm_upgrader.domain.exceptions import (
     ConnectionError as DeviceConnectionError,
 )
 from xarm_upgrader.domain.exceptions import (
-    DeviceBusyError,
+    UpgradeAbort,
     UpgradeCancelled,
-    UpgradeError,
     VerificationError,
 )
 from xarm_upgrader.domain.models.results import DeviceUpgradeResult, ModuleResult
@@ -82,20 +82,23 @@ class UpgradeOrchestrator:
         try:
             device_log.info("preflight: connecting and reading identity/versions")
             plan = self._preflight.build_plan(session, request)
-        except UpgradeCancelled as exc:
-            device_log.warning("preflight cancelled: %s", exc)
+        except UpgradeAbort as exc:
+            _log_abort(device_log, "preflight", exc)
             modules = self._results.unplanned_modules(
                 request.config,
-                message="not planned: preflight cancelled",
+                message=(
+                    "not planned: preflight cancelled"
+                    if is_cancellation(exc)
+                    else "not planned: preflight failed"
+                ),
             )
-            return self._results.stopped_device(ip, exc, modules=modules, started_at=started)
-        except UpgradeError as exc:
-            device_log.error("preflight blocked [%s]: %s", exc.code.value, exc)
-            modules = self._results.unplanned_modules(
-                request.config,
-                message="not planned: preflight failed",
+            return self._results.failure_device(
+                ip,
+                exc,
+                phase=FailurePhase.PREFLIGHT,
+                modules=modules,
+                started_at=started,
             )
-            return self._results.device_for_error(ip, exc, modules=modules, started_at=started)
 
         _log_plan(device_log, plan)
         if not plan.requires_reboot:
@@ -109,36 +112,50 @@ class UpgradeOrchestrator:
             cancellation.raise_if_cancelled("lock")
         except UpgradeCancelled as exc:
             device_log.warning("cancellation requested before the device lock; no write performed")
-            return self._results.stopped_device(ip, exc, started_at=started)
+            return self._results.failure_device(
+                ip,
+                exc,
+                phase=FailurePhase.LOCK,
+                modules=_not_started_modules(plan),
+                started_at=started,
+            )
 
         try:
             device_log.info("lock: acquiring the device upgrade lock")
             session.acquire_upgrade_lock()
-        except DeviceBusyError as exc:
-            device_log.error("lock: device is busy: %s", exc)
-            return self._results.blocked_device(ip, exc, started_at=started)
-        except UpgradeError as exc:
-            device_log.error("lock: acquisition failed: %s", exc)
-            return self._results.failed_device(ip, exc, started_at=started)
+        except UpgradeAbort as exc:
+            _log_abort(device_log, "lock", exc)
+            return self._results.failure_device(
+                ip,
+                exc,
+                phase=FailurePhase.LOCK,
+                modules=_not_started_modules(plan),
+                started_at=started,
+            )
         device_log.info("lock: acquired")
 
         try:
             run = self._runner.run(session, request, plan, cancellation=cancellation)
-        except UpgradeCancelled as exc:
-            device_log.warning("modules cancelled: %s", exc)
-            return self._results.stopped_device(ip, exc, started_at=started)
-        except UpgradeError as exc:
-            device_log.error("module execution failed: %s", exc)
-            return self._results.failed_device(ip, exc, started_at=started)
+        except UpgradeAbort as exc:
+            _log_abort(device_log, "modules", exc)
+            return self._results.failure_device(
+                ip,
+                exc,
+                phase=FailurePhase.MODULES,
+                modules=_not_started_modules(plan),
+                started_at=started,
+            )
 
         modules = _run_modules(plan, run)
         if run.failure is not None:
-            if isinstance(run.failure, UpgradeCancelled):
-                device_log.warning("modules cancelled; the controller will not be rebooted")
-                return self._results.stopped_device(
-                    ip, run.failure, modules=modules, started_at=started
-                )
-            return self._results.failed_device(ip, run.failure, modules=modules, started_at=started)
+            _log_abort(device_log, "modules", run.failure)
+            return self._results.failure_device(
+                ip,
+                run.failure,
+                phase=FailurePhase.MODULES,
+                modules=modules,
+                started_at=started,
+            )
 
         try:
             device_log.info(
@@ -151,24 +168,28 @@ class UpgradeOrchestrator:
                 timeout_s=request.config.common.reboot_wait_s,
                 cancellation=cancellation,
             )
-        except UpgradeCancelled as exc:
-            device_log.warning("cancellation requested before the reboot; no reboot performed")
-            return self._results.stopped_device(ip, exc, modules=modules, started_at=started)
-        except UpgradeError as exc:
-            device_log.error("reboot failed: %s", exc)
-            return self._results.failed_device(ip, exc, modules=modules, started_at=started)
+        except UpgradeAbort as exc:
+            _log_abort(device_log, "reboot", exc)
+            return self._results.failure_device(
+                ip,
+                exc,
+                phase=FailurePhase.REBOOT,
+                modules=modules,
+                started_at=started,
+            )
         if not outcome.succeeded:
             device_log.error(
                 "reboot: the controller did not become ready after %.1fs: %s",
                 outcome.waited_s,
                 outcome.reason or "no detail",
             )
-            return self._results.failed_device(
+            return self._results.failure_device(
                 ip,
                 DeviceConnectionError(
                     outcome.reason or "the controller did not become reachable after reboot",
                     stage="reboot",
                 ),
+                phase=FailurePhase.REBOOT,
                 modules=modules,
                 started_at=started,
             )
@@ -177,18 +198,25 @@ class UpgradeOrchestrator:
         try:
             device_log.info("verification: re-reading all module versions")
             # 具体会话可提供 CO0 临时输出控制：重启后未使能时，置高 CO0 即可
-            # 读取 servo/end_io，无需使能电机。假会话没有该属性时保持原行为。
-            output_control = getattr(session, "verification_output", None)
+            # 读取 servo/end_io，无需使能电机。协议要求返回 None 表示不支持。
+            output_control = session.verification_output
             verified = self._verification.verify(
                 session,
                 plan,
                 output_control=output_control,
             )
-        except UpgradeError as exc:
-            # 复检失败时仍要保留已执行的模块结果；否则报告里只剩一个设备级
-            # 错误，无法判断烧写是否已经完成（2026-12-04 H18 实际踩坑）。
-            device_log.error("verification failed: %s", exc)
-            return self._results.failed_device(ip, exc, modules=modules, started_at=started)
+        except UpgradeAbort as exc:
+            # 复检失败（或复检期间取消）时仍要保留已执行的模块结果；否则
+            # 报告里只剩一个设备级错误，无法判断烧写是否已经完成
+            # （2026-12-04 H18 实际踩坑）。
+            _log_abort(device_log, "verification", exc)
+            return self._results.failure_device(
+                ip,
+                exc,
+                phase=FailurePhase.VERIFICATION,
+                modules=modules,
+                started_at=started,
+            )
 
         mismatched = [module for module in verified if module.state is ModuleState.FAILED]
         if mismatched:
@@ -197,9 +225,10 @@ class UpgradeOrchestrator:
                 len(mismatched),
                 ", ".join(module.item.value for module in mismatched),
             )
-            return self._results.failed_device(
+            return self._results.failure_device(
                 ip,
                 VerificationError(_verification_message(mismatched), stage="verification"),
+                phase=FailurePhase.VERIFICATION,
                 modules=verified,
                 started_at=started,
             )
@@ -231,8 +260,8 @@ class UpgradeOrchestrator:
             steps = self._runner.cleanup_after_verification(
                 session, request, plan, run, cancellation=cancellation
             )
-        except UpgradeError as exc:
-            warnings.append(f"post-verification cleanup failed: {exc}")
+        except UpgradeAbort as exc:
+            warnings.append(f"post-verification cleanup did not complete: {exc}")
             return warnings
         for step in steps:
             if not step.succeeded:
@@ -241,6 +270,38 @@ class UpgradeOrchestrator:
                     f"{step.message or 'no detail'}"
                 )
         return warnings
+
+
+def _log_abort(device_log: DeviceLoggerAdapter, stage: str, error: UpgradeAbort) -> None:
+    """取消记 WARNING，失败记 ERROR；设备状态由 ``ResultService`` 决定。"""
+    if is_cancellation(error):
+        device_log.warning("%s cancelled: %s", stage, error)
+    else:
+        device_log.error("%s failed [%s]: %s", stage, error.code.value, error)
+
+
+def _not_started_modules(plan: UpgradePlan) -> tuple[ModuleResult, ...]:
+    """计划已生成、但该阶段尚未执行时的模块明细。
+
+    计划里本来就要跳过的模块保持 ``SKIPPED``；需要安装但还没有开始的模块
+    记为 ``PENDING``，不能伪装成 ``SKIPPED`` 或 ``FAILED``。
+    """
+    return tuple(
+        ModuleResult(
+            item=planned.item,
+            state=(
+                ModuleState.SKIPPED if planned.state is ModuleState.SKIPPED else ModuleState.PENDING
+            ),
+            current_version=planned.current_version,
+            target_version=planned.target_version,
+            message=(
+                None
+                if planned.state is ModuleState.SKIPPED
+                else "not executed: the run stopped before this module started"
+            ),
+        )
+        for planned in plan.items
+    )
 
 
 def _log_plan(device_log: DeviceLoggerAdapter, plan: UpgradePlan) -> None:

@@ -32,10 +32,11 @@ import sys
 from typing import Any, Protocol
 
 from xarm_upgrader.application.models import BatchRequest
+from xarm_upgrader.application.ports import DeviceFactory
 from xarm_upgrader.application.preflight_service import PreflightService
 from xarm_upgrader.config.loader import load_config
 from xarm_upgrader.config.models import AppConfig
-from xarm_upgrader.devices.device_factory import DeviceFactory, XArmControllerFactory
+from xarm_upgrader.devices.device_factory import XArmControllerFactory
 from xarm_upgrader.domain.exceptions import ConfigurationError, UpgradeError
 from xarm_upgrader.domain.models.upgrade import UpgradePlan
 from xarm_upgrader.domain.ports import DeviceSession

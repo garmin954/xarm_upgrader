@@ -29,7 +29,7 @@ from xarm_upgrader.domain.models.device import AxisVersion, DeviceVersions
 from xarm_upgrader.domain.models.results import ModuleResult
 from xarm_upgrader.domain.models.upgrade import UpgradeItem, UpgradePlan
 from xarm_upgrader.domain.policies.ordering import UPGRADE_ORDER
-from xarm_upgrader.domain.ports import DeviceSession, VerificationOutputControl
+from xarm_upgrader.domain.ports import VerificationOutputControl, VersionReadSession
 from xarm_upgrader.infrastructure.logging import DeviceLoggerAdapter, progress_logger
 
 
@@ -51,7 +51,7 @@ class VerificationService:
 
     def verify(
         self,
-        session: DeviceSession,
+        session: VersionReadSession,
         plan: UpgradePlan,
         *,
         output_control: VerificationOutputControl | None = None,
@@ -68,7 +68,7 @@ class VerificationService:
         重启后复检路径。
         """
         versions = self._read_versions_with_co0(session, plan, output_control)
-        ip = str(getattr(session, "ip", "-"))
+        ip = session.ip
         results: list[ModuleResult] = []
         for item in UPGRADE_ORDER:
             planned = _planned_item(plan, item)
@@ -82,7 +82,7 @@ class VerificationService:
 
     def _read_versions_with_co0(
         self,
-        session: DeviceSession,
+        session: VersionReadSession,
         plan: UpgradePlan,
         output_control: VerificationOutputControl | None,
     ) -> DeviceVersions:
@@ -93,7 +93,7 @@ class VerificationService:
             if not self._use_co0(plan, output_control):
                 raise
             assert output_control is not None  # _use_co0 已保证
-            ip = str(getattr(session, "ip", "-"))
+            ip = session.ip
             progress_logger(ip, "verification").info(
                 "version read failed; setting CO0 high and retrying without "
                 "enabling the arm (first error: %s)",
@@ -125,7 +125,7 @@ class VerificationService:
 
     def _read_versions(
         self,
-        session: DeviceSession,
+        session: VersionReadSession,
         plan: UpgradePlan,
     ) -> DeviceVersions:
         studio_enabled = any(planned.item is UpgradeItemType.STUDIO for planned in plan.items)

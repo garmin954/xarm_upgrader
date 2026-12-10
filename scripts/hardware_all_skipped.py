@@ -58,6 +58,7 @@ from xarm_upgrader.application.batch_manager import BatchManager
 from xarm_upgrader.application.cancellation_service import CancellationService
 from xarm_upgrader.application.device_upgrade_runner import DeviceUpgradeRunner
 from xarm_upgrader.application.models import BatchRequest
+from xarm_upgrader.application.ports import DeviceFactory
 from xarm_upgrader.application.preflight_service import PreflightService
 from xarm_upgrader.application.reboot_service import RebootService
 from xarm_upgrader.application.result_service import ResultService
@@ -65,7 +66,7 @@ from xarm_upgrader.application.upgrade_orchestrator import UpgradeOrchestrator
 from xarm_upgrader.application.verification_service import VerificationService
 from xarm_upgrader.config.loader import load_config
 from xarm_upgrader.config.models import AppConfig
-from xarm_upgrader.devices.device_factory import DeviceFactory, XArmControllerFactory
+from xarm_upgrader.devices.device_factory import XArmControllerFactory
 from xarm_upgrader.devices.lock import DEFAULT_LOCK_PATH
 from xarm_upgrader.domain.cancellation import CancellationCheck
 from xarm_upgrader.domain.enums.device import Architecture
@@ -145,6 +146,10 @@ class ReadOnlySession:
     @property
     def ip(self) -> str:
         return self._inner.ip
+
+    @property
+    def verification_output(self) -> Any:
+        return self._inner.verification_output
 
     def connect(self, timeout_s: float) -> None:
         self._inner.connect(timeout_s)
