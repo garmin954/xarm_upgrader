@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.support import RecordingProgressReporter
 from xarm_upgrader.domain.enums.device import Architecture, ArmModel, ControllerModel
 from xarm_upgrader.domain.enums.errors import ErrorCode
 from xarm_upgrader.domain.enums.modules import UpgradeItemType
@@ -239,17 +240,40 @@ def test_backup_failure_aborts_before_install(tmp_path: Path) -> None:
     assert _step_names(report)[-1] == "rollback"
 
 
-def test_stale_backup_refuses_without_writes(tmp_path: Path) -> None:
-    """上一轮备份存在时拒绝安装，且不产生任何上传或写命令。"""
+def test_stale_backup_does_not_block_install(tmp_path: Path) -> None:
+    """残留备份只记警告，不再返回 STUDIO_BACKUP_EXISTS 阻断安装。"""
     device = FakeDevice()
     device.backup_exists = True
+    reporter = RecordingProgressReporter()
+
+    report = StudioInstaller(reporter=reporter).install(
+        device, _context(tmp_path), _package(tmp_path)
+    )
+
+    assert report.error_code is None
+    assert report.requires_reboot_verification is True
+    check_steps = [step for step in report.steps if step.name == "check_backup"]
+    assert len(check_steps) == 1
+    assert check_steps[0].message == "present"
+    assert device.uploads, "检测到残留备份后安装必须继续"
+    assert not any(command == f"rm -rf {REMOTE_BACKUP_DIR}" for command, _ in device.commands)
+
+    warnings = reporter.messages(level="warning")
+    assert any("leaving it in place and continuing" in message for message in warnings)
+
+
+def test_stale_backup_inspection_failure_aborts_without_writes(tmp_path: Path) -> None:
+    """无法确认远端备份状态时仍中止，不猜着继续。"""
+    device = FakeDevice()
+    device.fail_on[f"test -e {REMOTE_BACKUP_DIR}"] = RemoteCommandResult(
+        1, stderr="test: permission denied"
+    )
 
     report = StudioInstaller().install(device, _context(tmp_path), _package(tmp_path))
 
     assert report.failure_step == "check_backup"
-    assert report.error_code is ErrorCode.STUDIO_BACKUP_EXISTS
+    assert report.error_code is ErrorCode.REMOTE_COMMAND_FAILED
     assert device.uploads == []
-    assert all("test -e" in c for c, _ in device.commands)
 
 
 def test_size_mismatch_triggers_rollback(tmp_path: Path) -> None:

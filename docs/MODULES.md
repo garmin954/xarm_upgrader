@@ -50,7 +50,8 @@ class BaseUpgrader(ABC):
 - 备份：`mv software software-bak`；校验 4 个关键文件（`python/bin/python`、`xarmcore/xarmcore`、`xarmdaemon/xarmdaemon`、`xarmjedi/xarm_jedi.py`）存在且大小等于包内大小；失败回滚。
 - 离线安装**不会**更新 `release_config.json`。该文件只影响 `get_studio_info` 的组件版本字段（`xArmCoreVersion`、`xArmJediVersion`、`xArmDaemonVersion`、`xArmPythonSDKVersion`）；文件缺失或 JSON 损坏时，`xarm-studio-server` 回退到 `default_release_config`。Studio 主版本 `data.version` 不依赖该文件。新项目安装后仍写回顶层 `version` 以保持组件元数据一致，但写回失败只记 `warning`。
 - 2026-12-09 实机只读核对（`192.168.1.76`）：`xarm_config.json` 无顶层 `version`、`xArmStudio.version=''`；`release_config.json` JSON 在第 69 行损坏且旧清单为 `2.0.2`；WS `get_studio_info` 返回 `2.8.2`。
-- 备份 `software-bak` 必须在重启复检通过后清理。
+- 备份 `software-bak` 必须在重启复检通过后清理。安装前检测到上一轮
+  遗留备份时只记 WARNING，不阻断，也不自动删除或改名。
 - x86 平台改写 `/etc/local.d/xarmdaemon.start`（`remote_cmd.py:22-36`）；初版不涉及。
 
 ### Servo

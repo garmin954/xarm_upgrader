@@ -14,10 +14,9 @@
 5. **``echo '<脚本>' > file``**：改为脚本经 SFTP 上传。
 6. ``json.loads(data, encoding=...)`` 在 Python 3.9+ 报错，改用 ``json.loads``。
 
-另外两处**有意偏离生产工具**，理由见各函数 docstring：
-
-* 进程清理改为按可执行文件路径前缀匹配，避免 ``pkill -f`` 匹配到自身；
-* 若 ``software-bak`` 已存在则拒绝继续，不删除上一轮的唯回滚点。
+另外一处**有意偏离生产工具**：进程清理改为按可执行文件路径前缀匹配，
+避免 ``pkill -f`` 匹配到自身。残留 ``software-bak`` 不阻断安装（生产
+工具安装前直接删除）；成功路径仍会在重启复检通过后统一清理。
 
 安装脚本逐字移植（``remote_cmd.py:38-113``）：外层解到 ``/tmp``，内层
 ``/tmp/linux/xarm.tar.gz`` 解到 ``/tmp/linux``，再把 ``/tmp/linux/xarm/*``
@@ -61,10 +60,6 @@ REMOTE_UPLOAD_DIR = "/home/uf/.UFACTORY"
 REMOTE_SCRIPT_PATH = "/home/uf/install_studio.sh"
 REMOTE_LOG_PATH = "/home/uf/install_studio.log"
 REMOTE_RELEASE_CONFIG = f"{REMOTE_ROOT}/config/release_config.json"
-
-
-class _StaleBackupError(Exception):
-    """上一轮遗留的 ``software-bak`` 需要人工处理，不能自动删除。"""
 
 
 class StudioInstaller:
@@ -137,17 +132,8 @@ class StudioInstaller:
         remote_package = f"{REMOTE_UPLOAD_DIR}/{package_path.name}"
         try:
             steps.append(self._ensure_no_stale_backup(device, context))
-        except _StaleBackupError as exc:
-            # 尚未做任何写操作，直接失败，不回滚也不上传。
-            return _failed(
-                started,
-                package_path,
-                steps,
-                step="check_backup",
-                reason=str(exc),
-                error_code=ErrorCode.STUDIO_BACKUP_EXISTS,
-            )
         except RemoteCommandError as exc:
+            # 无法确认远端状态时尚未做任何安装写操作，直接失败，不回滚也不上传。
             return _failed(
                 started,
                 package_path,
@@ -288,11 +274,13 @@ class StudioInstaller:
         device: DeviceSession,
         context: UpgradeContext,
     ) -> InstallStep:
-        """上一轮留下的 ``software-bak`` 必须人工处理，不得自动删除。
+        """检测上一轮遗留的 ``software-bak``；只记录，不阻断安装。
 
-        生产工具（``remote_cmd.py:423``）每次都 ``rm -rf software-bak``。在
-        批量场景下这可能删掉**唯一**可回滚的旧版本：若上一轮安装成功但复检
-        失败，备份正是回滚点，重跑时静默删除会让回滚失去目标。
+        生产工具（``remote_cmd.py:423``）安装前无条件 ``rm -rf`` 旧备份。
+        本工具保留旧目录并继续安装；成功路径仍会在重启复检通过后把整个
+        ``software-bak`` 删除。若旧备份已存在，随后 ``mv software
+        software-bak`` 会把本轮 ``software`` 移进旧备份目录；失败回滚时会
+        恢复旧备份本身，而不是本轮刚移走的目录。
         """
         result = device.execute_command(
             f"test -e {REMOTE_BACKUP_DIR} && echo present || echo absent",
@@ -304,10 +292,11 @@ class StudioInstaller:
                 stage="check_backup",
             )
         if "present" in result.stdout:
-            raise _StaleBackupError(
-                f"{REMOTE_BACKUP_DIR} already exists; inspect it and remove it manually "
-                "before reinstalling studio (it may be the only rollback point)"
+            self._log(device).warning(
+                "stale %s exists; leaving it in place and continuing",
+                REMOTE_BACKUP_DIR,
             )
+            return InstallStep(name="check_backup", message="present")
         return InstallStep(name="check_backup", message="absent")
 
     def _stop_studio(self, device: DeviceSession, context: UpgradeContext) -> InstallStep:
@@ -701,9 +690,8 @@ class StudioUpgrader(BaseUpgrader):
         """重启复检通过后删除 ``software-bak``。
 
         安装阶段**不**清理：备份是失败时唯一的回滚点，必须保留到确认新版本
-        真的启动成功。若清理失败，备份会残留，下一次 Studio 安装会被
-        ``_ensure_no_stale_backup`` 阻断——调用方应把失败记录为警告，让操作员
-        人工删除，而不是悄悄忽略。
+        真的启动成功。若清理失败，备份会残留，下一次 Studio 安装不再阻断，
+        而是保留提示后继续；本次复检通过后仍会统一删除 ``software-bak``。
         """
         return (self._installer.cleanup_backup(device, context),)
 

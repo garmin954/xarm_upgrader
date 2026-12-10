@@ -181,6 +181,8 @@ UPGRADE_ORDER = (
 - MCU 单板通过 `M` 指令重启不计入控制器整机重启次数。
 - 重启等待与重连：旧项目 `reboot()` 只下发 `sudo reboot`（`firmware.py:428-447`），无等待逻辑。本项目 `RebootService` 需在 `reboot_wait_s` 内轮询 TCP 22 → SSH `true` → 18333 → SDK `connect()`，全部可达后才进入 `VERIFYING`。
 - Studio 备份目录 `/home/uf/.UFACTORY/xarm/software-bak` 只在 `VERIFYING` 通过后清理。
+  安装前检测到上一轮遗留的备份时只记 WARNING，不阻断，也不删除或改名；
+  成功路径仍由复检后清理统一删除。
 
 ## 10. 与 xarm_new_product_tool 的关系（v1.1 新增）
 

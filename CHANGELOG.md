@@ -1,5 +1,36 @@
 # CHANGELOG
 
+## v2.04 — 2026-12-10
+
+主题：Studio 检测到残留 `software-bak` 时不再阻断安装。
+
+### 变更
+
+- `StudioInstaller` 安装前检测到 `software-bak` 时，不再返回
+  `STUDIO_BACKUP_EXISTS` 中止，只记一条 WARNING，然后按原流程继续安装。
+- 残留目录保持原状，不删除、不改名；成功路径的 `cleanup_backup()` 仍会在
+  重启复检通过后删除 `software-bak`。
+- 无法读取远端备份状态（`test -e` 失败）时仍中止，返回
+  `REMOTE_COMMAND_FAILED`，不上传包、不移动 `software`。
+- `STUDIO_BACKUP_EXISTS` 不再由 `StudioInstaller` 发出；枚举值保留，避免
+  外部按错误码匹配的代码失效。
+
+### 兼容性
+
+- 安装流程、结果模型与退出码不变；新增一条残留备份 WARNING。
+- 已知行为：残留备份存在时，`mv software software-bak` 会把本轮 `software`
+  移进旧备份目录。成功时整个 `software-bak` 会被清理；失败回滚时恢复的
+  是旧备份目录（其中含刚移入的 `software`），而不是本轮刚移走的目录。
+  若需要严格回滚，应在升级前人工清理 `software-bak`。
+
+### 验证
+
+```text
+ruff check / format --check   通过
+mypy src                      通过
+pytest                        通过（Git Bash 环境）
+```
+
 ## v2.03 — 2026-12-10
 
 主题：日志生命周期改为显式句柄，不再全局 `configure_logging`。
