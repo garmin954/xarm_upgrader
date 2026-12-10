@@ -6,9 +6,15 @@ import os
 import time
 from collections import Counter
 from collections.abc import Callable
+from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 
+from xarm_upgrader.application.co0_version_window import (
+    CO0_VERSION_POLL_S,
+    CO0_VERSION_TIMEOUT_S,
+    Co0VersionWindow,
+)
 from xarm_upgrader.application.models import BatchRequest
 from xarm_upgrader.config.models import AppConfig
 from xarm_upgrader.devices.xarm_controller.architecture import ensure_supported_architecture
@@ -22,7 +28,6 @@ from xarm_upgrader.domain.exceptions import (
     DeviceIdentityError,
     DeviceReadError,
     ResourceValidationError,
-    UpgradeError,
     VersionPolicyError,
 )
 from xarm_upgrader.domain.models.device import DeviceInfo, DeviceVersions
@@ -35,7 +40,7 @@ from xarm_upgrader.domain.policies.identity import (
 from xarm_upgrader.domain.policies.ordering import canonical_order
 from xarm_upgrader.domain.policies.version_policy import assess_version
 from xarm_upgrader.domain.ports import DeviceSession, VerificationOutputControl
-from xarm_upgrader.infrastructure.logging import DeviceLoggerAdapter, progress_logger
+from xarm_upgrader.infrastructure.logging import progress_logger
 from xarm_upgrader.upgrades.drivers.package_rules import driver_package_directory
 from xarm_upgrader.upgrades.firmware.package import read_declared_version
 from xarm_upgrader.upgrades.package_rules import (
@@ -56,11 +61,6 @@ _DRIVER_ITEMS = frozenset(
 )
 _ARM_TOOL_ARCHIVE = "arm_tool.tar.gz"
 
-#: 预检 CO0 辅助等待 servo/end_io 版本可读的时限。
-CO0_PREFLIGHT_TIMEOUT_S = 30.0
-#: 预检 CO0 辅助的重试间隔。
-CO0_PREFLIGHT_POLL_S = 0.5
-
 
 @dataclass(frozen=True, slots=True)
 class LocalResourceReport:
@@ -78,8 +78,8 @@ class PreflightService:
         *,
         clock: Callable[[], float] = time.monotonic,
         sleep: Callable[[float], None] = time.sleep,
-        co0_timeout_s: float = CO0_PREFLIGHT_TIMEOUT_S,
-        co0_poll_s: float = CO0_PREFLIGHT_POLL_S,
+        co0_timeout_s: float = CO0_VERSION_TIMEOUT_S,
+        co0_poll_s: float = CO0_VERSION_POLL_S,
     ) -> None:
         self._clock = clock
         self._sleep = sleep
@@ -194,18 +194,32 @@ class PreflightService:
         device_log.info("architecture: %s", architecture.value)
         output = self._preflight_output(session, config)
         warnings: list[str] = []
-        try:
-            if output is not None:
-                device_log.warning(
-                    "preflight CO0 assist enabled: setting CO0 high before identity "
-                    "read; no motion commands"
-                )
-                warnings.append(
-                    "preflight CO0 assist enabled: CO0 is set high before identity "
-                    "read, reopened after identity, and restored; no motion commands"
-                )
-                output.set_high()
+        if output is not None:
+            device_log.warning(
+                "preflight CO0 assist enabled: setting CO0 high before identity "
+                "read; no motion commands"
+            )
+            warnings.append(
+                "preflight CO0 assist enabled: CO0 is set high before identity "
+                "read, reopened after identity, and restored; no motion commands"
+            )
 
+        window_context = (
+            Co0VersionWindow(
+                session.read_versions,
+                output,
+                clock=self._clock,
+                sleep=self._sleep,
+                timeout_s=self._co0_timeout_s,
+                poll_s=self._co0_poll_s,
+                on_retry=lambda exc: device_log.info(
+                    "preflight CO0: versions not ready yet: %s", exc
+                ),
+            )
+            if output is not None
+            else nullcontext(None)
+        )
+        with window_context as window:
             device = session.read_identity()
             device_log.info(
                 "identity: arm_sn=%s model=%s controller_sn=%s controller=%s "
@@ -237,15 +251,12 @@ class PreflightService:
                     f"arm model {device.arm_model.value} is allowed by explicit "
                     "allow_arm_models; official support remains XS1305 + DG1000"
                 )
-            if output is not None:
+            if window is not None:
                 # 读取身份会关闭 servo/end_io 版本窗口；必须低→高重新打开。
-                output.reopen()
-                versions = self._read_versions_with_co0_retry(session, device_log)
+                window.reopen()
+                versions = window.read()
             else:
                 versions = session.read_versions()
-        finally:
-            if output is not None:
-                output.restore()
 
         device_log.info(
             "versions: firmware=%s studio=%s end_io=%s safe=%s pwr=%s servo_axes=%d",
@@ -305,25 +316,6 @@ class PreflightService:
                 stage="preflight-co0",
             )
         return control
-
-    def _read_versions_with_co0_retry(
-        self,
-        session: DeviceSession,
-        device_log: DeviceLoggerAdapter,
-    ) -> DeviceVersions:
-        """在 CO0 高电平窗口内轮询版本，直到可读或超时。"""
-        started = self._clock()
-        last_error: UpgradeError | None = None
-        while True:
-            try:
-                return session.read_versions()
-            except UpgradeError as exc:
-                last_error = exc
-                device_log.info("preflight CO0: versions not ready yet: %s", exc)
-            if self._clock() - started >= self._co0_timeout_s:
-                assert last_error is not None
-                raise last_error
-            self._sleep(self._co0_poll_s)
 
 
 def _ensure_identity_matches_session(

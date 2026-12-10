@@ -1,5 +1,31 @@
 # CHANGELOG
 
+## v1.90 — 2026-12-10
+
+主题：把预检/复检的 CO0 版本读取窗口收敛为共享模块。
+
+### 变更
+
+- 新增 `application/co0_version_window.py` 的 `Co0VersionWindow`：统一管理
+  CO0 置高、预检 reopen、轮询重试/超时和必定恢复。读取函数由调用方传入：
+  预检使用 `session.read_versions`，复检保留 Studio 的严格读取模式。
+- `PreflightService` 删除自己的 CO0 重试循环，改用共享窗口；行为保持不变：
+  身份读取前 `set_high`、身份读取后 `reopen`、退出时恢复。
+- `VerificationService` 删除自己的重试循环，改用共享窗口；首次读取失败后
+  才置高，恢复失败仍向上抛出。
+- `CO0_VERSION_TIMEOUT_S` / `CO0_VERSION_POLL_S` 成为单一来源，删除
+  `CO0_PREFLIGHT_*` / `CO0_VERIFY_*` 两组重复常量。
+- 新增 `tests/unit/test_co0_version_window.py`（8 例）：置高/恢复、重试、
+  超时、`set_high`/`reopen`/`restore` 失败、非 `UpgradeError` 传播。
+
+### 验证
+
+```text
+ruff check / format --check   通过
+mypy src                      通过（96 source files）
+pytest                        1086 passed（Git Bash 环境）
+```
+
 ## v1.89 — 2026-12-10
 
 主题：新增临时恢复脚本，用操作员给定的当前版本绕过 `get_servo_version` / `get_tgpio_version`。

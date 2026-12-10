@@ -16,6 +16,11 @@ from __future__ import annotations
 import time
 from collections.abc import Callable
 
+from xarm_upgrader.application.co0_version_window import (
+    CO0_VERSION_POLL_S,
+    CO0_VERSION_TIMEOUT_S,
+    Co0VersionWindow,
+)
 from xarm_upgrader.domain.enums.errors import ErrorCode
 from xarm_upgrader.domain.enums.modules import UpgradeItemType
 from xarm_upgrader.domain.enums.states import ModuleState
@@ -27,11 +32,6 @@ from xarm_upgrader.domain.policies.ordering import UPGRADE_ORDER
 from xarm_upgrader.domain.ports import DeviceSession, VerificationOutputControl
 from xarm_upgrader.infrastructure.logging import DeviceLoggerAdapter, progress_logger
 
-#: 置高 CO0 后等待版本可读的时限；真机实测约 1.2s。
-CO0_VERIFY_TIMEOUT_S = 30.0
-#: CO0 置高后重试读取版本的间隔。
-CO0_VERIFY_POLL_S = 0.5
-
 
 class VerificationService:
     """Re-read every enabled module version after reconnect."""
@@ -41,8 +41,8 @@ class VerificationService:
         *,
         clock: Callable[[], float] = time.monotonic,
         sleep: Callable[[float], None] = time.sleep,
-        co0_timeout_s: float = CO0_VERIFY_TIMEOUT_S,
-        co0_poll_s: float = CO0_VERIFY_POLL_S,
+        co0_timeout_s: float = CO0_VERSION_TIMEOUT_S,
+        co0_poll_s: float = CO0_VERSION_POLL_S,
     ) -> None:
         self._clock = clock
         self._sleep = sleep
@@ -99,30 +99,16 @@ class VerificationService:
                 "enabling the arm (first error: %s)",
                 first_error,
             )
-            try:
-                output_control.set_high()
-                return self._retry_read_versions(session, plan, first_error)
-            finally:
-                # 只要 set_high 被调用过就恢复；具体实现负责判断是否真的写过。
-                output_control.restore()
-
-    def _retry_read_versions(
-        self,
-        session: DeviceSession,
-        plan: UpgradePlan,
-        first_error: UpgradeError,
-    ) -> DeviceVersions:
-        """在 CO0 高电平窗口内按固定间隔重试，直到可读或超时。"""
-        started = self._clock()
-        last_error = first_error
-        while True:
-            try:
-                return self._read_versions(session, plan)
-            except UpgradeError as exc:
-                last_error = exc
-            if self._clock() - started >= self._co0_timeout_s:
-                raise last_error
-            self._sleep(self._co0_poll_s)
+            # 复检使用与预检相同的 CO0 窗口；读取函数保留 Studio 的严格模式。
+            with Co0VersionWindow(
+                lambda: self._read_versions(session, plan),
+                output_control,
+                clock=self._clock,
+                sleep=self._sleep,
+                timeout_s=self._co0_timeout_s,
+                poll_s=self._co0_poll_s,
+            ) as window:
+                return window.read()
 
     @staticmethod
     def _use_co0(
