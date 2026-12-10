@@ -235,12 +235,23 @@ def _print_device_result(device: DeviceUpgradeResult) -> None:
         )
 
 
+#: 模块行固定列宽；版本列按 ``2.7.110`` 这类最长常见格式留足宽度。
+_MODULE_NAME_WIDTH = 8
+_MODULE_STATE_WIDTH = 9
+_MODULE_VERSION_WIDTH = 7
+
+
 def _module_line(module: ModuleResult) -> str:
     """一列对齐的模块结果行：名称、状态、当前版本、目标版本、附加信息。"""
     current = _format_version(module.current_version)
     target = _format_version(module.target_version)
     detail = _module_detail(module)
-    return f"{module.item.value:<8} {module.state.value:<9} {current} -> {target}{detail}"
+    return (
+        f"{module.item.value:<{_MODULE_NAME_WIDTH}} "
+        f"{module.state.value:<{_MODULE_STATE_WIDTH}} "
+        f"{current:<{_MODULE_VERSION_WIDTH}} -> "
+        f"{target:<{_MODULE_VERSION_WIDTH}}{detail}"
+    ).rstrip()
 
 
 def _format_version(version: Version | None) -> str:

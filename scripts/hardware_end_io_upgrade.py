@@ -701,6 +701,14 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="只做本地资源、身份、版本与计划校验，不烧写、不重启",
     )
+    parser.add_argument(
+        "--allow-preflight-co0",
+        action="store_true",
+        help=(
+            "预检时临时置高 CO0 读取 servo/end_io 版本；只写可逆数字输出，"
+            "不使能电机、不运动，结束后恢复 CO0"
+        ),
+    )
     parser.add_argument("--json", action="store_true", help="以 JSON 输出")
     return parser
 
@@ -738,6 +746,11 @@ def main(argv: list[str] | None = None) -> int:
         print(f"error: [{exc.code.value}] {exc}", file=sys.stderr)
         return int(ExitCode.CONFIGURATION_ERROR)
 
+    if args.allow_preflight_co0:
+        config = replace(
+            config,
+            common=replace(config.common, preflight_co0=True),
+        )
     config = end_io_only_config(config)
     try:
         configured_target = config.target_for(_END_IO)

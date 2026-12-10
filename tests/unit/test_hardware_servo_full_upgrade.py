@@ -594,3 +594,32 @@ def test_main_actual_passes_flags_and_a_cancellation_token(
     cancellation = captured["cancellation"]
     assert cancellation is not None
     assert cancellation.is_cancelled is False
+
+
+def test_main_preflight_co0_flag_sets_config(
+    script: ModuleType,
+    config_file: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    captured: dict[str, Any] = {}
+
+    def fake_execute(ip: str, config: Any, **kwargs: Any) -> dict[str, Any]:
+        captured.update(ip=ip, config=config, **kwargs)
+        return {"exit_code": 0}
+
+    monkeypatch.setattr(script, "execute", fake_execute)
+
+    code = script.main(
+        [
+            "--ip",
+            IP,
+            "--config",
+            str(config_file),
+            "--preview-only",
+            "--allow-preflight-co0",
+            "--json",
+        ]
+    )
+
+    assert code == 0
+    assert captured["config"].common.preflight_co0 is True

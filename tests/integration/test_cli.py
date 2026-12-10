@@ -286,7 +286,8 @@ def test_failure_summary_is_split_into_device_module_and_reason(
     output = capsys.readouterr().out
     assert "Batch result: 0/1 device(s) successful" in output
     assert "192.168.1.76: FAILED" in output
-    assert "5.0.19 -> 5.0.18" in output
+    # 版本列按固定宽度对齐，箭头前会补空格；这里同时验证箭头两侧的版本。
+    assert "5.0.19  -> 5.0.18" in output
     assert "[DEVICE_NOT_DISABLED]" in output
     assert "reason: joint motors are enabled on axes [1, 2, 3]" in output
 

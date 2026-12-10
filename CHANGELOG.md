@@ -1,5 +1,72 @@
 # CHANGELOG
 
+## v1.89 — 2026-12-10
+
+主题：新增临时恢复脚本，用操作员给定的当前版本绕过 `get_servo_version` / `get_tgpio_version`。
+
+### 变更
+
+- 新增 `scripts/recover_with_assumed_versions.py`：通过包装会话，在
+  `read_versions()` / `read_strict_versions()` 返回操作员给定的当前版本，
+  不调用 SDK 版本接口；其余身份、架构、机型、包 SHA 和同 major 校验仍执行。
+- Servo 仍保留 `ControllerFlashTool` 的断使能门禁；只有显式
+  `--assume-motors-disabled` 且控制器 `state=4` 时，才把不可读的使能状态
+  当作全部断使能；其它状态仍委托原会话，读取失败即阻断。
+- 复检使用同一组假设版本，因此会如实显示“5.0.18 vs 5.0.19”这类不一致；
+  脚本以模块是否 `INSTALLED` 判断烧写阶段完成，不把假设版本当作真实复检。
+- 支持 `--dry-run`：只按假设版本构建计划，不上传、不烧写、不重启。
+- 新增 `tests/unit/test_recover_with_assumed_versions.py`（5 例），验证
+  Servo/End IO 假设版本、state=4 才允许断使能假设、其它状态仍阻断、
+  `__getattr__` 委托。
+
+### 验证
+
+```text
+ruff check / format --check   通过
+pytest tests/unit/test_recover_with_assumed_versions.py   5 passed
+```
+
+## v1.88 — 2026-12-10
+
+主题：给 End IO / Servo 恢复脚本增加预检 CO0 辅助参数，用于设备未使能时尝试读取版本。
+
+### 变更
+
+- `scripts/hardware_end_io_upgrade.py` 与 `scripts/hardware_servo_full_upgrade.py`
+  新增 `--allow-preflight-co0`：只把 `common.preflight_co0` 置为 true，复用
+  已有预检 CO0 辅助（置高 CO0 读版本、随后恢复，不使能电机、不运动）。
+- 该参数不绕过设备身份、架构、版本同 major、包校验或 Servo 断使能门禁；
+  版本读不到或无包时仍会阻断。
+- 新增两个脚本测试，验证参数会写入配置且在预览路径生效。
+
+### 验证
+
+```text
+ruff check / format --check   通过
+pytest tests/unit/test_hardware_end_io_upgrade.py \
+       tests/unit/test_hardware_servo_full_upgrade.py   48 passed
+```
+
+## v1.87 — 2026-12-09
+
+主题：对齐 CLI 模块行的版本列，避免 `2.8.2`、`5.0.19` 等不同长度版本把箭头和附加信息拉斜。
+
+### 变更
+
+- `cli.py::_module_line` 为模块名、状态和两侧版本设置固定列宽；当前版本与
+  目标版本分别补齐到 7 列，使 `->` 和 `installed`/`verified`/`[ERROR]`
+  从同一列开始。
+- 无附加信息的行会去掉尾部补齐空格，避免输出行尾空白。
+- 更新 CLI 集成测试，按固定宽度验证 `5.0.19` 与 `5.0.18` 的箭头位置。
+
+### 验证
+
+```text
+ruff check / format --check   通过
+mypy src                      通过（95 source files）
+pytest                        1071 passed
+```
+
 ## v1.86 — 2026-12-09
 
 主题：预检失败时仍显示配置中的模块清单，避免 CLI 只剩一条 BLOCKED 原因。
