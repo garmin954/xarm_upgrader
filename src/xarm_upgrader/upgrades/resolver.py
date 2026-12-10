@@ -48,24 +48,13 @@ from xarm_upgrader.upgrades.package_rules import (
 )
 from xarm_upgrader.upgrades.studio.package import read_package_info
 
-#: 包内容校验通过的模块；用于报告与文档对齐。
-CONTENT_VERIFIED_ITEMS: frozenset[UpgradeItemType] = frozenset(
-    {
-        UpgradeItemType.FIRMWARE,
-        UpgradeItemType.STUDIO,
-        *DRIVER_ITEM_TYPES,
-    }
-)
-
 
 @dataclass(frozen=True, slots=True)
 class ResolvedPackage:
-    """解析结果：包本身 + 校验过程中得到的结构信息。"""
+    """解析结果：唯一包，以及校验过程中得到的可读说明。"""
 
     package: Package
-    #: 包内自述版本（固件/Studio 有；驱动包与文件名同源，为 ``None``）。
-    declared_version: Version | None = None
-    #: 校验过程中发现的可读说明，写入报告 warnings。
+    #: 校验过程中发现的可读说明，写入报告 notes。
     notes: tuple[str, ...] = ()
 
 
@@ -139,7 +128,6 @@ class PackageResolver:
         ensure_package_version_matches(info, target, path=path)
         return ResolvedPackage(
             package=_with_digest(UpgradeItemType.FIRMWARE, info.version, path),
-            declared_version=info.version,
             notes=(
                 f"firmware archive contains {info.member_count} members; "
                 f"controller binary is {info.controller_member}",
@@ -179,7 +167,6 @@ class PackageResolver:
             )
         return ResolvedPackage(
             package=_with_digest(UpgradeItemType.STUDIO, declared, path),
-            declared_version=declared,
             notes=("studio key files present: " + ", ".join(sorted(info.key_file_sizes)),),
         )
 
@@ -206,7 +193,6 @@ class PackageResolver:
         )
         return ResolvedPackage(
             package=package,
-            declared_version=package.version,
             notes=(
                 f"board binary matched by exact version {package.version.normalized}; "
                 f"current {', '.join(version.normalized for version in current)}",
@@ -251,7 +237,6 @@ def sha256_of(path: Path) -> str:
 
 
 __all__ = [
-    "CONTENT_VERIFIED_ITEMS",
     "PackageResolver",
     "ResolvedPackage",
     "sha256_of",

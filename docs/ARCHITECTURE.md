@@ -126,8 +126,9 @@ UPGRADE_ORDER = (
 
 - `DeviceInfo`：IP、机械臂 SN、机械臂型号、控制器 SN、控制器型号、架构、SDK 连接信息。
 - `Version`：原始版本字符串、解析后的 major/minor/patch（仅在格式确认后填充）。
-- `UpgradeItem`：模块标识、当前版本、目标版本、包路径、状态、执行结果。
-- `UpgradePlan`：设备信息、按固定顺序排列的模块计划、是否需要整机重启。
+- `UpgradeItem`：模块标识、当前版本、目标版本、包、计划状态；计划生成后冻结。
+- `UpgradePlan`：设备信息、按固定顺序排列的模块计划、是否需要整机重启；
+  同样冻结，执行结果由 `ModuleRun` / `ModuleResult` 另行记录。
 - `UpgradeResult`：设备级状态、模块结果、版本前后值、耗时和错误信息。
 - `UpgradeState`：设备级与模块级状态枚举。
 

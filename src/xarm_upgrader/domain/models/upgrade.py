@@ -48,25 +48,28 @@ class InstallReport:
         return (self.finished_at - self.started_at).total_seconds()
 
 
-@dataclass(slots=True)
+@dataclass(frozen=True, slots=True)
 class UpgradeItem:
-    """Mutable per-device module state held by the orchestrator."""
+    """一个模块的计划项；计划生成后不再修改。
+
+    需要记录执行结果时构造 ``application.models.ModuleRun``，不要回写
+    计划项。冻结保证“计划时看到的状态”与“执行时使用的状态”是同一份。
+    """
 
     item: UpgradeItemType
     target_version: Version
     current_version: Version | None = None
     package: Package | None = None
     state: ModuleState = ModuleState.PENDING
-    report: InstallReport | None = None
     #: 仅 Servo 使用：逐轴当前版本。其它模块为空元组。
     #: ``current_version`` 只在**所有轴相同**时才填一个代表值；轴版本不一致时
     #: 保持 ``None``，避免报告里出现"看起来整个模块是一个版本"的假象。
     axis_versions: tuple[AxisVersion, ...] = ()
 
 
-@dataclass(slots=True)
+@dataclass(frozen=True, slots=True)
 class UpgradePlan:
-    """A fully validated plan; no writes have happened when this exists.
+    """A fully validated, immutable plan; no writes have happened when this exists.
 
     ``warnings`` 只放**异常但未阻断**的情况（例如设备返回了可用但可疑的
     数据）。正常的校验结果写进 ``notes``：把"包里有 3 个成员"这类信息塞进
@@ -76,6 +79,9 @@ class UpgradePlan:
     判定 Boot ID、报告记录安装前版本），但安装阶段**不得重新读设备**：
     重读会产生第二个版本来源，计划与实际执行就可能对不上。计划里的判定
     与安装时的上下文必须来自同一次读取。
+
+    计划与其 ``items`` 都是冻结的：执行结果由 ``ModuleRun`` /
+    ``ModuleResult`` 另行记录，不回写计划。
     """
 
     device: DeviceInfo
@@ -84,13 +90,6 @@ class UpgradePlan:
     requires_reboot: bool = False
     warnings: tuple[str, ...] = ()
     notes: tuple[str, ...] = ()
-
-    def item_for(self, item: UpgradeItemType) -> UpgradeItem:
-        for upgrade_item in self.items:
-            if upgrade_item.item is item:
-                return upgrade_item
-        msg = f"upgrade plan has no item {item.value!r}"
-        raise KeyError(msg)
 
 
 @dataclass(frozen=True, slots=True)

@@ -144,8 +144,7 @@ def test_firmware_resolves_and_verifies_contents(tmp_path: Path) -> None:
 
     assert isinstance(resolved, ResolvedPackage)
     assert resolved.package.item is UpgradeItemType.FIRMWARE
-    assert resolved.declared_version is not None
-    assert resolved.declared_version.normalized == "2.8.2"
+    assert resolved.package.version.normalized == "2.8.2"
     assert resolved.package.sha256 is not None
     assert resolved.package.size_bytes == resolved.package.path.stat().st_size
     assert "xarm7-type7-controller" in " ".join(resolved.notes)
@@ -242,7 +241,7 @@ def test_firmware_generic_controller_member_is_accepted(tmp_path: Path) -> None:
         versions=_versions(),
         package_root=tmp_path / "packages",
     )
-    assert resolved.declared_version is not None
+    assert resolved.package.version.normalized == "2.8.2"
 
 
 def test_firmware_architecture_mismatch_is_no_candidate(tmp_path: Path) -> None:
@@ -313,8 +312,7 @@ def test_studio_resolves_and_verifies_contents(tmp_path: Path) -> None:
         package_root=tmp_path / "packages",
     )
 
-    assert resolved.declared_version is not None
-    assert resolved.declared_version.normalized == "2.8.2"
+    assert resolved.package.version.normalized == "2.8.2"
     assert "xarmcore" in " ".join(resolved.notes)
     assert resolved.package.sha256 is not None
 

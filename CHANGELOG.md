@@ -1,5 +1,37 @@
 # CHANGELOG
 
+## v1.97 — 2026-12-10
+
+主题：让升级计划真正不可变，并删除计划模型上的死字段。
+
+### 变更
+
+- `domain/models/upgrade.py`：`UpgradeItem` 与 `UpgradePlan` 改为
+  `frozen=True`。计划生成后不得回写；执行结果由 `application.models.ModuleRun`
+  与 `domain.models.results.ModuleResult` 记录。
+- 删除 `UpgradeItem.report`：升级器的 `InstallReport` 只由 `ModuleRun`
+  携带，计划项从未写入该字段。
+- 删除 `UpgradePlan.item_for()`：生产代码没有调用方；测试改用本地查询。
+- `upgrades/resolver.py`：删除 `ResolvedPackage.declared_version`（始终等于
+  `package.version`）与未被引用的 `CONTENT_VERIFIED_ITEMS`。
+- 新增不可变性回归测试：修改计划或其模块项必须抛
+  `dataclasses.FrozenInstanceError`。
+
+### 兼容性
+
+- `UpgradeItem` / `UpgradePlan` 现在是冻结 dataclass；任何依赖回写计划项的
+  代码必须在运行结果里记录，而不是修改计划。
+- `ResolvedPackage.declared_version` 与 `CONTENT_VERIFIED_ITEMS` 已移除；
+  读取包版本请用 `resolved.package.version`。
+
+### 验证
+
+```text
+ruff check / format --check   通过
+mypy src                      通过（102 source files）
+pytest                        1123 passed（Git Bash 环境）
+```
+
 ## v1.96 — 2026-12-10
 
 主题：版本读取按启用模块收窄，避免无关模块的 code 10 阻断升级。

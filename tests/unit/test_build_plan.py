@@ -36,10 +36,16 @@ from xarm_upgrader.domain.exceptions import (
     VersionPolicyError,
 )
 from xarm_upgrader.domain.models.device import AxisVersion, DeviceInfo, DeviceVersions
+from xarm_upgrader.domain.models.upgrade import UpgradeItem, UpgradePlan
 from xarm_upgrader.domain.models.version import Version
 
 IP = "192.168.1.76"
 AXES = 7
+
+
+def _planned(plan: UpgradePlan, item: UpgradeItemType) -> UpgradeItem:
+    """测试专用查询：计划项缺失时直接失败，便于定位。"""
+    return next(planned for planned in plan.items if planned.item is item)
 
 
 def _device(**overrides: object) -> DeviceInfo:
@@ -177,7 +183,7 @@ def test_build_plan_warns_when_safe_and_pwr_minors_differ(
 
     plan = PreflightService().build_plan(_session(versions), _request(config))
 
-    assert plan.item_for(UpgradeItemType.SAFE).state is ModuleState.READY
+    assert _planned(plan, UpgradeItemType.SAFE).state is ModuleState.READY
     assert any("differ in major.minor" in warning for warning in plan.warnings)
 
 
@@ -238,7 +244,7 @@ def test_build_plan_supports_all_official_1305_models(
 
     plan = PreflightService().build_plan(session, _request(config))
 
-    assert plan.item_for(UpgradeItemType.END_IO).state is ModuleState.READY
+    assert _planned(plan, UpgradeItemType.END_IO).state is ModuleState.READY
     assert plan.warnings == ()
 
 
@@ -259,11 +265,11 @@ def test_skipped_module_does_not_need_a_package(
     )
     plan = PreflightService().build_plan(_session(versions), _request(app_config))
 
-    firmware = plan.item_for(UpgradeItemType.FIRMWARE)
+    firmware = _planned(plan, UpgradeItemType.FIRMWARE)
     assert firmware.state is ModuleState.SKIPPED
     assert firmware.package is None
     assert firmware.current_version == Version.parse("2.8.2")
-    assert plan.item_for(UpgradeItemType.STUDIO).package is not None
+    assert _planned(plan, UpgradeItemType.STUDIO).package is not None
 
 
 def test_partial_skip_still_requires_reboot(
@@ -281,7 +287,7 @@ def test_partial_skip_still_requires_reboot(
     )
     plan = PreflightService().build_plan(_session(versions), _request(app_config))
 
-    assert plan.item_for(UpgradeItemType.PWR).state is ModuleState.READY
+    assert _planned(plan, UpgradeItemType.PWR).state is ModuleState.READY
     assert plan.requires_reboot is True
 
 
@@ -397,7 +403,7 @@ def test_servo_is_ready_when_any_axis_differs(
     )
     plan = PreflightService().build_plan(_session(versions), _request(app_config))
 
-    servo = plan.item_for(UpgradeItemType.SERVO)
+    servo = _planned(plan, UpgradeItemType.SERVO)
     assert servo.state is ModuleState.READY
     assert servo.current_version is None, "轴版本不一致时不应挑一个代表值"
     assert [axis.axis for axis in servo.axis_versions] == list(range(1, AXES + 1))
@@ -410,10 +416,24 @@ def test_servo_is_skipped_only_when_every_axis_matches(
     del resource_tree
     plan = PreflightService().build_plan(_session(_target_versions()), _request(app_config))
 
-    servo = plan.item_for(UpgradeItemType.SERVO)
+    servo = _planned(plan, UpgradeItemType.SERVO)
     assert servo.state is ModuleState.SKIPPED
     assert servo.current_version == Version.parse("5.0.19")
     assert len(servo.axis_versions) == AXES
+
+
+def test_plan_and_items_are_immutable(
+    resource_tree: Path,
+    app_config: AppConfig,
+) -> None:
+    """计划生成后不得回写；执行结果走 ModuleRun / ModuleResult。"""
+    del resource_tree
+    plan = PreflightService().build_plan(_session(_target_versions()), _request(app_config))
+
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        plan.requires_reboot = True  # type: ignore[misc]
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        plan.items[0].state = ModuleState.FAILED  # type: ignore[misc]
 
 
 def test_servo_cross_major_on_one_axis_blocks(
