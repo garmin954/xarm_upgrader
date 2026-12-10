@@ -377,7 +377,7 @@ def main(argv: list[str] | None = None) -> int:
         "--allow-arm-model",
         action="append",
         metavar="MODEL",
-        help="临时允许额外 1305 机型参与计划（例如 XI1305）；只影响 --plan",
+        help=("临时允许未来 1305 机型参与计划；XF/XI/XS 已正式支持，无需该参数；只影响 --plan"),
     )
     args = parser.parse_args(argv)
 

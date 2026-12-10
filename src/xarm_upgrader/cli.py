@@ -73,8 +73,9 @@ def build_parser() -> argparse.ArgumentParser:
         action="append",
         metavar="MODEL",
         help=(
-            "temporarily allow an extra 1305 arm model for upgrade (e.g. XI1305); "
-            "official support remains XS1305 + DG1000"
+            "temporarily allow a future 1305 arm model for upgrade; XF1305, "
+            "XI1305 and XS1305 are already officially supported, so this is "
+            "only for new models"
         ),
     )
     parser.add_argument(

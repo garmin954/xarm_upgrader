@@ -135,9 +135,11 @@ def ensure_recognized_arm_model(arm_model: ArmModel) -> ArmModel:
     return arm_model
 
 
-#: 客户确认的可升级组合：XS1305 + DG1000。识别阶段允许 XF1305/XI1305，
-#: 但写操作门禁必须收紧到这一组合，避免把未验收机型当成正式支持。
-SUPPORTED_UPGRADE_ARM_MODEL = ArmModel.XS1305
+#: 2026-12-10 客户确认的正式支持组合：XF1305 / XI1305 / XS1305 + DG1000。
+#: 三者同属 1305 代际，仅轴数不同（F=5、I=6、S=7）；更早代际在身份阶段拒绝。
+SUPPORTED_UPGRADE_ARM_MODELS: frozenset[ArmModel] = frozenset(
+    {ArmModel.XF1305, ArmModel.XI1305, ArmModel.XS1305}
+)
 SUPPORTED_UPGRADE_CONTROLLER_MODEL = ControllerModel.DG1000
 
 
@@ -146,34 +148,34 @@ def ensure_upgrade_supported(
     *,
     allowed_arm_models: frozenset[ArmModel] = frozenset(),
 ) -> DeviceInfo:
-    """只有 XS1305 + DG1000 组合允许进入升级流程。
+    """只有 1305 代际的 XF/XI/XS + DG1000 允许进入升级流程。
 
-    本函数是"识别"与"可升级"之间的门禁：身份读取仍可识别 XF1305/XI1305
-    供诊断使用，但计划阶段必须在此阻断，不能因为它们同属 1305 代际就放行。
+    识别阶段与写操作门禁使用同一组 1305 机型；更早代际（XS1303、UF850 等）
+    在身份阶段已被代际规则拒绝。
 
-    ``allowed_arm_models`` 是显式的临时测试例外，只放宽**机型**这一项；
-    SN、轴数交叉校验、控制器型号和后续版本/包校验不受影响。默认空集合，
-    正式支持组合仍是 XS1305 + DG1000。
+    ``allowed_arm_models`` 保留为**未来机型**的显式例外：它只放宽机型这一项，
+    不跳过 SN、轴数交叉校验、控制器型号、架构或后续版本/包校验。当前三种
+    正式支持机型不会用到它。
     """
-    permitted = {SUPPORTED_UPGRADE_ARM_MODEL, *allowed_arm_models}
+    permitted = SUPPORTED_UPGRADE_ARM_MODELS | allowed_arm_models
     if device.arm_model not in permitted:
         if allowed_arm_models:
             allowed_text = ", ".join(sorted(model.value for model in permitted))
             raise DeviceIdentityError(
                 f"arm model {device.arm_model.value} is not supported for upgrade; "
-                f"allowed by this configuration: {allowed_text}; the official "
-                "combination remains XS1305 + DG1000",
+                f"allowed by this configuration: {allowed_text}; official models: "
+                "XF1305/XI1305/XS1305",
                 stage="identity",
             )
         raise DeviceIdentityError(
             f"arm model {device.arm_model.value} is not supported for upgrade; "
-            "only XS1305 + DG1000 is allowed",
+            "only XF1305/XI1305/XS1305 are allowed",
             stage="identity",
         )
     if device.controller_model is not SUPPORTED_UPGRADE_CONTROLLER_MODEL:
         raise DeviceIdentityError(
             f"controller model {device.controller_model.value} is not supported "
-            "for upgrade; only XS1305 + DG1000 is allowed",
+            "for upgrade; only DG1000 is allowed",
             stage="identity",
         )
     return device

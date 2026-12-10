@@ -697,9 +697,10 @@ def probe(
 
     identity = preflight_result["identity"]
     axis_count = int(identity["axis_count"])
-    if identity["arm_model"] != "XS1305":
+    if identity["arm_model"] not in {"XF1305", "XI1305", "XS1305"}:
         report["notes"].append(
-            f"arm model is {identity['arm_model']}; official production support is XS1305"
+            f"arm model is {identity['arm_model']}; official production support is "
+            "XF1305/XI1305/XS1305"
         )
     created_api = api is None
     api_object = api if api is not None else (api_factory or build_api)(ip, CONNECT_TIMEOUT_S)

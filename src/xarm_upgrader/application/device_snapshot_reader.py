@@ -27,7 +27,7 @@ from xarm_upgrader.domain.exceptions import (
 from xarm_upgrader.domain.models.device import DeviceInfo
 from xarm_upgrader.domain.models.version import Version
 from xarm_upgrader.domain.policies.identity import (
-    SUPPORTED_UPGRADE_ARM_MODEL,
+    SUPPORTED_UPGRADE_ARM_MODELS,
     ensure_upgrade_supported,
 )
 from xarm_upgrader.domain.ports import DeviceSession, VerificationOutputControl
@@ -59,7 +59,7 @@ class DeviceSnapshotReader:
         2. 读架构 → 初版只接受 aarch64；
         3. 读身份，并要求身份快照里的架构与第 2 步一致（两处独立读取，
            不一致说明设备状态自相矛盾）；
-        4. 校验可升级组合：只有 XS1305 + DG1000 放行；
+        4. 校验可升级组合：XF1305 / XI1305 / XS1305 + DG1000 放行；
         5. 读六类版本；
         6. 返回身份/版本/读取阶段 warnings。
 
@@ -118,20 +118,19 @@ class DeviceSnapshotReader:
                 architecture=architecture,
                 ip=session.ip,
             )
-            # 识别与可升级分离：XF1305/XI1305 仍可读出身份供诊断，但只有
-            # XS1305 + DG1000 允许继续读取版本、解析包并进入写操作。
-            # ``allow_arm_models`` 是显式的临时测试例外，必须写入 warnings。
+            # 识别与可升级使用同一组 1305 机型；``allow_arm_models`` 只对
+            # 未来机型生效，当前 XF/XI/XS 三种正式支持机型不需要它。
             ensure_upgrade_supported(
                 device,
                 allowed_arm_models=config.common.allow_arm_models,
             )
             if (
-                device.arm_model is not SUPPORTED_UPGRADE_ARM_MODEL
+                device.arm_model not in SUPPORTED_UPGRADE_ARM_MODELS
                 and device.arm_model in config.common.allow_arm_models
             ):
                 warnings.append(
                     f"arm model {device.arm_model.value} is allowed by explicit "
-                    "allow_arm_models; official support remains XS1305 + DG1000"
+                    "allow_arm_models; official models are XF1305/XI1305/XS1305"
                 )
             if window is not None:
                 # 读取身份会关闭 servo/end_io 版本窗口；必须低→高重新打开。

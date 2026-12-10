@@ -134,57 +134,38 @@ def test_device_rejects_non_dg1000_controller_sn() -> None:
         validate_device_identity(_device(controller_sn="AC1000ABC"))
 
 
-def test_upgrade_gate_accepts_only_xs1305_with_dg1000() -> None:
-    """升级门禁放行客户确认的目标组合。"""
-    device = _device()
-    assert ensure_upgrade_supported(device) is device
-
-
 @pytest.mark.parametrize(
     ("arm_sn", "arm_model", "axis"),
     [
         ("XF130512345678", ArmModel.XF1305, 5),
         ("XI130512345678", ArmModel.XI1305, 6),
+        ("XS130512345678", ArmModel.XS1305, 7),
     ],
 )
-def test_upgrade_gate_rejects_other_1305_arm_models(
+def test_upgrade_gate_accepts_all_official_1305_models(
     arm_sn: str,
     arm_model: ArmModel,
     axis: int,
 ) -> None:
-    """同属 1305 代际的 XF/XI 可被识别，但不得进入升级。"""
+    """2026-12-10 起 XF/XI/XS 1305 + DG1000 均为正式支持组合。"""
     device = _device(arm_sn=arm_sn, arm_model=arm_model, axis_count=axis)
     assert validate_device_identity(device) is device
-    with pytest.raises(DeviceIdentityError, match=r"only XS1305 \+ DG1000"):
-        ensure_upgrade_supported(device)
+    assert ensure_upgrade_supported(device) is device
 
 
-def test_upgrade_gate_accepts_explicitly_allowed_extra_model() -> None:
-    """``allow_arm_models`` 是显式临时例外，只放宽机型这一项。"""
+def test_allow_arm_models_does_not_change_official_support() -> None:
+    """``allow_arm_models`` 保留给未来机型，不再影响 XF/XI/XS。"""
     device = _device(
         arm_sn="XI130512345678",
         arm_model=ArmModel.XI1305,
         axis_count=6,
     )
 
+    assert ensure_upgrade_supported(device) is device
     assert (
         ensure_upgrade_supported(
             device,
-            allowed_arm_models=frozenset({ArmModel.XI1305}),
+            allowed_arm_models=frozenset({ArmModel.XF1305}),
         )
         is device
     )
-
-
-def test_upgrade_gate_extra_model_does_not_allow_other_models() -> None:
-    device = _device(
-        arm_sn="XF130512345678",
-        arm_model=ArmModel.XF1305,
-        axis_count=5,
-    )
-
-    with pytest.raises(DeviceIdentityError, match="allowed by this configuration"):
-        ensure_upgrade_supported(
-            device,
-            allowed_arm_models=frozenset({ArmModel.XI1305}),
-        )

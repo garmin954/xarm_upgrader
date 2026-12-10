@@ -25,8 +25,9 @@ class CommonConfig:
     retry: int
     flash_retry: int
     log_dir: Path
-    #: 临时允许进入升级流程的额外 1305 机型；默认空，正式组合仍是
-    #: XS1305 + DG1000。只放宽机型门禁，不跳过 SN/控制器/架构校验。
+    #: 未来机型的显式例外；默认空。当前正式支持 XF1305/XI1305/XS1305 +
+    #: DG1000，因此这三种机型不需要它。只放宽机型门禁，不跳过
+    #: SN/控制器/架构/版本/包校验。
     allow_arm_models: frozenset[ArmModel] = frozenset()
     #: 受控的预检 CO0 辅助：默认关闭。开启后，生产预检在读取身份前把
     #: CO0 置高、身份读取后拉低再拉高，以便读取 servo/end_io 版本；

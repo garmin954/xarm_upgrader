@@ -193,11 +193,11 @@ def _load_common(parser: configparser.ConfigParser, root: Path) -> CommonConfig:
 
 
 def parse_allow_arm_models(values: str | Iterable[str]) -> frozenset[ArmModel]:
-    """解析临时允许的机型列表（逗号分隔或可迭代值）。
+    """解析未来机型的显式例外列表（逗号分隔或可迭代值）。
 
-    只接受本项目已识别的 1305 机型（XF1305/XI1305/XS1305）。该设置只放宽
-    ``ensure_upgrade_supported`` 的机型门禁；SN、控制器、架构、版本和包校验
-    仍然执行。默认空集合，正式组合仍是 XS1305 + DG1000。
+    当前 XF1305/XI1305/XS1305 已正式支持，该设置不再影响这三种机型；
+    它保留为未来 1305 机型的显式例外，只放宽 ``ensure_upgrade_supported``
+    的机型门禁；SN、控制器、架构、版本和包校验仍然执行。默认空集合。
     """
     tokens = values.split(",") if isinstance(values, str) else list(values)
     models: set[ArmModel] = set()

@@ -1,5 +1,38 @@
 # CHANGELOG
 
+## v1.92 — 2026-12-10
+
+主题：正式支持 XF1305 / XI1305 / XS1305 + DG1000。
+
+### 变更
+
+- `domain/policies/identity.py`：`SUPPORTED_UPGRADE_ARM_MODEL`（仅 XS1305）
+  改为 `SUPPORTED_UPGRADE_ARM_MODELS`（XF1305 / XI1305 / XS1305）；
+  `ensure_upgrade_supported()` 对三者均放行，控制器仍要求 DG1000。
+- `allow_arm_models` 降级为**未来机型预留**：对 XF/XI/XS 不再必要，也不再
+  产生“临时例外”计划警告；配置项与 CLI `--allow-arm-model` 保留兼容。
+- 更新 `ArmModel` 文档、配置/CLI 说明、README、`UPGRADE_FLOW`、`MODULES`、
+  `TESTING`、`CONFIGURATION`、`HARDWARE_TESTS`、`protocol-confirmation`
+  的支持矩阵与门禁描述。
+- `scripts/hardware_co0_enable_probe.py` 不再只认 XS1305；
+  `scripts/hardware_smoke.py` 的 `--allow-arm-model` 帮助文本同步更新。
+- 测试：`test_identity.py` 参数化验证三种机型；`test_build_plan.py` 验证
+  三种机型无需 `allow_arm_models` 即可生成 READY 计划；移除旧的 XF/XI 阻断断言。
+
+### 支持依据
+
+- XS1305、XI1305 已有既有真机记录（见 `docs/HARDWARE_TESTS.md`）；
+- 2026-12-10 需求方确认 XF1305 / XI1305 / XS1305 均已完成真机验收；
+  XF1305 的详细记录待补入 `docs/HARDWARE_TESTS.md`。
+
+### 验证
+
+```text
+ruff check / format --check   通过
+mypy src                      通过（99 source files）
+pytest                        1089 passed（Git Bash 环境）
+```
+
 ## v1.91 — 2026-12-10
 
 主题：把 `PreflightService` 拆成本地校验、设备快照读取和计划装配。

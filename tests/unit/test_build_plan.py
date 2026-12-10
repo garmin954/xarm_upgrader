@@ -203,38 +203,14 @@ def test_build_plan_does_not_warn_when_safe_and_pwr_share_minor(
 
 
 @pytest.mark.parametrize(
-    ("arm_sn", "arm_model", "axis"),
-    [
-        ("XF130512345678", ArmModel.XF1305, 5),
-        ("XI130512345678", ArmModel.XI1305, 6),
-    ],
-)
-def test_build_plan_blocks_arm_models_other_than_xs1305(
-    resource_tree: Path,
-    app_config: AppConfig,
-    arm_sn: str,
-    arm_model: ArmModel,
-    axis: int,
-) -> None:
-    """识别可以，升级不行：同代际的 XF/XI1305 在计划阶段被门禁阻断。"""
-    del resource_tree
-    session = _session(
-        _outdated_versions(),
-        identity=_device(arm_sn=arm_sn, arm_model=arm_model, axis_count=axis),
-    )
-
-    with pytest.raises(DeviceIdentityError, match=r"only XS1305 \+ DG1000"):
-        PreflightService().build_plan(session, _request(app_config))
-
-
-@pytest.mark.parametrize(
     ("arm_sn", "arm_model", "axis_count", "device_type"),
     [
-        ("XI130512345678", ArmModel.XI1305, 6, 6),
         ("XF130512345678", ArmModel.XF1305, 5, 5),
+        ("XI130512345678", ArmModel.XI1305, 6, 6),
+        ("XS130512345678", ArmModel.XS1305, 7, 7),
     ],
 )
-def test_build_plan_allows_explicit_extra_arm_model(
+def test_build_plan_supports_all_official_1305_models(
     resource_tree: Path,
     app_config: AppConfig,
     arm_sn: str,
@@ -242,12 +218,11 @@ def test_build_plan_allows_explicit_extra_arm_model(
     axis_count: int,
     device_type: int,
 ) -> None:
-    """显式 allow_arm_models 可放行 XI1305/XF1305，并在计划里留下警告。"""
+    """正式支持组合不再需要 allow_arm_models，计划直接 READY。"""
     del resource_tree
     common = dataclasses.replace(
         app_config.common,
         enabled_items=(UpgradeItemType.END_IO,),
-        allow_arm_models=frozenset({arm_model}),
     )
     config = dataclasses.replace(app_config, common=common)
     identity = _device(
@@ -264,7 +239,7 @@ def test_build_plan_allows_explicit_extra_arm_model(
     plan = PreflightService().build_plan(session, _request(config))
 
     assert plan.item_for(UpgradeItemType.END_IO).state is ModuleState.READY
-    assert any("allow_arm_models" in warning for warning in plan.warnings)
+    assert plan.warnings == ()
 
 
 def test_skipped_module_does_not_need_a_package(

@@ -8,9 +8,9 @@ from enum import Enum
 class ArmModel(str, Enum):
     """Arm family names recognised by the requirements.
 
-    The SN second-character axis mapping (F=5, I=6, S=7) is confirmed by the
-    xArm SDK source, but XS1305 hardware validation is still pending. Do not
-    treat model recognition as verified hardware support.
+    XF1305 (5 axes), XI1305 (6 axes), and XS1305 (7 axes) are all officially
+    supported with the DG1000 controller as of 2026-12-10. The SN second-
+    character axis mapping (F=5, I=6, S=7) is confirmed by the xArm SDK source.
     """
 
     XF1305 = "XF1305"
