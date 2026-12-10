@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import io
 import tarfile
+from dataclasses import dataclass
 from pathlib import Path
 
 BASE_CONFIG = """\
@@ -50,6 +51,54 @@ PLAIN_FILES = (
 
 #: 兼容旧引用；列出全部夹具文件。
 PACKAGE_FILES = (FIRMWARE_PACKAGE, STUDIO_PACKAGE, *PLAIN_FILES)
+
+
+@dataclass(frozen=True, slots=True)
+class ProgressRecord:
+    """一条被测试收集到的进度日志。"""
+
+    ip: str
+    module: str
+    level: str
+    message: str
+
+
+class RecordingProgressLogger:
+    """收集某一设备/模块上下文的进度消息。"""
+
+    def __init__(self, records: list[ProgressRecord], ip: str, module: str) -> None:
+        self._records = records
+        self._ip = ip
+        self._module = module
+
+    def debug(self, message: str, *args: object) -> None:
+        self._append("debug", message, args)
+
+    def info(self, message: str, *args: object) -> None:
+        self._append("info", message, args)
+
+    def warning(self, message: str, *args: object) -> None:
+        self._append("warning", message, args)
+
+    def error(self, message: str, *args: object) -> None:
+        self._append("error", message, args)
+
+    def _append(self, level: str, message: str, args: tuple[object, ...]) -> None:
+        rendered = message % args if args else message
+        self._records.append(ProgressRecord(self._ip, self._module, level, rendered))
+
+
+class RecordingProgressReporter:
+    """``ProgressReporter`` 的测试实现；不需要配置全局 logging。"""
+
+    def __init__(self) -> None:
+        self.records: list[ProgressRecord] = []
+
+    def for_device(self, ip: str, upgrade_module: str = "-") -> RecordingProgressLogger:
+        return RecordingProgressLogger(self.records, ip, upgrade_module)
+
+    def messages(self, *, level: str | None = None) -> list[str]:
+        return [record.message for record in self.records if level is None or record.level == level]
 
 
 def write_firmware_package(

@@ -88,14 +88,18 @@ Ctrl+C 误判为设备失败。需要同时处理两者时捕获 `UpgradeAbort`�
 1. 批次开始：设备数量与配置路径；
 2. 每台设备：`device i/N: connecting and building the plan`；
 3. 预检：连接、架构、身份（SN/机型/控制器/轴数）、六类版本读取、选包；
-4. 计划摘要：每个模块 `当前->目标` 或 `(skip)`，以及 `requires_reboot`；
+4. 计划摘要：每个模块 `当前->目标` 或 `(skip)`、`requires_reboot`，每个
+   READY 模块实际选中的包路径/大小/SHA256（`package selected: ...`），以及
+   `plan.notes`（`plan note: ...`）；
 5. 加锁：获取前/获取成功/设备忙；
 6. 逐模块：`module i/N: installing ...`、`installed in ...s`、失败/取消；
    模块结束后记录设备端脚本输出的最后 20 行（`device output (last N ...)`
-   与 `  | ...`），空行忽略；
+   与 `  | ...`），空行忽略；同时逐条记录 `InstallReport.steps`
+   （name / exit_status / succeeded / message）、`failure_step` 与 warnings；
 7. 长操作：上传包大小与耗时、Studio 停进程/备份/安装/校验/回滚、
    驱动板 `flashing board N` 与逐板耗时；
-8. 重启：下发命令、等待重连、就绪耗时；
+8. 重启：下发命令、等待重连、就绪耗时；失败时记录
+   `ReconnectReport.attempts` 与 `failed_probe`；
 9. 复检：逐模块 `verified` / `unchanged` / 失败原因；
 10. 清理与批次汇总。
 
@@ -105,8 +109,10 @@ Ctrl+C 误判为设备失败。需要同时处理两者时捕获 `UpgradeAbort`�
 写入前按脱敏规则处理，并限制为最后 20 行、单行 500 字符。
 
 日志不得包含密码、Token、私钥或完整远端命令；IP、板号、版本、包大小与
-耗时可以记录。新增步骤时使用 `progress_logger(ip, module)`，不要用
-`print()` 绕过日志体系。
+耗时可以记录。新增步骤时使用已注入的
+`ProgressReporter.for_device(ip, module)`，不要直接导入 `progress_logger`
+或用 `print()` 绕过日志体系；只有组合根（`api.py`、脚本入口）选择具体
+`ProgressReporter` 实现。
 
 ## 10. 工程质量门禁
 

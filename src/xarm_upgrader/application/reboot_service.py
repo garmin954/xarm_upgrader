@@ -25,11 +25,11 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from xarm_upgrader.application.progress import DEFAULT_PROGRESS_REPORTER, ProgressReporter
 from xarm_upgrader.domain.cancellation import CancellationCheck
 from xarm_upgrader.domain.exceptions import ConfigurationError, RemoteCommandError
 from xarm_upgrader.domain.exceptions import ConnectionError as DeviceConnectionError
 from xarm_upgrader.domain.ports import RebootableSession
-from xarm_upgrader.infrastructure.logging import progress_logger
 
 #: 重启命令本身失败时可能出现的异常。
 #: 设备重启断开 SSH，Paramiko 通常抛 EOFError/OSError，socket 层抛
@@ -67,8 +67,14 @@ class RebootService:
     ``clock`` 可注入以便测试使用虚拟时间；生产默认 ``time.monotonic``。
     """
 
-    def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
+    def __init__(
+        self,
+        clock: Callable[[], float] = time.monotonic,
+        *,
+        reporter: ProgressReporter = DEFAULT_PROGRESS_REPORTER,
+    ) -> None:
         self._clock = clock
+        self._reporter = reporter
 
     def reboot_once_and_wait(
         self,
@@ -100,7 +106,7 @@ class RebootService:
         except _REBOOT_DROP_EXCEPTIONS:
             # 连接中断是重启的预期表现，不视为失败；判断权交给重连等待。
             dropped = True
-        progress_logger(session.ip, "reboot").info(
+        self._reporter.for_device(session.ip, "reboot").info(
             "reboot command sent (connection_dropped=%s); waiting up to %.0fs for reconnect",
             dropped,
             timeout_s,

@@ -21,6 +21,11 @@ from xarm_upgrader.application.co0_version_window import (
     CO0_VERSION_TIMEOUT_S,
     Co0VersionWindow,
 )
+from xarm_upgrader.application.progress import (
+    DEFAULT_PROGRESS_REPORTER,
+    ProgressLogger,
+    ProgressReporter,
+)
 from xarm_upgrader.domain.enums.errors import ErrorCode
 from xarm_upgrader.domain.enums.modules import UpgradeItemType
 from xarm_upgrader.domain.enums.states import ModuleState
@@ -30,7 +35,6 @@ from xarm_upgrader.domain.models.results import ModuleResult
 from xarm_upgrader.domain.models.upgrade import UpgradeItem, UpgradePlan
 from xarm_upgrader.domain.policies.ordering import UPGRADE_ORDER
 from xarm_upgrader.domain.ports import VerificationOutputControl, VersionReadSession
-from xarm_upgrader.infrastructure.logging import DeviceLoggerAdapter, progress_logger
 
 
 class VerificationService:
@@ -43,11 +47,13 @@ class VerificationService:
         sleep: Callable[[float], None] = time.sleep,
         co0_timeout_s: float = CO0_VERSION_TIMEOUT_S,
         co0_poll_s: float = CO0_VERSION_POLL_S,
+        reporter: ProgressReporter = DEFAULT_PROGRESS_REPORTER,
     ) -> None:
         self._clock = clock
         self._sleep = sleep
         self._co0_timeout_s = co0_timeout_s
         self._co0_poll_s = co0_poll_s
+        self._reporter = reporter
 
     def verify(
         self,
@@ -76,7 +82,7 @@ class VerificationService:
                 result = _verify_servo(planned, versions, axis_count=plan.device.axis_count)
             else:
                 result = _verify_single(item, planned, versions)
-            _log_verify_result(progress_logger(ip, item.value), result)
+            _log_verify_result(self._reporter.for_device(ip, item.value), result)
             results.append(result)
         return tuple(results)
 
@@ -94,7 +100,7 @@ class VerificationService:
                 raise
             assert output_control is not None  # _use_co0 已保证
             ip = session.ip
-            progress_logger(ip, "verification").info(
+            self._reporter.for_device(ip, "verification").info(
                 "version read failed; setting CO0 high and retrying without "
                 "enabling the arm (first error: %s)",
                 first_error,
@@ -134,7 +140,7 @@ class VerificationService:
         return session.read_versions()
 
 
-def _log_verify_result(module_log: DeviceLoggerAdapter, result: ModuleResult) -> None:
+def _log_verify_result(module_log: ProgressLogger, result: ModuleResult) -> None:
     """输出单个模块的复检结果。"""
     if result.state is ModuleState.FAILED:
         module_log.error("verification failed: %s", result.message or "no detail")

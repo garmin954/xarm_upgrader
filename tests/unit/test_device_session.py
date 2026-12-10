@@ -45,6 +45,29 @@ from xarm_upgrader.infrastructure.ssh.credentials import (
 IP = "192.168.1.76"
 
 
+class RecordingProgressLogger:
+    """记录 session 发出的进度日志，不依赖全局 logging 配置。
+
+    同时满足 ``ProgressReporter``（``for_device`` 返回自身）与
+    ``ProgressLogger``；测试把它注入会话即可，不需要 monkeypatch 模块。
+    """
+
+    def __init__(self) -> None:
+        self.info_messages: list[str] = []
+        self.warning_messages: list[str] = []
+        self.devices: list[tuple[str, str]] = []
+
+    def for_device(self, ip: str, upgrade_module: str = "-") -> RecordingProgressLogger:
+        self.devices.append((ip, upgrade_module))
+        return self
+
+    def info(self, message: str, *args: object) -> None:
+        self.info_messages.append(message % args if args else message)
+
+    def warning(self, message: str, *args: object) -> None:
+        self.warning_messages.append(message % args if args else message)
+
+
 def _sdk_factory(sdk: Any = None) -> Any:
     """返回符合 ``SdkFactory`` 签名（接受 ip）的假工厂。"""
     replacement = sdk if sdk is not None else FakeSdk()
@@ -204,7 +227,7 @@ def _versions() -> DeviceVersions:
 class Harness:
     """把会话的所有协作者替换成假对象。"""
 
-    def __init__(self, **option_overrides: Any) -> None:
+    def __init__(self, *, reporter: Any = None, **option_overrides: Any) -> None:
         self.transport = FakeTransport(
             outputs={"uname -m": "aarch64\n", "true": ""},
         )
@@ -221,6 +244,7 @@ class Harness:
             version_reader=self._read_versions,
             studio_reader=self._read_studio,
             new_firmware_probe=lambda: True,
+            **({"reporter": reporter} if reporter is not None else {}),
         )
 
     def _read_identity(self, adapter: Any, architecture: Architecture) -> DeviceInfo:
@@ -412,6 +436,18 @@ def test_studio_failure_does_not_block_other_modules() -> None:
     harness.session.connect(timeout_s=10)
     versions = harness.session.read_versions()
     assert versions.firmware == Version.parse("2.8.2")
+
+
+def test_studio_read_warning_is_logged() -> None:
+    """非 strict 读取不能静默吞掉 Studio 失败。"""
+    recorder = RecordingProgressLogger()
+    harness = Harness(reporter=recorder)
+    harness.studio_error = DeviceReadError("studio ws unavailable")
+    harness.session.connect(timeout_s=10)
+
+    harness.session.read_versions()
+
+    assert any("studio ws unavailable" in message for message in recorder.warning_messages)
 
 
 def test_read_strict_versions_raises_when_studio_fails() -> None:
@@ -615,6 +651,22 @@ def test_wait_until_ready_returns_false_on_timeout() -> None:
     harness.session.reboot()
     harness.transport.connect_error = OSError("still down")
     assert harness.session.wait_until_ready(1) is False
+
+
+def test_reconnect_timeout_logs_attempts_and_failed_probe() -> None:
+    """ReconnectReport 以前只被压成 bool；现在把 attempts/failed_probe 记进日志。"""
+    recorder = RecordingProgressLogger()
+    harness = Harness(reporter=recorder)
+    harness.session.connect(timeout_s=10)
+    harness.session.reboot()
+    harness.transport.connect_error = OSError("still down")
+
+    assert harness.session.wait_until_ready(0.5) is False
+
+    assert any(
+        "attempt(s)" in message and "last probe=" in message
+        for message in recorder.warning_messages
+    )
 
 
 def test_lock_can_be_reacquired_after_reconnect() -> None:

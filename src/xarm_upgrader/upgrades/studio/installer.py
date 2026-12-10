@@ -32,6 +32,11 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
+from xarm_upgrader.application.progress import (
+    DEFAULT_PROGRESS_REPORTER,
+    ProgressLogger,
+    ProgressReporter,
+)
 from xarm_upgrader.domain.enums.errors import ErrorCode
 from xarm_upgrader.domain.enums.modules import UpgradeItemType
 from xarm_upgrader.domain.exceptions import (
@@ -44,7 +49,6 @@ from xarm_upgrader.domain.models.commands import RemoteCommandResult
 from xarm_upgrader.domain.models.packages import Package
 from xarm_upgrader.domain.models.upgrade import InstallReport, InstallStep, UpgradeContext
 from xarm_upgrader.domain.ports import DeviceSession
-from xarm_upgrader.infrastructure.logging import progress_logger
 from xarm_upgrader.infrastructure.ssh.output import OUTPUT_TAIL_LINES, collect_output_tail
 from xarm_upgrader.upgrades.base import BaseUpgrader
 from xarm_upgrader.upgrades.studio.package import KEY_FILES, StudioPackageInfo, read_package_info
@@ -66,6 +70,17 @@ class _StaleBackupError(Exception):
 class StudioInstaller:
     """在控制器上安装 Studio 离线包；不负责重启，也不清理备份。"""
 
+    def __init__(
+        self,
+        *,
+        reporter: ProgressReporter = DEFAULT_PROGRESS_REPORTER,
+    ) -> None:
+        self._reporter = reporter
+
+    def _log(self, device: DeviceSession) -> ProgressLogger:
+        """当前设备的 studio 模块日志；不依赖全局 logger。"""
+        return self._reporter.for_device(str(getattr(device, "ip", "-")), "studio")
+
     def install(
         self,
         device: DeviceSession,
@@ -80,7 +95,7 @@ class StudioInstaller:
         started = datetime.now(timezone.utc)
         steps: list[InstallStep] = []
         package_path = Path(package.path)
-        studio_log = progress_logger(str(getattr(device, "ip", "-")), "studio")
+        studio_log = self._log(device)
 
         try:
             package_info = read_package_info(package_path)
@@ -408,13 +423,11 @@ class StudioInstaller:
                 timeout_s=context.command_timeout_s,
             )
         except UpgradeError as exc:
-            progress_logger(str(getattr(device, "ip", "-")), "studio").warning(
-                "cannot read %s: %s", REMOTE_LOG_PATH, exc
-            )
+            self._log(device).warning("cannot read %s: %s", REMOTE_LOG_PATH, exc)
             return ""
         if not result.succeeded:
             detail = result.stderr.strip()[:200] or "no stderr"
-            progress_logger(str(getattr(device, "ip", "-")), "studio").warning(
+            self._log(device).warning(
                 "cannot read %s: exit status %s (%s)",
                 REMOTE_LOG_PATH,
                 result.exit_status,
@@ -662,8 +675,13 @@ class StudioUpgrader(BaseUpgrader):
 
     item = UpgradeItemType.STUDIO
 
-    def __init__(self, installer: StudioInstaller | None = None) -> None:
-        self._installer = installer or StudioInstaller()
+    def __init__(
+        self,
+        installer: StudioInstaller | None = None,
+        *,
+        reporter: ProgressReporter = DEFAULT_PROGRESS_REPORTER,
+    ) -> None:
+        self._installer = installer or StudioInstaller(reporter=reporter)
 
     def install(
         self,

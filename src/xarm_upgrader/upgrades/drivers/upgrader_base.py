@@ -23,6 +23,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from pathlib import Path
 
+from xarm_upgrader.application.progress import DEFAULT_PROGRESS_REPORTER, ProgressReporter
 from xarm_upgrader.domain.enums.errors import ErrorCode
 from xarm_upgrader.domain.enums.modules import UpgradeItemType
 from xarm_upgrader.domain.models.packages import Package
@@ -41,8 +42,13 @@ from xarm_upgrader.upgrades.drivers.flash_tool import (
 class DriverUpgrader(BaseUpgrader):
     """一块驱动板的升级器；子类只需给出板号集合。"""
 
-    def __init__(self, flash_tool: ControllerFlashTool | None = None) -> None:
-        self._flash_tool = flash_tool or ControllerFlashTool()
+    def __init__(
+        self,
+        flash_tool: ControllerFlashTool | None = None,
+        *,
+        reporter: ProgressReporter = DEFAULT_PROGRESS_REPORTER,
+    ) -> None:
+        self._flash_tool = flash_tool or ControllerFlashTool(reporter=reporter)
 
     def board_ids(self, context: UpgradeContext) -> tuple[int, ...]:
         """本模块要烧写的板号，按执行顺序。"""

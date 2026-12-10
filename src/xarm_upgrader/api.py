@@ -27,6 +27,7 @@ from xarm_upgrader.devices.device_factory import XArmControllerFactory
 from xarm_upgrader.domain.cancellation import CancellationCheck
 from xarm_upgrader.domain.exceptions import ConfigurationError
 from xarm_upgrader.domain.models.results import BatchResult
+from xarm_upgrader.infrastructure.logging import LoggingProgressReporter
 from xarm_upgrader.upgrades.registry import create_upgraders
 from xarm_upgrader.utils.paths import resolve_input_path
 
@@ -77,12 +78,21 @@ def run_upgrade(
 
 
 def _build_batch_manager(factory: DeviceFactory | None = None) -> BatchManager:
+    # 组合根统一选择一个日志落点，再注入所有协作者；Application/Device/
+    # Upgrade 层不再各自导入 infrastructure.logging。
+    reporter = LoggingProgressReporter()
     results = ResultService()
     orchestrator = UpgradeOrchestrator(
-        preflight=PreflightService(),
-        runner=DeviceUpgradeRunner(create_upgraders()),
-        reboot=RebootService(),
-        verification=VerificationService(),
+        preflight=PreflightService(reporter=reporter),
+        runner=DeviceUpgradeRunner(create_upgraders(reporter), reporter=reporter),
+        reboot=RebootService(reporter=reporter),
+        verification=VerificationService(reporter=reporter),
         results=results,
+        reporter=reporter,
     )
-    return BatchManager(factory or XArmControllerFactory(), orchestrator, results=results)
+    return BatchManager(
+        factory or XArmControllerFactory(reporter=reporter),
+        orchestrator,
+        results=results,
+        reporter=reporter,
+    )

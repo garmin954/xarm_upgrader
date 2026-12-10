@@ -33,6 +33,7 @@ from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 
+from xarm_upgrader.application.progress import DEFAULT_PROGRESS_REPORTER, ProgressReporter
 from xarm_upgrader.domain.enums.errors import ErrorCode
 from xarm_upgrader.domain.enums.modules import UpgradeItemType
 from xarm_upgrader.domain.exceptions import (
@@ -48,7 +49,6 @@ from xarm_upgrader.domain.models.upgrade import InstallStep, UpgradeContext
 from xarm_upgrader.domain.models.version import Version
 from xarm_upgrader.domain.policies.boot import end_io_boot_id
 from xarm_upgrader.domain.ports import DeviceSession
-from xarm_upgrader.infrastructure.logging import progress_logger
 from xarm_upgrader.infrastructure.logging.redaction import redact_text
 from xarm_upgrader.infrastructure.ssh.output import OUTPUT_TAIL_LINES, collect_output_tail
 
@@ -182,6 +182,13 @@ class FlashSession:
 class ControllerFlashTool:
     """在控制器上调用 ``flash.py``；每块板只调用一次。"""
 
+    def __init__(
+        self,
+        *,
+        reporter: ProgressReporter = DEFAULT_PROGRESS_REPORTER,
+    ) -> None:
+        self._reporter = reporter
+
     def flash(
         self,
         device: DeviceSession,
@@ -226,16 +233,16 @@ class ControllerFlashTool:
         if _needs_motor_gate(boards):
             # 断使能只是关节（Servo，板号 1-7）烧写的前置条件；末端/安全/
             # 电源板不在生产“断开电机”流程内，不读取也不阻断。
-            progress_logger(str(getattr(device, "ip", "-")), boards[0].item.value).info(
+            self._reporter.for_device(str(getattr(device, "ip", "-")), boards[0].item.value).info(
                 "checking that every joint is disabled before flashing"
             )
             disabled = self._check_motors_disabled(device, context)
             if disabled is not None:
                 # 具体原因由模块汇总和设备最终结果统一输出；这里只留调试
                 # 细节，避免同一个门禁失败在日志里重复出现多条 ERROR。
-                progress_logger(str(getattr(device, "ip", "-")), boards[0].item.value).debug(
-                    "motor enable gate refused flashing: %s", disabled.reason
-                )
+                self._reporter.for_device(
+                    str(getattr(device, "ip", "-")), boards[0].item.value
+                ).debug("motor enable gate refused flashing: %s", disabled.reason)
                 return disabled
 
         io_text = self._resolve_io_version(boards, io_version)
@@ -252,7 +259,7 @@ class ControllerFlashTool:
 
         steps: list[InstallStep] = []
         ip = str(getattr(device, "ip", "-"))
-        prepare_log = progress_logger(ip, boards[0].item.value)
+        prepare_log = self._reporter.for_device(ip, boards[0].item.value)
         try:
             prepare_log.info("preparing the flash tool archive")
             steps.append(self._upload_tool(device, context))
@@ -264,7 +271,7 @@ class ControllerFlashTool:
             for board in boards:
                 if board.remote_bin_name in uploaded:
                     continue
-                progress_logger(ip, board.item.value).info(
+                self._reporter.for_device(ip, board.item.value).info(
                     "uploading board %d binary %s",
                     board.board_id,
                     board.remote_bin_name,
@@ -283,7 +290,7 @@ class ControllerFlashTool:
 
         results: list[BoardFlashResult] = []
         for board in boards:
-            board_log = progress_logger(ip, board.item.value)
+            board_log = self._reporter.for_device(ip, board.item.value)
             board_log.info("flashing board %d", board.board_id)
             board_started = time.monotonic()
             result = self._flash_one(device, context, board, io_text)

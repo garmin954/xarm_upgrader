@@ -26,6 +26,11 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
+from xarm_upgrader.application.progress import (
+    DEFAULT_PROGRESS_REPORTER,
+    ProgressLogger,
+    ProgressReporter,
+)
 from xarm_upgrader.domain.enums.errors import ErrorCode
 from xarm_upgrader.domain.enums.modules import UpgradeItemType
 from xarm_upgrader.domain.exceptions import RemoteCommandError, TransferError, UpgradeError
@@ -33,7 +38,6 @@ from xarm_upgrader.domain.models.commands import RemoteCommandResult
 from xarm_upgrader.domain.models.packages import Package
 from xarm_upgrader.domain.models.upgrade import InstallReport, InstallStep, UpgradeContext
 from xarm_upgrader.domain.ports import DeviceSession
-from xarm_upgrader.infrastructure.logging import progress_logger
 from xarm_upgrader.infrastructure.ssh.output import OUTPUT_TAIL_LINES, collect_output_tail
 
 REMOTE_WORK_DIR = "/home/uf/xArm"
@@ -133,6 +137,17 @@ install $source_path $target_path $xarm_axis $xarm_type
 class FirmwareInstaller:
     """在控制器上安装固件包；不负责重启或复检。"""
 
+    def __init__(
+        self,
+        *,
+        reporter: ProgressReporter = DEFAULT_PROGRESS_REPORTER,
+    ) -> None:
+        self._reporter = reporter
+
+    def _log(self, device: DeviceSession) -> ProgressLogger:
+        """当前设备的 firmware 模块日志；不依赖全局 logger。"""
+        return self._reporter.for_device(str(getattr(device, "ip", "-")), "firmware")
+
     def install(
         self,
         device: DeviceSession,
@@ -190,14 +205,15 @@ class FirmwareInstaller:
 
         output_tail: tuple[str, ...] = ()
         install_attempted = False
+        device_log = self._log(device)
         try:
-            progress_logger(str(getattr(device, "ip", "-")), "firmware").info(
+            device_log.info(
                 "uploading package %.1f MB",
                 package_path.stat().st_size / (1024 * 1024),
             )
             upload_started = time.monotonic()
             steps.append(self._upload_package(device, context, package_path))
-            progress_logger(str(getattr(device, "ip", "-")), "firmware").info(
+            device_log.info(
                 "package uploaded in %.1fs; running install script",
                 time.monotonic() - upload_started,
             )
@@ -223,7 +239,7 @@ class FirmwareInstaller:
                     f"{result.stderr.strip()[:400]}",
                     stage="run_install",
                 )
-            progress_logger(str(getattr(device, "ip", "-")), "firmware").info(
+            device_log.info(
                 "firmware files installed; the version is confirmed after the controller reboot"
             )
         except (TransferError, RemoteCommandError) as exc:
@@ -315,13 +331,11 @@ class FirmwareInstaller:
                 timeout_s=context.command_timeout_s,
             )
         except UpgradeError as exc:
-            progress_logger(str(getattr(device, "ip", "-")), "firmware").warning(
-                "cannot read %s: %s", REMOTE_LOG_PATH, exc
-            )
+            self._log(device).warning("cannot read %s: %s", REMOTE_LOG_PATH, exc)
             return ""
         if not result.succeeded:
             detail = result.stderr.strip()[:200] or "no stderr"
-            progress_logger(str(getattr(device, "ip", "-")), "firmware").warning(
+            self._log(device).warning(
                 "cannot read %s: exit status %s (%s)",
                 REMOTE_LOG_PATH,
                 result.exit_status,

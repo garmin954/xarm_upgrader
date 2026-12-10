@@ -6,6 +6,11 @@ from xarm_upgrader.application.cancellation_service import CancellationToken
 from xarm_upgrader.application.failure_policy import FailurePhase, is_cancellation
 from xarm_upgrader.application.models import BatchRequest
 from xarm_upgrader.application.ports import DeviceFactory
+from xarm_upgrader.application.progress import (
+    DEFAULT_PROGRESS_REPORTER,
+    ProgressLogger,
+    ProgressReporter,
+)
 from xarm_upgrader.application.result_service import ResultService, utcnow
 from xarm_upgrader.application.upgrade_orchestrator import UpgradeOrchestrator
 from xarm_upgrader.domain.cancellation import CancellationCheck
@@ -13,7 +18,6 @@ from xarm_upgrader.domain.enums.states import DeviceState, ModuleState
 from xarm_upgrader.domain.exceptions import UpgradeAbort
 from xarm_upgrader.domain.models.results import BatchResult, DeviceUpgradeResult
 from xarm_upgrader.domain.ports import DeviceSession
-from xarm_upgrader.infrastructure.logging import DeviceLoggerAdapter, progress_logger
 
 
 class BatchManager:
@@ -35,10 +39,13 @@ class BatchManager:
         factory: DeviceFactory,
         orchestrator: UpgradeOrchestrator,
         results: ResultService | None = None,
+        *,
+        reporter: ProgressReporter = DEFAULT_PROGRESS_REPORTER,
     ) -> None:
         self._factory = factory
         self._orchestrator = orchestrator
         self._results = results or ResultService()
+        self._reporter = reporter
 
     def run(
         self,
@@ -63,7 +70,7 @@ class BatchManager:
 
         total = len(request.ips)
         # 批次日志用 "-" 作为伪 IP，和设备级日志区分。
-        progress_logger("-").info(
+        self._reporter.for_device("-").info(
             "batch start: %d device(s), config=%s",
             total,
             request.config.config_path,
@@ -71,7 +78,7 @@ class BatchManager:
 
         # 严格按输入顺序逐台执行：这里是同步循环，下一台必须等上一台结束。
         for index, ip in enumerate(request.ips, start=1):
-            device_log = progress_logger(ip)
+            device_log = self._reporter.for_device(ip)
             # 启动新设备前检查取消：取消后不再建立新连接，也不创建新会话。
             if token.is_cancelled:
                 cancelled = True
@@ -145,7 +152,7 @@ class BatchManager:
             cancelled=cancelled,
         )
         # 汇总日志和返回值使用同一个 BatchResult，避免两处口径不一致。
-        progress_logger("-").info(
+        self._reporter.for_device("-").info(
             "batch finished: %d/%d device(s) succeeded, cancelled=%s, duration=%.1fs",
             len(batch.successful_devices),
             len(devices),
@@ -156,7 +163,7 @@ class BatchManager:
 
 
 def _log_device_result(
-    device_log: DeviceLoggerAdapter,
+    device_log: ProgressLogger,
     index: int,
     total: int,
     result: DeviceUpgradeResult,

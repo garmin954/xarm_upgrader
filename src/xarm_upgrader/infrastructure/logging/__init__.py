@@ -7,6 +7,7 @@ import sys
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
+from xarm_upgrader.application.progress import ProgressLogger
 from xarm_upgrader.domain.exceptions import ResourceValidationError
 from xarm_upgrader.infrastructure.logging.context import (
     DeviceLoggerAdapter,
@@ -44,6 +45,44 @@ def progress_logger(ip: str, upgrade_module: str = "-") -> DeviceLoggerAdapter:
     步骤输出同格式的进度行。
     """
     return device_logger(get_logger(), ip=ip, upgrade_module=upgrade_module)
+
+
+class LoggingProgressLogger:
+    """把 ``ProgressLogger`` 调用转交给设备上下文日志适配器。
+
+    ``DeviceLoggerAdapter`` 负责补 IP/模块字段；本类只做协议适配，不改变
+    级别、格式或脱敏规则。
+    """
+
+    __slots__ = ("_adapter",)
+
+    def __init__(self, adapter: DeviceLoggerAdapter) -> None:
+        self._adapter = adapter
+
+    def debug(self, message: str, *args: object) -> None:
+        self._adapter.debug(message, *args)
+
+    def info(self, message: str, *args: object) -> None:
+        self._adapter.info(message, *args)
+
+    def warning(self, message: str, *args: object) -> None:
+        self._adapter.warning(message, *args)
+
+    def error(self, message: str, *args: object) -> None:
+        self._adapter.error(message, *args)
+
+
+class LoggingProgressReporter:
+    """``ProgressReporter`` 的生产实现：写入 ``xarm_upgrader`` logger。
+
+    需要把进度日志导向其它落点（测试收集器、内存缓冲、外部 sink）时，
+    由组合根（``api.py`` 或脚本）注入别的实现。
+    """
+
+    __slots__ = ()
+
+    def for_device(self, ip: str, upgrade_module: str = "-") -> ProgressLogger:
+        return LoggingProgressLogger(progress_logger(ip, upgrade_module))
 
 
 def configure_logging(
@@ -106,6 +145,8 @@ __all__ = [
     "LOG_FILENAME",
     "DeviceLoggerAdapter",
     "LogContextFilter",
+    "LoggingProgressLogger",
+    "LoggingProgressReporter",
     "RedactingFilter",
     "RedactingFormatter",
     "build_formatter",

@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+from xarm_upgrader.application.progress import DEFAULT_PROGRESS_REPORTER, ProgressReporter
 from xarm_upgrader.domain.enums.modules import UpgradeItemType
 from xarm_upgrader.domain.models.packages import Package
 from xarm_upgrader.domain.models.upgrade import InstallReport, UpgradeContext
@@ -25,8 +26,13 @@ class FirmwareUpgrader(BaseUpgrader):
 
     item = UpgradeItemType.FIRMWARE
 
-    def __init__(self, installer: FirmwareInstaller | None = None) -> None:
-        self._installer = installer or FirmwareInstaller()
+    def __init__(
+        self,
+        installer: FirmwareInstaller | None = None,
+        *,
+        reporter: ProgressReporter = DEFAULT_PROGRESS_REPORTER,
+    ) -> None:
+        self._installer = installer or FirmwareInstaller(reporter=reporter)
 
     def install(
         self,

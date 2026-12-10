@@ -19,6 +19,7 @@ import socket
 import uuid
 from collections.abc import Callable
 
+from xarm_upgrader.application.progress import DEFAULT_PROGRESS_REPORTER, ProgressReporter
 from xarm_upgrader.config.models import AppConfig
 from xarm_upgrader.devices.xarm_controller.session import (
     SessionOptions,
@@ -71,11 +72,13 @@ class XArmControllerFactory:
         sdk_factory: Callable[[str], object] = default_sdk_factory,
         client_id: str | None = None,
         task_id_factory: Callable[[], str] | None = None,
+        reporter: ProgressReporter = DEFAULT_PROGRESS_REPORTER,
     ) -> None:
         self._transport_factory = transport_factory or _default_transport_factory
         self._sdk_factory = sdk_factory
         self._client_id = client_id
         self._task_id_factory = task_id_factory or (lambda: uuid.uuid4().hex)
+        self._reporter = reporter
 
     def open(self, ip: str, *, config: AppConfig) -> DeviceSession:
         """构造一个未连接的会话；每次调用都是全新实例。"""
@@ -97,6 +100,7 @@ class XArmControllerFactory:
             # 需要，未启用时不应让 get_servo_version/get_tgpio_version 的
             # code 10 阻断 Safe/PWR 等无关模块。
             version_items=config.common.enabled_items,
+            reporter=self._reporter,
         )
 
 

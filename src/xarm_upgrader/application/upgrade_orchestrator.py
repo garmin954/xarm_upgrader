@@ -32,6 +32,11 @@ from xarm_upgrader.application.device_upgrade_runner import DeviceUpgradeRunner
 from xarm_upgrader.application.failure_policy import FailurePhase, is_cancellation
 from xarm_upgrader.application.models import BatchRequest, DeviceUpgradeRun, ModuleRun
 from xarm_upgrader.application.preflight_service import PreflightService
+from xarm_upgrader.application.progress import (
+    DEFAULT_PROGRESS_REPORTER,
+    ProgressLogger,
+    ProgressReporter,
+)
 from xarm_upgrader.application.reboot_service import RebootService
 from xarm_upgrader.application.result_service import ResultService, utcnow
 from xarm_upgrader.application.verification_service import VerificationService
@@ -48,7 +53,6 @@ from xarm_upgrader.domain.exceptions import (
 from xarm_upgrader.domain.models.results import DeviceUpgradeResult, ModuleResult
 from xarm_upgrader.domain.models.upgrade import UpgradeItem, UpgradePlan
 from xarm_upgrader.domain.ports import DeviceSession
-from xarm_upgrader.infrastructure.logging import DeviceLoggerAdapter, progress_logger
 
 
 class UpgradeOrchestrator:
@@ -62,12 +66,14 @@ class UpgradeOrchestrator:
         reboot: RebootService,
         verification: VerificationService,
         results: ResultService,
+        reporter: ProgressReporter = DEFAULT_PROGRESS_REPORTER,
     ) -> None:
         self._preflight = preflight
         self._runner = runner
         self._reboot = reboot
         self._verification = verification
         self._results = results
+        self._reporter = reporter
 
     def upgrade_device(
         self,
@@ -79,7 +85,7 @@ class UpgradeOrchestrator:
         """执行一台设备的完整流程；所有预期错误都转成结果，不向外抛。"""
         started = utcnow()
         ip = session.ip
-        device_log = progress_logger(ip)
+        device_log = self._reporter.for_device(ip)
 
         try:
             device_log.info("preflight: connecting and reading identity/versions")
@@ -277,7 +283,7 @@ class UpgradeOrchestrator:
         return warnings
 
 
-def _log_abort(device_log: DeviceLoggerAdapter, stage: str, error: UpgradeAbort) -> None:
+def _log_abort(device_log: ProgressLogger, stage: str, error: UpgradeAbort) -> None:
     """取消记 WARNING，失败记 ERROR；设备状态由 ``ResultService`` 决定。"""
     if is_cancellation(error):
         device_log.warning("%s cancelled: %s", stage, error)
@@ -309,7 +315,7 @@ def _not_started_modules(plan: UpgradePlan) -> tuple[ModuleResult, ...]:
     )
 
 
-def _log_plan(device_log: DeviceLoggerAdapter, plan: UpgradePlan) -> None:
+def _log_plan(device_log: ProgressLogger, plan: UpgradePlan) -> None:
     """一行输出计划摘要，便于控制台直接看到哪些模块会写设备。"""
     parts: list[str] = []
     for item in plan.items:

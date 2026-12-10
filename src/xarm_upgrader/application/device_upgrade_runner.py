@@ -23,6 +23,12 @@ from xarm_upgrader.application.models import (
     DeviceUpgradeRun,
     ModuleRun,
 )
+from xarm_upgrader.application.progress import (
+    DEFAULT_PROGRESS_REPORTER,
+    ProgressLogger,
+    ProgressReporter,
+)
+from xarm_upgrader.application.report_projection import install_report_lines
 from xarm_upgrader.domain.cancellation import CancellationCheck
 from xarm_upgrader.domain.enums.modules import UpgradeItemType
 from xarm_upgrader.domain.enums.states import ModuleState
@@ -41,13 +47,17 @@ from xarm_upgrader.domain.models.upgrade import (
 )
 from xarm_upgrader.domain.policies.ordering import UPGRADE_ORDER
 from xarm_upgrader.domain.ports import DeviceSession, ModuleInstaller
-from xarm_upgrader.infrastructure.logging import DeviceLoggerAdapter, progress_logger
 
 
 class DeviceUpgradeRunner:
     """Runs enabled modules in the fixed order, one at a time."""
 
-    def __init__(self, upgraders: Iterable[ModuleInstaller]) -> None:
+    def __init__(
+        self,
+        upgraders: Iterable[ModuleInstaller],
+        *,
+        reporter: ProgressReporter = DEFAULT_PROGRESS_REPORTER,
+    ) -> None:
         by_item: dict[UpgradeItemType, ModuleInstaller] = {}
         for upgrader in upgraders:
             if upgrader.item in by_item:
@@ -57,6 +67,7 @@ class DeviceUpgradeRunner:
         if missing:
             raise ValueError(f"missing upgraders: {', '.join(missing)}")
         self._upgraders = tuple(by_item[item] for item in UPGRADE_ORDER)
+        self._reporter = reporter
 
     def run(
         self,
@@ -81,7 +92,7 @@ class DeviceUpgradeRunner:
         total = len(plan.items)
 
         for position, planned in enumerate(plan.items, start=1):
-            module_log = progress_logger(str(ip), planned.item.value)
+            module_log = self._reporter.for_device(str(ip), planned.item.value)
             if planned.state is ModuleState.SKIPPED:
                 current = (
                     "-" if planned.current_version is None else planned.current_version.normalized
@@ -267,7 +278,7 @@ class DeviceUpgradeRunner:
 
 
 def _log_module_result(
-    module_log: DeviceLoggerAdapter,
+    module_log: ProgressLogger,
     planned: UpgradeItem,
     module: ModuleRun,
     elapsed_s: float,
@@ -277,6 +288,7 @@ def _log_module_result(
     """输出单模块结果；失败时带错误码、目标版本和耗时。"""
     if module.state is ModuleState.INSTALLED:
         module_log.info("module %d/%d: installed in %.1fs", position, total, elapsed_s)
+        _log_report_details(module_log, module.report)
         _log_output_tail(module_log, module.report)
         return
     if module.state is ModuleState.STOPPED:
@@ -301,10 +313,19 @@ def _log_module_result(
         code,
         planned.target_version.normalized,
     )
+    _log_report_details(module_log, report)
     _log_output_tail(module_log, report)
 
 
-def _log_output_tail(module_log: DeviceLoggerAdapter, report: InstallReport | None) -> None:
+def _log_report_details(module_log: ProgressLogger, report: InstallReport | None) -> None:
+    """记录安装报告里已计算但过去未进入日志的字段。"""
+    if report is None:
+        return
+    for line in install_report_lines(report):
+        module_log.info("%s", line)
+
+
+def _log_output_tail(module_log: ProgressLogger, report: InstallReport | None) -> None:
     """把设备端脚本输出尾部写入日志；不进入成功判定。"""
     if report is None or not report.output_tail:
         return

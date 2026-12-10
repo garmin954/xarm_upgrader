@@ -148,6 +148,11 @@ UPGRADE_ORDER = (
   状态。取消优先，任何阶段都映射为 `STOPPED`；调用方不按 `except` 顺序
   判断结果。
 - Infrastructure 实现接口，不决定业务升级顺序。
+- 进度日志通过 `application/progress.py` 的 `ProgressReporter` 端口注入：
+  Application / Device / Upgrade 层只调用 `for_device(ip, module)`，不直接
+  导入 `infrastructure.logging`。生产组合根 `api.py` 注入
+  `LoggingProgressReporter`；测试可注入收集器或
+  `NULL_PROGRESS_REPORTER`。
 - CLI/API 不得绕过 `UpgradeOrchestrator` 直接调用某个升级器。
 
 ## 7. 设备端锁与互斥

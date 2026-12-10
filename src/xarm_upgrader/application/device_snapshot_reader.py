@@ -16,6 +16,7 @@ from xarm_upgrader.application.co0_version_window import (
     Co0VersionWindow,
 )
 from xarm_upgrader.application.models import DeviceSnapshot
+from xarm_upgrader.application.progress import DEFAULT_PROGRESS_REPORTER, ProgressReporter
 from xarm_upgrader.config.models import AppConfig
 from xarm_upgrader.domain.enums.device import Architecture
 from xarm_upgrader.domain.exceptions import (
@@ -31,7 +32,6 @@ from xarm_upgrader.domain.policies.identity import (
     ensure_upgrade_supported,
 )
 from xarm_upgrader.domain.ports import PreflightSession, VerificationOutputControl
-from xarm_upgrader.infrastructure.logging import progress_logger
 
 
 class DeviceSnapshotReader:
@@ -44,11 +44,13 @@ class DeviceSnapshotReader:
         sleep: Callable[[float], None] = time.sleep,
         co0_timeout_s: float = CO0_VERSION_TIMEOUT_S,
         co0_poll_s: float = CO0_VERSION_POLL_S,
+        reporter: ProgressReporter = DEFAULT_PROGRESS_REPORTER,
     ) -> None:
         self._clock = clock
         self._sleep = sleep
         self._co0_timeout_s = co0_timeout_s
         self._co0_poll_s = co0_poll_s
+        self._reporter = reporter
 
     def read(self, session: PreflightSession, config: AppConfig) -> DeviceSnapshot:
         """连接设备，按固定顺序读取身份与六类版本。
@@ -66,7 +68,7 @@ class DeviceSnapshotReader:
         设备锁不在这里获取：锁保护的是写操作阶段，锁只在计划构建成功、
         准备进入写操作之前才获取。
         """
-        device_log = progress_logger(session.ip)
+        device_log = self._reporter.for_device(session.ip)
         device_log.info("connect: opening the device session")
         session.connect(timeout_s=config.common.connect_timeout_s)
         device_log.info("connect: session established")

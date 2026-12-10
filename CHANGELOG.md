@@ -1,5 +1,75 @@
 # CHANGELOG
 
+## v2.00 — 2026-12-10
+
+主题：把进度日志收敛到可注入的 `ProgressReporter` 端口。
+
+### 变更
+
+- 新增 `application/progress.py`：`ProgressReporter.for_device(ip, module)`
+  返回窄的 `ProgressLogger`（debug/info/warning/error）；同时提供
+  `NullProgressReporter` / `NULL_PROGRESS_REPORTER` 与默认实现
+  `DEFAULT_PROGRESS_REPORTER`。默认实现在首次使用时才延迟导入
+  `infrastructure.logging`，既有输出行为不变。
+- 新增 `infrastructure.logging.LoggingProgressReporter` /
+  `LoggingProgressLogger`，把端口调用转给 `DeviceLoggerAdapter`。
+- `BatchManager`、`UpgradeOrchestrator`、`DeviceUpgradeRunner`、
+  `PreflightService`、`DeviceSnapshotReader`、`PlanAssembler`、
+  `RebootService`、`VerificationService`、`XArmControllerFactory` /
+  `XArmControllerSession`、`ControllerFlashTool`、`FirmwareInstaller`、
+  `StudioInstaller` 与 `create_upgraders()` 均接受 `reporter` 参数。
+- 组合根 `api.py` 显式构造 `LoggingProgressReporter` 并注入全部协作者；
+  Application / Device / Upgrade 层不再导入 `infrastructure.logging`。
+- 测试新增 `tests/support.RecordingProgressReporter`，可在不配置全局
+  logging 的情况下断言进度消息；`test_device_session` 改为注入记录器。
+
+### 兼容性
+
+- 所有新增构造参数均为带默认值的关键字参数；原有调用方式（含 scripts）
+  行为不变。
+- CLI / API 输出格式、结果模型与设备行为未改变。
+
+### 验证
+
+```text
+ruff check / format --check   通过
+mypy src                      通过（105 source files）
+pytest                        1149 passed（Git Bash 环境）
+```
+
+## v1.99 — 2026-12-10
+
+主题：把报告与计划里已算好的诊断信息投影进日志。
+
+### 变更
+
+- 新增 `application/report_projection.py`，集中决定日志文本：
+  `package_selection_line()` 输出包路径、大小与 SHA256；`plan_note_lines()`
+  输出计划 notes；`install_report_lines()` 输出安装步骤（name / exit_status /
+  succeeded / message）、`failure_step` 与报告 warnings。
+- `PlanAssembler`：`package selected` 行补充大小与 SHA256，并逐条记录
+  `plan.notes`（固件包成员、Studio 关键文件、驱动精确版本匹配等）。
+- `DeviceUpgradeRunner`：模块结束后逐条记录 `InstallReport.steps`、
+  `failure_step` 与 warnings；`output_tail` 仍单独输出。
+- `XArmControllerSession.read_versions()`：不再静默丢弃 Studio 非严格读取的
+  `VersionReadResult.warnings`，改为 WARNING 日志。
+- `XArmControllerSession.wait_until_ready()`：记录
+  `ReconnectReport.attempts` 与 `failed_probe`；失败时输出最后失败的探测阶段，
+  多次尝试后成功也记录一条 INFO。
+
+### 兼容性
+
+- 仅新增日志与一个 Application 投影模块；没有修改结果模型、CLI 输出或设备行为。
+- 日志量增加：每个模块新增其安装步骤行（驱动板最多 3 + 板数行）。
+
+### 验证
+
+```text
+ruff check / format --check   通过
+mypy src                      通过（104 source files）
+pytest                        1145 passed（Git Bash 环境）
+```
+
 ## v1.98 — 2026-12-10
 
 主题：记录设备端脚本输出尾部，完善升级日志。
@@ -23,6 +93,9 @@
   都记录。
 - `UpgradeOrchestrator` 在复检通过后把安装阶段记录的 `output_tail` 合并
   回复检重建的 `ModuleResult`，避免成功设备丢失输出。
+- `PlanAssembler` 在计划阶段为每个 READY 模块记录
+  `package selected: <path>`（含模块上下文），预览与生产批次都能看到实际
+  选中的包路径。
 
 ### 兼容性
 
@@ -35,7 +108,7 @@
 ```text
 ruff check / format --check   通过
 mypy src                      通过（103 source files）
-pytest                        1136 passed（Git Bash 环境）
+pytest                        1137 passed（Git Bash 环境）
 ```
 
 ## v1.97 — 2026-12-10

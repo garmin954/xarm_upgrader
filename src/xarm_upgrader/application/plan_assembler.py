@@ -8,6 +8,8 @@
 from __future__ import annotations
 
 from xarm_upgrader.application.models import DeviceSnapshot
+from xarm_upgrader.application.progress import DEFAULT_PROGRESS_REPORTER, ProgressReporter
+from xarm_upgrader.application.report_projection import package_selection_line, plan_note_lines
 from xarm_upgrader.config.models import AppConfig
 from xarm_upgrader.domain.enums.modules import UpgradeItemType
 from xarm_upgrader.domain.enums.states import ModuleState
@@ -18,21 +20,26 @@ from xarm_upgrader.domain.models.upgrade import UpgradeItem, UpgradePlan
 from xarm_upgrader.domain.models.version import Version
 from xarm_upgrader.domain.policies.ordering import canonical_order
 from xarm_upgrader.domain.policies.version_policy import assess_version
-from xarm_upgrader.infrastructure.logging import progress_logger
 from xarm_upgrader.upgrades.resolver import PackageResolver
 
 
 class PlanAssembler:
     """按固定顺序逐模块判定并解析唯一包。"""
 
-    def __init__(self, resolver: PackageResolver | None = None) -> None:
+    def __init__(
+        self,
+        resolver: PackageResolver | None = None,
+        *,
+        reporter: ProgressReporter = DEFAULT_PROGRESS_REPORTER,
+    ) -> None:
         self._resolver = resolver or PackageResolver()
+        self._reporter = reporter
 
     def build(self, snapshot: DeviceSnapshot, config: AppConfig) -> UpgradePlan:
         """生成完整计划；目标版本只来自配置，不从包名反推。"""
         device = snapshot.device
         versions = snapshot.versions
-        device_log = progress_logger(device.ip)
+        device_log = self._reporter.for_device(device.ip)
         device_log.info(
             "plan: resolving packages for %d enabled module(s)",
             len(config.common.enabled_items),
@@ -54,6 +61,16 @@ class PlanAssembler:
                     notes=notes,
                 )
             )
+
+        # 包选择发生在计划阶段；在这里记录一次，确保预览和生产批次都能看到
+        # 实际会使用的路径、大小与 SHA256（SKIPPED 模块没有包，不记录）。
+        for planned in items:
+            if planned.package is not None:
+                self._reporter.for_device(device.ip, planned.item.value).info(
+                    "%s", package_selection_line(planned.package)
+                )
+        for line in plan_note_lines(tuple(notes)):
+            device_log.info("%s", line)
 
         _append_safe_pwr_minor_warning(items, versions, warnings)
         requires_reboot = any(item.state is ModuleState.READY for item in items)

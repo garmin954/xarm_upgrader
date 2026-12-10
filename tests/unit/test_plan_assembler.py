@@ -7,6 +7,7 @@ fake resolver 提供。这样计划规则（顺序、SKIP/READY、Servo 轴数�
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 
 import pytest
@@ -140,6 +141,23 @@ def test_build_skips_modules_already_at_target(app_config: AppConfig) -> None:
     assert all(item.state is ModuleState.SKIPPED for item in plan.items)
     assert plan.requires_reboot is False
     assert resolver.calls == []
+
+
+def test_build_logs_each_selected_package_path(
+    app_config: AppConfig,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """计划阶段就要把实际选中的包路径写进日志，便于现场核对。"""
+    with caplog.at_level(logging.INFO, logger="xarm_upgrader"):
+        PlanAssembler(resolver=FakeResolver()).build(  # type: ignore[arg-type]
+            _snapshot(_outdated_versions()),
+            app_config,
+        )
+
+    messages = [record.getMessage() for record in caplog.records if record.name == "xarm_upgrader"]
+    for item in ("firmware", "studio", "servo", "end_io", "safe", "pwr"):
+        assert any(message.startswith(f"package selected: {item}.bin") for message in messages)
+    assert "plan note: firmware: fake package for firmware" in messages
 
 
 def test_build_keeps_snapshot_warnings(app_config: AppConfig) -> None:

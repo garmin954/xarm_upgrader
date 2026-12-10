@@ -28,6 +28,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
+from xarm_upgrader.application.progress import DEFAULT_PROGRESS_REPORTER, ProgressReporter
 from xarm_upgrader.devices.lock import (
     DEFAULT_LOCK_PATH,
     LockRecord,
@@ -200,6 +201,7 @@ class XArmControllerSession:
         new_firmware_probe: Callable[[], bool] | None = None,
         clock: Callable[[], float] = time.monotonic,
         sleep: Callable[[float], None] = time.sleep,
+        reporter: ProgressReporter = DEFAULT_PROGRESS_REPORTER,
     ) -> None:
         if not ip.strip():
             raise ConfigurationError("device ip must not be empty", stage="session")
@@ -224,6 +226,7 @@ class XArmControllerSession:
         )
         self._clock = clock
         self._sleep = sleep
+        self._reporter = reporter
 
         self._transport: SshTransport | None = None
         self._runner: SshCommandRunner | None = None
@@ -411,7 +414,10 @@ class XArmControllerSession:
 
     def read_versions(self) -> DeviceVersions:
         """读取六类版本；Studio 失败只记 warning。"""
-        return self._read_versions().versions
+        result = self._read_versions()
+        for warning in result.warnings:
+            self._reporter.for_device(self._ip).warning("version read warning: %s", warning)
+        return result.versions
 
     def read_end_io_version(self) -> Version:
         """只读末端版本，不触发 servo/safe/pwr 读取。
@@ -666,7 +672,19 @@ class XArmControllerSession:
             sleep=self._sleep,
         )
         if not report.ready:
+            self._reporter.for_device(self._ip, "reboot").warning(
+                "reconnect failed after %.1fs (%d attempt(s), last probe=%s)",
+                report.waited_s,
+                report.attempts,
+                report.failed_probe or "-",
+            )
             return False
+        if report.attempts > 1:
+            self._reporter.for_device(self._ip, "reboot").info(
+                "reconnect ready after %.1fs (%d attempt(s))",
+                report.waited_s,
+                report.attempts,
+            )
 
         try:
             self.connect(timeout_s=min(10.0, timeout_s))

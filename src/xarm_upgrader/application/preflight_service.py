@@ -12,6 +12,7 @@ from xarm_upgrader.application.co0_version_window import (
 from xarm_upgrader.application.device_snapshot_reader import DeviceSnapshotReader
 from xarm_upgrader.application.models import BatchRequest
 from xarm_upgrader.application.plan_assembler import PlanAssembler
+from xarm_upgrader.application.progress import DEFAULT_PROGRESS_REPORTER, ProgressReporter
 from xarm_upgrader.config.models import AppConfig
 from xarm_upgrader.domain.models.upgrade import UpgradePlan
 from xarm_upgrader.domain.ports import DeviceSession
@@ -38,6 +39,7 @@ class PreflightService:
         co0_timeout_s: float = CO0_VERSION_TIMEOUT_S,
         co0_poll_s: float = CO0_VERSION_POLL_S,
         resolver: PackageResolver | None = None,
+        reporter: ProgressReporter = DEFAULT_PROGRESS_REPORTER,
     ) -> None:
         self._local_validator = LocalPackageValidator()
         self._snapshot_reader = DeviceSnapshotReader(
@@ -45,8 +47,9 @@ class PreflightService:
             sleep=sleep,
             co0_timeout_s=co0_timeout_s,
             co0_poll_s=co0_poll_s,
+            reporter=reporter,
         )
-        self._plan_assembler = PlanAssembler(resolver=resolver)
+        self._plan_assembler = PlanAssembler(resolver=resolver, reporter=reporter)
 
     def validate_local_resources(self, config: AppConfig) -> LocalResourceReport:
         """Check local config resources without opening any device connection."""

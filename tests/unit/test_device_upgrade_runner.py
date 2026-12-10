@@ -14,7 +14,7 @@ from typing import Any
 
 import pytest
 
-from tests.support import BASE_CONFIG
+from tests.support import BASE_CONFIG, RecordingProgressReporter
 from xarm_upgrader.application.device_upgrade_runner import DeviceUpgradeRunner
 from xarm_upgrader.application.models import BatchRequest
 from xarm_upgrader.config.loader import load_config
@@ -33,6 +33,7 @@ from xarm_upgrader.domain.models.device import DeviceInfo, DeviceVersions
 from xarm_upgrader.domain.models.packages import Package
 from xarm_upgrader.domain.models.upgrade import (
     InstallReport,
+    InstallStep,
     UpgradeContext,
     UpgradeItem,
     UpgradePlan,
@@ -85,6 +86,7 @@ def _report(
     failed: bool = False,
     error_code: ErrorCode = ErrorCode.FLASH_PROTOCOL_FAILED,
     output_tail: tuple[str, ...] = (),
+    steps: tuple[InstallStep, ...] = (),
 ) -> InstallReport:
     from datetime import datetime, timezone
 
@@ -95,6 +97,7 @@ def _report(
             started_at=now,
             finished_at=now,
             package_path=Path("x.bin"),
+            steps=steps,
             failure_step="flash",
             error_code=error_code,
             reason="ALL_SUCCEED_FLAG:F reported",
@@ -105,6 +108,7 @@ def _report(
         started_at=now,
         finished_at=now,
         package_path=Path("x.bin"),
+        steps=steps,
         output_tail=output_tail,
     )
 
@@ -121,6 +125,7 @@ class RecordingUpgrader(BaseUpgrader):
         raise_error: Exception | None = None,
         contexts: list[UpgradeContext] | None = None,
         output_tail: tuple[str, ...] = (),
+        steps: tuple[InstallStep, ...] = (),
     ) -> None:
         self.item = item
         self._calls = calls
@@ -128,6 +133,7 @@ class RecordingUpgrader(BaseUpgrader):
         self._raise = raise_error
         self._contexts = contexts if contexts is not None else []
         self._output_tail = output_tail
+        self._steps = steps
 
     def install(
         self,
@@ -140,7 +146,12 @@ class RecordingUpgrader(BaseUpgrader):
         self._contexts.append(context)
         if self._raise is not None:
             raise self._raise
-        return _report(self.item, failed=self._fail, output_tail=self._output_tail)
+        return _report(
+            self.item,
+            failed=self._fail,
+            output_tail=self._output_tail,
+            steps=self._steps,
+        )
 
 
 def _upgraders(
@@ -150,6 +161,7 @@ def _upgraders(
     raising: tuple[UpgradeItemType, Exception] | None = None,
     contexts: list[UpgradeContext] | None = None,
     output_tail: tuple[str, ...] = (),
+    steps: tuple[InstallStep, ...] = (),
 ) -> list[BaseUpgrader]:
     return [
         RecordingUpgrader(
@@ -159,6 +171,7 @@ def _upgraders(
             raise_error=raising[1] if raising and raising[0] is item else None,
             contexts=contexts,
             output_tail=output_tail,
+            steps=steps,
         )
         for item in (
             UpgradeItemType.FIRMWARE,
@@ -657,6 +670,28 @@ def test_runner_emits_console_progress_for_skip_and_install(
     assert all(record.ip == IP for record in handler.records)
 
 
+def test_runner_uses_injected_progress_reporter(tmp_path: Path, config_file: Path) -> None:
+    """进度日志通过构造注入的 reporter 输出，不再依赖全局 logger。"""
+    reporter = RecordingProgressReporter()
+    runner = DeviceUpgradeRunner(_upgraders([]), reporter=reporter)
+
+    runner.run(
+        SimpleNamespace(ip=IP),  # type: ignore[arg-type]
+        _request(config_file),
+        _plan(tmp_path, ready=(UpgradeItemType.STUDIO,)),
+        cancellation=RecordingCancellation(),
+    )
+
+    assert any(
+        record.ip == IP and record.module == "studio" and "module 1/1: installing" in record.message
+        for record in reporter.records
+    )
+    assert any(
+        record.module == "studio" and "installed in" in record.message
+        for record in reporter.records
+    )
+
+
 def test_runner_logs_device_output_tail(tmp_path: Path, config_file: Path) -> None:
     """安装器返回的输出尾部要进入日志，成功和失败都不能丢。"""
     from xarm_upgrader.infrastructure.logging import get_logger
@@ -688,3 +723,37 @@ def test_runner_logs_device_output_tail(tmp_path: Path, config_file: Path) -> No
     assert ("firmware", "device output (last 2 non-empty line(s)):") in messages
     assert ("firmware", "  | ALL_SUCCEED_FLAG:T") in messages
     assert ("firmware", "  | Programming") in messages
+
+
+def test_runner_logs_install_report_steps(tmp_path: Path, config_file: Path) -> None:
+    """InstallReport.steps 过去完全不进日志；现在逐条记录名称/退出码/结果。"""
+    from xarm_upgrader.infrastructure.logging import get_logger
+
+    logger = get_logger()
+    handler = _CollectingHandler()
+    old_level = logger.level
+    old_propagate = logger.propagate
+    logger.addHandler(handler)
+    logger.setLevel(logging.INFO)
+    logger.propagate = False
+    try:
+        calls: list[UpgradeItemType] = []
+        steps = (
+            InstallStep(name="upload_package", exit_status=0, message="firmware.bin"),
+            InstallStep(name="run_install", exit_status=1, succeeded=False, message="boom"),
+        )
+        runner = DeviceUpgradeRunner(_upgraders(calls, steps=steps))
+        runner.run(
+            SimpleNamespace(ip=IP),  # type: ignore[arg-type]
+            _request(config_file),
+            _plan(tmp_path, ready=(UpgradeItemType.FIRMWARE,)),
+            cancellation=RecordingCancellation(),
+        )
+    finally:
+        logger.removeHandler(handler)
+        logger.setLevel(old_level)
+        logger.propagate = old_propagate
+
+    messages = [(record.upgrade_module, record.getMessage()) for record in handler.records]
+    assert ("firmware", "step upload_package: exit=0 ok: firmware.bin") in messages
+    assert ("firmware", "step run_install: exit=1 FAILED: boom") in messages
