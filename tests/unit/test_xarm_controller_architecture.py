@@ -1,52 +1,16 @@
-"""架构读取与交叉校验的单元测试。
+"""设备适配层架构读取的单元测试。
 
-不连接设备、不执行 ``uname``。
+只覆盖 ``uname -m`` 执行与 18330 单向交叉校验；纯解析/支持范围策略见
+``test_architecture_policy.py``。
 """
 
 from __future__ import annotations
 
 import pytest
 
-from xarm_upgrader.devices.xarm_controller.architecture import (
-    UNAME_TO_ARCHITECTURE,
-    ensure_supported_architecture,
-    parse_uname_machine,
-    read_architecture,
-)
+from xarm_upgrader.devices.xarm_controller.architecture import read_architecture
 from xarm_upgrader.domain.enums.device import Architecture
 from xarm_upgrader.domain.exceptions import ArchitectureMismatchError, DeviceReadError
-
-
-@pytest.mark.parametrize(
-    ("raw", "expected"),
-    [
-        ("aarch64", Architecture.AARCH64),
-        ("aarch64\n", Architecture.AARCH64),
-        ("  aarch64  ", Architecture.AARCH64),
-        ("AARCH64", Architecture.AARCH64),
-        ("arm64", Architecture.AARCH64),
-        ("x86_64", Architecture.X86_64),
-        ("amd64", Architecture.X86_64),
-    ],
-)
-def test_parse_known_machine_types(raw: str, expected: Architecture) -> None:
-    assert parse_uname_machine(raw) is expected
-
-
-@pytest.mark.parametrize(
-    "raw",
-    ["", "   ", "armv7l", "i686", "mips", "aarch64-unknown-linux-gnu", "garbage"],
-)
-def test_unknown_machine_types_are_rejected(raw: str) -> None:
-    """未知输出不得猜测；``armv7l`` 也不能当作 aarch64。"""
-    with pytest.raises(DeviceReadError):
-        parse_uname_machine(raw)
-
-
-def test_every_known_value_maps_to_a_supported_architecture() -> None:
-    """映射表不得引入枚举之外的值。"""
-    for architecture in UNAME_TO_ARCHITECTURE.values():
-        assert isinstance(architecture, Architecture)
 
 
 def test_read_architecture_runs_uname() -> None:
@@ -101,14 +65,3 @@ def test_probe_is_not_called_when_uname_fails() -> None:
     with pytest.raises(DeviceReadError):
         read_architecture(lambda _command: "unknown-machine", new_firmware_probe=probe)
     assert called["probe"] is False
-
-
-def test_ensure_supported_architecture_accepts_aarch64() -> None:
-    assert ensure_supported_architecture(Architecture.AARCH64) is Architecture.AARCH64
-
-
-def test_ensure_supported_architecture_rejects_x86() -> None:
-    """初版不实现 x86 路径；必须显式阻断而不是安静继续。"""
-    with pytest.raises(ArchitectureMismatchError) as caught:
-        ensure_supported_architecture(Architecture.X86_64)
-    assert "not implemented" in str(caught.value)

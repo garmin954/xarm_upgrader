@@ -35,7 +35,7 @@ from xarm_upgrader.devices.lock import (
     validate_lock_path,
 )
 from xarm_upgrader.devices.sdk.adapter import XArmSdkAdapter
-from xarm_upgrader.devices.xarm_controller.architecture import UNAME_COMMAND, parse_uname_machine
+from xarm_upgrader.devices.xarm_controller.architecture import UNAME_COMMAND
 from xarm_upgrader.devices.xarm_controller.identity import read_lite6_identity
 from xarm_upgrader.devices.xarm_controller.verification_output import Co0VerificationOutput
 from xarm_upgrader.devices.xarm_controller.version_reader import (
@@ -56,6 +56,7 @@ from xarm_upgrader.domain.exceptions import ConnectionError as DeviceConnectionE
 from xarm_upgrader.domain.models.commands import RemoteCommandResult
 from xarm_upgrader.domain.models.device import DeviceInfo, DeviceVersions
 from xarm_upgrader.domain.models.version import Version
+from xarm_upgrader.domain.policies.architecture import parse_uname_machine
 from xarm_upgrader.infrastructure.network.reconnect import wait_until_ready
 from xarm_upgrader.infrastructure.ssh.command import SshCommandRunner
 from xarm_upgrader.infrastructure.ssh.credentials import (

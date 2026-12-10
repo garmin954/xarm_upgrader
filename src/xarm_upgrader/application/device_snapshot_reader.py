@@ -17,7 +17,6 @@ from xarm_upgrader.application.co0_version_window import (
 )
 from xarm_upgrader.application.models import DeviceSnapshot
 from xarm_upgrader.config.models import AppConfig
-from xarm_upgrader.devices.xarm_controller.architecture import ensure_supported_architecture
 from xarm_upgrader.domain.enums.device import Architecture
 from xarm_upgrader.domain.exceptions import (
     ArchitectureMismatchError,
@@ -26,6 +25,7 @@ from xarm_upgrader.domain.exceptions import (
 )
 from xarm_upgrader.domain.models.device import DeviceInfo
 from xarm_upgrader.domain.models.version import Version
+from xarm_upgrader.domain.policies.architecture import ensure_supported_architecture
 from xarm_upgrader.domain.policies.identity import (
     SUPPORTED_UPGRADE_ARM_MODELS,
     ensure_upgrade_supported,

@@ -1,5 +1,34 @@
 # CHANGELOG
 
+## v1.93 — 2026-12-10
+
+主题：把架构识别与支持范围策略移回 Domain。
+
+### 变更
+
+- 新增 `domain/policies/architecture.py`：`parse_uname_machine()`、
+  `ensure_supported_architecture()` 与 `UNAME_TO_ARCHITECTURE`。
+- `devices/xarm_controller/architecture.py` 只保留 `UNAME_COMMAND` 与
+  `read_architecture()`（执行 `uname -m`、18330 单向交叉校验）；为兼容
+  既有导入仍 re-export 纯策略函数。
+- `application/device_snapshot_reader.py` 改为从
+  `domain.policies.architecture` 导入；Application 不再为了架构策略
+  import 设备适配层。
+- `devices/xarm_controller/session.py` 的 `parse_uname_machine` 改为从
+  Domain 导入。
+- 测试拆分：新增 `tests/unit/test_architecture_policy.py` 覆盖纯规则；
+  `test_xarm_controller_architecture.py` 只保留适配层 `read_architecture`
+  与 18330 交叉校验。
+- `docs/PROJECT_MAP.md` 的策略节点加入 `architecture`。
+
+### 验证
+
+```text
+ruff check / format --check   通过
+mypy src                      通过（100 source files）
+pytest                        1089 passed（Git Bash 环境）
+```
+
 ## v1.92 — 2026-12-10
 
 主题：正式支持 XF1305 / XI1305 / XS1305 + DG1000。

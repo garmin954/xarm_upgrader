@@ -43,7 +43,7 @@ flowchart TB
 
     subgraph DOMAIN["领域层 Domain（不依赖第三方 I/O）"]
         MODELS["模型<br/>DeviceInfo / Version / UpgradePlan<br/>UpgradeItem / UpgradeResult"]
-        POLICY["策略<br/>identity / version_policy<br/>ordering / states / boot"]
+        POLICY["策略<br/>identity / architecture<br/>version_policy / ordering / states / boot"]
         ENUMS["枚举与异常<br/>DeviceState / ModuleState<br/>UpgradeError"]
     end
 
@@ -86,6 +86,7 @@ flowchart TB
     SESSION --> SSH
     SESSION --> LOCK
     PS -.使用模型/策略.-> MODELS
+    PS -.架构解析/支持范围.-> POLICY
     RUN -.使用模型/策略.-> MODELS
     VER -.使用模型/策略.-> MODELS
     MODELS --> POLICY
