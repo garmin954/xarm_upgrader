@@ -29,7 +29,6 @@
 
 from __future__ import annotations
 
-import hashlib
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -55,6 +54,7 @@ from xarm_upgrader.upgrades.package_rules import (
     find_unique_package,
     package_directory,
     parse_package_filename,
+    sha256_of,
 )
 
 #: 驱动板模块；固件与 Studio 不走本模块的规则。
@@ -285,22 +285,6 @@ def find_unique_board_package(
         sha256=sha256_of(path),
         size_bytes=path.stat().st_size,
     )
-
-
-def sha256_of(path: Path) -> str:
-    """计算文件 SHA256，用于报告留痕；不参与包内容校验。"""
-    digest = hashlib.sha256()
-    try:
-        with path.open("rb") as handle:
-            for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-                digest.update(chunk)
-    except OSError as exc:
-        raise PackageResolutionError(
-            f"cannot hash package {path}: {exc}",
-            stage="drivers",
-            cause=exc,
-        ) from exc
-    return digest.hexdigest()
 
 
 __all__ = [

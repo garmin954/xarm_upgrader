@@ -22,7 +22,7 @@ from xarm_upgrader.domain.exceptions import DeviceReadError, VersionPolicyError
 from xarm_upgrader.domain.models.device import AxisVersion, DeviceInfo, DeviceVersions
 from xarm_upgrader.domain.models.packages import Package
 from xarm_upgrader.domain.models.version import Version
-from xarm_upgrader.upgrades.resolver import ResolvedPackage
+from xarm_upgrader.upgrades.package_validation import ResolvedPackage
 
 IP = "192.168.1.76"
 AXES = 7

@@ -148,7 +148,7 @@ tools/
 
 文件名模式用于候选筛选，不足以证明包内容正确。必须结合 manifest 或包内元数据检查机型、架构、模块和版本。
 
-## 4. PackageResolver
+## 4. PackageValidator
 
 输入：模块、目标版本、设备型号、控制器架构、包根目录。
 

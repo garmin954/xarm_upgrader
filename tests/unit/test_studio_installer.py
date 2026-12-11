@@ -8,6 +8,7 @@ from __future__ import annotations
 import io
 import json
 import tarfile
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 
@@ -20,7 +21,7 @@ from xarm_upgrader.domain.enums.modules import UpgradeItemType
 from xarm_upgrader.domain.exceptions import RemoteCommandError, TransferError
 from xarm_upgrader.domain.models.commands import RemoteCommandResult
 from xarm_upgrader.domain.models.device import DeviceInfo, DeviceVersions
-from xarm_upgrader.domain.models.packages import Package
+from xarm_upgrader.domain.models.packages import Package, PackageInspection
 from xarm_upgrader.domain.models.upgrade import UpgradeContext
 from xarm_upgrader.domain.models.version import Version
 from xarm_upgrader.upgrades.studio.installer import (
@@ -193,6 +194,28 @@ def test_install_records_remote_log_tail(tmp_path: Path) -> None:
 
     assert report.output_tail[-2:] == ("start install", "update xarmcore")
     assert any(command.startswith("tail -n 20") for command, _ in device.commands)
+
+
+def test_install_uses_validated_metadata_without_reopening_package(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """计划阶段已校验的包不再被安装器第二次扫描。"""
+    package = _package(tmp_path)
+    inspection = PackageInspection(
+        declared_version=Version.parse("2.8.2"),
+        key_file_sizes=tuple((name, KEY_SIZES[name]) for name in KEY_FILES),
+    )
+    package = replace(package, inspection=inspection)
+
+    def fail(_path: Path) -> object:
+        raise AssertionError("a validated package must not be reopened")
+
+    monkeypatch.setattr("xarm_upgrader.upgrades.studio.installer.read_package_info", fail)
+
+    report = StudioInstaller().install(FakeDevice(), _context(tmp_path), package)
+
+    assert report.error_code is None
 
 
 def test_rollback_uses_three_separate_commands(tmp_path: Path) -> None:

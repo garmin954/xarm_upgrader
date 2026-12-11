@@ -6,6 +6,7 @@ later phases must additionally validate manifests or in-archive metadata.
 
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 from dataclasses import dataclass
@@ -179,3 +180,19 @@ def validate_readable_package(path: Path) -> None:
             f"package is not readable: {path}",
             stage="packages",
         )
+
+
+def sha256_of(path: Path) -> str:
+    """流式计算文件 SHA256；所有包类型共用这一份实现。"""
+    digest = hashlib.sha256()
+    try:
+        with path.open("rb") as handle:
+            for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+                digest.update(chunk)
+    except OSError as exc:
+        raise PackageResolutionError(
+            f"cannot hash package {path}: {exc}",
+            stage="packages",
+            cause=exc,
+        ) from exc
+    return digest.hexdigest()

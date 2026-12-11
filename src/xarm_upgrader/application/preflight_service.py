@@ -16,18 +16,17 @@ from xarm_upgrader.application.progress import DEFAULT_PROGRESS_REPORTER, Progre
 from xarm_upgrader.config.models import AppConfig
 from xarm_upgrader.domain.models.upgrade import UpgradePlan
 from xarm_upgrader.domain.ports import DeviceSession
-from xarm_upgrader.upgrades.local_validation import (
-    LocalPackageValidator,
+from xarm_upgrader.upgrades.package_validation import (
     LocalResourceReport,
+    PackageValidator,
 )
-from xarm_upgrader.upgrades.resolver import PackageResolver
 
 
 class PreflightService:
     """Validate local resources, then build a per-device plan.
 
     这是兼容 facade：本地校验、设备快照读取和计划装配分别由
-    ``LocalPackageValidator``、``DeviceSnapshotReader``、``PlanAssembler``
+    ``PackageValidator``、``DeviceSnapshotReader``、``PlanAssembler``
     实现。保留两个公开方法是为了不改变 CLI/API/脚本的调用契约。
     """
 
@@ -38,10 +37,10 @@ class PreflightService:
         sleep: Callable[[float], None] = time.sleep,
         co0_timeout_s: float = CO0_VERSION_TIMEOUT_S,
         co0_poll_s: float = CO0_VERSION_POLL_S,
-        resolver: PackageResolver | None = None,
+        resolver: PackageValidator | None = None,
         reporter: ProgressReporter = DEFAULT_PROGRESS_REPORTER,
     ) -> None:
-        self._local_validator = LocalPackageValidator()
+        self._local_validator = PackageValidator()
         self._snapshot_reader = DeviceSnapshotReader(
             clock=clock,
             sleep=sleep,

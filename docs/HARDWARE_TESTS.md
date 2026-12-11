@@ -1364,7 +1364,7 @@ F 停止（1）：
 - 解包真实包，给控制器二进制追加 1 byte 后重新打包；归档结构合法；
 - SHA256 由 e4a8f4f4... 变为 d4e7a5a8...，文件大小 6,925,092 bytes；
 - 本地预检：passed=true；
-- 生产 PackageResolver：accepted=true，返回新 SHA；
+- 生产 PackageValidator：accepted=true，返回新 SHA；
 - run_upgrade：SpyFactory open_calls=1（探针立即阻断，未接触真实设备）；
 - 结论：与生产工具一致，不做 SHA 防篡改；该结果只记录，不判失败。
 
@@ -2424,7 +2424,7 @@ python scripts/hardware_corrupt_package.py --ip 192.168.1.76 \
    记录并拒绝任何 `open()`；
 3. 重新打包并给控制器二进制追加 1 byte，生成结构合法、SHA256 已变的
    副本，作为行为记录；
-4. 再次执行本地预检、生产 `PackageResolver` 与 `run_upgrade()`；
+4. 再次执行本地预检、生产 `PackageValidator` 与 `run_upgrade()`；
 5. 输出两个 SHA256 与逐项判据。
 
 安全边界：

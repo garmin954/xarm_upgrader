@@ -138,7 +138,7 @@ flowchart LR
     DEV --> V4["lock.py"]
 
     ROOT --> UPG["upgrades/"]
-    UPG --> U1["base.py / registry.py / resolver.py"]
+    UPG --> U1["base.py / registry.py /<br/>package_validation.py"]
     UPG --> U2["firmware/"]
     UPG --> U3["studio/"]
     UPG --> U4["drivers/<br/>servo / end_io / safe / pwr"]

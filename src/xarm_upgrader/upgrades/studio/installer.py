@@ -99,7 +99,7 @@ class StudioInstaller:
         studio_log = self._log(device)
 
         try:
-            package_info = read_package_info(package_path)
+            package_info = _package_info(package, package_path)
         except ResourceValidationError as exc:
             return _failed(
                 started,
@@ -605,6 +605,21 @@ def _parse_sizes(stdout: str) -> dict[str, int]:
         except ValueError:
             continue
     return sizes
+
+
+def _package_info(package: Package, package_path: Path) -> StudioPackageInfo:
+    """优先使用计划阶段已校验的元数据，避免安装时再次扫描归档。
+
+    直接构造 ``Package``（测试、脚本）时没有 ``inspection``，此时回退到
+    ``read_package_info``，保持安装器自己的最后一道结构校验。
+    """
+    inspection = package.inspection
+    if inspection is not None and inspection.key_file_sizes:
+        return StudioPackageInfo(
+            version=inspection.declared_version.normalized,
+            key_file_sizes=dict(inspection.key_file_sizes),
+        )
+    return read_package_info(package_path)
 
 
 def _preview(result: RemoteCommandResult) -> str:

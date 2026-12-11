@@ -2,7 +2,7 @@
 
 本模块不连接设备、不读版本、不获取锁；输入只有 ``DeviceSnapshot`` 和
 ``AppConfig``，输出是可在写操作前审计的计划。包解析由注入的
-``PackageResolver`` 完成，测试可以替换成 fake。
+``PackageValidator`` 完成，测试可以替换成 fake。
 """
 
 from __future__ import annotations
@@ -20,7 +20,7 @@ from xarm_upgrader.domain.models.upgrade import UpgradeItem, UpgradePlan
 from xarm_upgrader.domain.models.version import Version
 from xarm_upgrader.domain.policies.ordering import canonical_order
 from xarm_upgrader.domain.policies.version_policy import assess_version
-from xarm_upgrader.upgrades.resolver import PackageResolver
+from xarm_upgrader.upgrades.package_validation import PackageValidator
 
 
 class PlanAssembler:
@@ -28,11 +28,11 @@ class PlanAssembler:
 
     def __init__(
         self,
-        resolver: PackageResolver | None = None,
+        resolver: PackageValidator | None = None,
         *,
         reporter: ProgressReporter = DEFAULT_PROGRESS_REPORTER,
     ) -> None:
-        self._resolver = resolver or PackageResolver()
+        self._resolver = resolver or PackageValidator()
         self._reporter = reporter
 
     def build(self, snapshot: DeviceSnapshot, config: AppConfig) -> UpgradePlan:
@@ -91,7 +91,7 @@ def _plan_item(
     device: DeviceInfo,
     versions: DeviceVersions,
     config: AppConfig,
-    resolver: PackageResolver,
+    resolver: PackageValidator,
     notes: list[str],
 ) -> UpgradeItem:
     """判定单个模块：SKIPPED 或 READY（附带唯一包）。
@@ -152,7 +152,7 @@ def _plan_servo(
     device: DeviceInfo,
     versions: DeviceVersions,
     config: AppConfig,
-    resolver: PackageResolver,
+    resolver: PackageValidator,
     notes: list[str],
 ) -> UpgradeItem:
     """Servo 是多轴模块，必须逐轴判定，不能只看一个代表值。

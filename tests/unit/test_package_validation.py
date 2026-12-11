@@ -1,4 +1,4 @@
-"""``PackageResolver`` 的单元测试。
+"""``PackageValidator`` 的单元测试。
 
 多数用例用临时构造的小包；最后一个用例读取仓库里的真实固件/Studio 包
 （存在才跑，不存在则跳过），确保结构与真实发布物一致。
@@ -23,7 +23,7 @@ from xarm_upgrader.upgrades.firmware.package import (
     read_declared_version,
     read_firmware_package_info,
 )
-from xarm_upgrader.upgrades.resolver import PackageResolver, ResolvedPackage
+from xarm_upgrader.upgrades.package_validation import PackageValidator, ResolvedPackage
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -134,7 +134,7 @@ def _write_studio_package(
 def test_firmware_resolves_and_verifies_contents(tmp_path: Path) -> None:
     _write_firmware_package(tmp_path / "packages" / "firmware")
 
-    resolved = PackageResolver().resolve(
+    resolved = PackageValidator().resolve(
         UpgradeItemType.FIRMWARE,
         Version.parse("2.8.2"),
         device=_device(),
@@ -147,13 +147,15 @@ def test_firmware_resolves_and_verifies_contents(tmp_path: Path) -> None:
     assert resolved.package.version.normalized == "2.8.2"
     assert resolved.package.sha256 is not None
     assert resolved.package.size_bytes == resolved.package.path.stat().st_size
+    assert resolved.package.inspection is not None
+    assert resolved.package.inspection.controller_member == "xarmcontroller/xarm7-type7-controller"
     assert "xarm7-type7-controller" in " ".join(resolved.notes)
 
 
 def test_firmware_requires_device_type() -> None:
     """``device_type`` 缺失时不得按机型名猜测。"""
     with pytest.raises(PackageResolutionError) as caught:
-        PackageResolver().resolve(
+        PackageValidator().resolve(
             UpgradeItemType.FIRMWARE,
             Version.parse("2.8.2"),
             device=_device(device_type=None),
@@ -183,7 +185,7 @@ def test_firmware_version_mismatch_is_rejected(tmp_path: Path) -> None:
     )
 
     with pytest.raises(ResourceValidationError) as caught:
-        PackageResolver().resolve(
+        PackageValidator().resolve(
             UpgradeItemType.FIRMWARE,
             Version.parse("2.8.2"),
             device=_device(),
@@ -200,7 +202,7 @@ def test_firmware_missing_controller_binary_is_rejected(tmp_path: Path) -> None:
     )
 
     with pytest.raises(ResourceValidationError) as caught:
-        PackageResolver().resolve(
+        PackageValidator().resolve(
             UpgradeItemType.FIRMWARE,
             Version.parse("2.8.2"),
             device=_device(),
@@ -217,7 +219,7 @@ def test_firmware_missing_version_member_is_rejected(tmp_path: Path) -> None:
     )
 
     with pytest.raises(ResourceValidationError) as caught:
-        PackageResolver().resolve(
+        PackageValidator().resolve(
             UpgradeItemType.FIRMWARE,
             Version.parse("2.8.2"),
             device=_device(),
@@ -234,7 +236,7 @@ def test_firmware_generic_controller_member_is_accepted(tmp_path: Path) -> None:
         members=("xarmcontroller", "xarmcontroller/version.txt", "xarmcontroller/xArmController"),
     )
 
-    resolved = PackageResolver().resolve(
+    resolved = PackageValidator().resolve(
         UpgradeItemType.FIRMWARE,
         Version.parse("2.8.2"),
         device=_device(axis_count=6, device_type=6),
@@ -248,7 +250,7 @@ def test_firmware_architecture_mismatch_is_no_candidate(tmp_path: Path) -> None:
     _write_firmware_package(tmp_path / "packages" / "firmware", arch="x86_64")
 
     with pytest.raises(PackageResolutionError):
-        PackageResolver().resolve(
+        PackageValidator().resolve(
             UpgradeItemType.FIRMWARE,
             Version.parse("2.8.2"),
             device=_device(),
@@ -269,7 +271,7 @@ def test_firmware_filename_cannot_produce_two_candidates(tmp_path: Path) -> None
     # 追加一个只差后缀的副本：它不匹配文件名正则，因此被忽略，不算候选。
     (directory / "xarmcontroller-aarch64-2.8.2-copy.tar.gz").write_bytes(first.read_bytes())
 
-    resolved = PackageResolver().resolve(
+    resolved = PackageValidator().resolve(
         UpgradeItemType.FIRMWARE,
         Version.parse("2.8.2"),
         device=_device(),
@@ -286,7 +288,7 @@ def test_driver_multiple_candidates_are_rejected(tmp_path: Path) -> None:
     _write_board_package(root, UpgradeItemType.SERVO, "ServoGD32F425App_V5.0.19_debug_20261104.bin")
 
     with pytest.raises(PackageResolutionError) as caught:
-        PackageResolver().resolve(
+        PackageValidator().resolve(
             UpgradeItemType.SERVO,
             Version.parse("5.0.19"),
             device=_device(),
@@ -304,7 +306,7 @@ def test_driver_multiple_candidates_are_rejected(tmp_path: Path) -> None:
 def test_studio_resolves_and_verifies_contents(tmp_path: Path) -> None:
     _write_studio_package(tmp_path / "packages" / "studio")
 
-    resolved = PackageResolver().resolve(
+    resolved = PackageValidator().resolve(
         UpgradeItemType.STUDIO,
         Version.parse("2.8.2"),
         device=_device(),
@@ -315,13 +317,16 @@ def test_studio_resolves_and_verifies_contents(tmp_path: Path) -> None:
     assert resolved.package.version.normalized == "2.8.2"
     assert "xarmcore" in " ".join(resolved.notes)
     assert resolved.package.sha256 is not None
+    assert resolved.package.inspection is not None
+    assert "xarmcore" in dict(resolved.package.inspection.key_file_sizes)
 
 
 def test_studio_declared_version_mismatch_is_rejected(tmp_path: Path) -> None:
     _write_studio_package(tmp_path / "packages" / "studio", outer_version="2.9.0")
 
-    with pytest.raises(PackageResolutionError) as caught:
-        PackageResolver().resolve(
+    # 内容/版本问题在本地校验与设备感知解析中是同一类错误。
+    with pytest.raises(ResourceValidationError) as caught:
+        PackageValidator().resolve(
             UpgradeItemType.STUDIO,
             Version.parse("2.8.2"),
             device=_device(),
@@ -338,7 +343,7 @@ def test_studio_missing_key_file_is_rejected(tmp_path: Path) -> None:
     )
 
     with pytest.raises(ResourceValidationError):
-        PackageResolver().resolve(
+        PackageValidator().resolve(
             UpgradeItemType.STUDIO,
             Version.parse("2.8.2"),
             device=_device(),
@@ -351,7 +356,7 @@ def test_studio_architecture_mismatch_is_no_candidate(tmp_path: Path) -> None:
     _write_studio_package(tmp_path / "packages" / "studio", arch="x86_64")
 
     with pytest.raises(PackageResolutionError):
-        PackageResolver().resolve(
+        PackageValidator().resolve(
             UpgradeItemType.STUDIO,
             Version.parse("2.8.2"),
             device=_device(),
@@ -381,7 +386,7 @@ def test_driver_resolves_exact_version(tmp_path: Path) -> None:
         root, UpgradeItemType.SERVO, "ServoGD32F425App_V5.0.19_debug_20261103.bin"
     )
 
-    resolved = PackageResolver().resolve(
+    resolved = PackageValidator().resolve(
         UpgradeItemType.SERVO,
         Version.parse("5.0.19"),
         device=_device(),
@@ -399,7 +404,7 @@ def test_driver_version_not_available_blocks(tmp_path: Path) -> None:
     _write_board_package(root, UpgradeItemType.SAFE, "xArmSafeApp_V5.6.15_debug_20260506.bin")
 
     with pytest.raises(Exception) as caught:
-        PackageResolver().resolve(
+        PackageValidator().resolve(
             UpgradeItemType.SAFE,
             Version.parse("5.6.15"),
             device=_device(),
@@ -411,7 +416,7 @@ def test_driver_version_not_available_blocks(tmp_path: Path) -> None:
 
 def test_unparseable_target_is_rejected() -> None:
     with pytest.raises(PackageResolutionError):
-        PackageResolver().resolve(
+        PackageValidator().resolve(
             UpgradeItemType.SERVO,
             Version.try_parse("latest"),
             device=_device(),

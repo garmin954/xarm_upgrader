@@ -5,7 +5,7 @@
 
 1. 只读校验设备身份、架构（``uname -m``）、末端版本（``get_tgpio_version``，
    该值仍可读）；
-2. 用 ``PackageResolver`` 校验本地 PWR 包（文件名、唯一匹配、SHA256）；
+2. 用 ``PackageValidator`` 校验本地 PWR 包（文件名、唯一匹配、SHA256）；
 3. 直接用生产 ``ControllerFlashTool`` 烧写 11 号板；
 4. 成功后按生产语义重启一次并等待重连。
 
@@ -55,7 +55,7 @@ from xarm_upgrader.domain.models.version import Version
 from xarm_upgrader.exit_codes import ExitCode
 from xarm_upgrader.upgrades.drivers.flash_tool import BoardRequest, ControllerFlashTool
 from xarm_upgrader.upgrades.drivers.pwr.upgrader import PWR_BOARD_ID
-from xarm_upgrader.upgrades.resolver import PackageResolver
+from xarm_upgrader.upgrades.package_validation import PackageValidator
 
 #: 应急恢复的默认目标与测试台。
 _ITEM = UpgradeItemType.PWR
@@ -247,7 +247,7 @@ def execute(
             end_io=end_io,
         )
         try:
-            resolved = PackageResolver().resolve(
+            resolved = PackageValidator().resolve(
                 _ITEM,
                 target,
                 device=device,

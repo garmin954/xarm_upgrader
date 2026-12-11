@@ -1,5 +1,44 @@
 # CHANGELOG
 
+## v2.08 — 2026-12-11
+
+主题：包校验收敛为单一 module，本地预检与设备感知解析共用规则。
+
+### 变更
+
+- 新增 `upgrades/package_validation.py`：`PackageValidator` 同时提供
+  `validate()`（device-free）与 `resolve()`（device-aware）；本地预检和
+  计划装配不再各自实现固件 / Studio 内容校验。
+- SHA256 统一到 `upgrades/package_rules.sha256_of`；`resolver.py`、
+  `local_validation.py` 与 `drivers/package_rules.py` 中的重复实现全部删除。
+- 内容错误的词汇收敛：固件 / Studio 的版本不一致、Studio 自述版本不可解析
+  在两种 scope 下都抛 `ResourceValidationError`；没有候选、多个候选、
+  目标版本不可解析仍抛 `PackageResolutionError`。
+- `Package` 新增可选 `inspection: PackageInspection`；计划阶段把固件
+  controller binary / member count 与 Studio key-file sizes 交给安装阶段。
+- `StudioInstaller` 优先使用 `package.inspection`，只有直接构造的、未经
+  计划校验的包才回退到 `read_package_info`，消除生产路径的第二次归档扫描。
+- 旧导入路径 `upgrades.resolver` 与 `upgrades.local_validation` 已删除；
+  仓库内脚本、测试与文档全部改用 `PackageValidator`。
+
+### 兼容性
+
+- Studio 自述版本不一致 / 不可解析的错误类型由 `PackageResolutionError`
+  改为 `ResourceValidationError`；这是内容问题，与本地 `--check` 一致。
+  依赖旧错误码匹配的自动化需要同步调整。
+- `upgrades.resolver` / `upgrades.local_validation` 不再存在；仓库外脚本
+  若仍导入这两个路径，需要改为 `upgrades.package_validation`。
+- `Package` 新增字段有默认值，既有位置参数构造不受影响。
+- 直接构造 `Package`（测试、脚本）的调用方仍由安装器自行校验归档。
+
+### 验证
+
+```text
+ruff check / format --check   通过
+mypy src                      通过
+pytest                        通过（Git Bash 环境）
+```
+
 ## v2.07 — 2026-12-11
 
 主题：单设备生命周期收敛阶段边界与 abort 映射。

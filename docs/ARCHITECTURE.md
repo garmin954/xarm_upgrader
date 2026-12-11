@@ -152,6 +152,11 @@ UPGRADE_ORDER = (
   `_fail()` → `_raise_result()`；阶段体只做设备操作，未计划 / 未开始 /
   已运行 / 已复检四种模块结果投影由阶段传入，不再各自调用
   `failure_device()`。
+- 包校验集中在 `upgrades/package_validation.py` 的 `PackageValidator`：
+  `validate()` 只读本地资源，`resolve()` 在设备信息可用后解析唯一包；两者
+  共用固件 / Studio 内容校验与 `upgrades.package_rules.sha256_of`。计划阶段
+  把 `PackageInspection` 写进 `Package`，Studio 安装器优先复用它，避免再次
+  扫描同一个归档。
 - Infrastructure 实现接口，不决定业务升级顺序。
 - 进度日志通过 `application/progress.py` 的 `ProgressReporter` 端口注入：
   Application / Device / Upgrade 层只调用 `for_device(ip, module)`，不直接

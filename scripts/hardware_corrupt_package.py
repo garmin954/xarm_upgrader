@@ -58,7 +58,7 @@ from xarm_upgrader.domain.exceptions import UpgradeError
 from xarm_upgrader.domain.models.device import DeviceInfo, DeviceVersions
 from xarm_upgrader.domain.models.version import Version
 from xarm_upgrader.exit_codes import ExitCode
-from xarm_upgrader.upgrades.resolver import PackageResolver
+from xarm_upgrader.upgrades.package_validation import PackageValidator
 
 DEFAULT_IP = "192.168.1.76"
 DEFAULT_PACKAGE = "packages/firmware/xarmcontroller-aarch64-2.8.2.tar.gz"
@@ -249,7 +249,7 @@ def resolve_firmware(
         device_type=device_type,
     )
     try:
-        resolved = PackageResolver().resolve(
+        resolved = PackageValidator().resolve(
             UpgradeItemType.FIRMWARE,
             Version.parse(version),
             device=device,

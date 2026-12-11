@@ -4,7 +4,7 @@
 上报 ``safe=0.0.0``，或读取返回 code 10），用本脚本走底层恢复路径：
 
 1. 只读校验设备身份、架构（``uname -m``）、末端版本（可选，读不到不阻断）；
-2. 用 ``PackageResolver`` 校验本地 Safe 包（文件名、唯一匹配、SHA256、同 major）；
+2. 用 ``PackageValidator`` 校验本地 Safe 包（文件名、唯一匹配、SHA256、同 major）；
 3. 直接用生产 ``ControllerFlashTool`` 烧写 10 号板；
 4. 成功后按生产语义重启一次并等待重连。
 
@@ -55,7 +55,7 @@ from xarm_upgrader.domain.models.version import Version
 from xarm_upgrader.exit_codes import ExitCode
 from xarm_upgrader.upgrades.drivers.flash_tool import BoardRequest, ControllerFlashTool
 from xarm_upgrader.upgrades.drivers.safe.upgrader import SAFE_BOARD_ID
-from xarm_upgrader.upgrades.resolver import PackageResolver
+from xarm_upgrader.upgrades.package_validation import PackageValidator
 
 #: 应急恢复的模块、默认目标与测试台。
 _ITEM = UpgradeItemType.SAFE
@@ -245,7 +245,7 @@ def execute(
             end_io=end_io,
         )
         try:
-            resolved = PackageResolver().resolve(
+            resolved = PackageValidator().resolve(
                 _ITEM,
                 target,
                 device=device,
