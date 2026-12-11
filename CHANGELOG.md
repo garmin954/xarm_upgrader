@@ -1,5 +1,32 @@
 # CHANGELOG
 
+## v2.12 — 2026-12-11
+
+主题：Ctrl+C 即时反馈。
+
+### 变更
+
+- `CancellationService` 的 SIGINT 处理器在设置取消标志的同时，立即向
+  stderr 输出等待提示：当前步骤会继续完成，工具在下一个安全边界停止；
+  远端烧写与 Boot/Ymodem 传输不会被客户端中断。
+- 重复按下 Ctrl+C 只提示“仍在等待下一个安全边界”，不升级为强制中止，
+  仍不抛 `KeyboardInterrupt`。
+- 提示使用 `os.write` 绕过 Python 流锁，避免信号正好打断日志写入时死锁；
+  没有 `fileno` 的流（测试或调用方替换的 `sys.stderr`）退回 `print`。
+
+### 兼容性
+
+- 取消语义、安全边界与退出码（`STOPPED` → `1`）不变，新增的只是即时
+  控制台提示。
+- 库调用方可用 `CancellationService(notify=...)` 注入自己的提示实现。
+
+### 验证
+
+```text
+pytest tests/unit/test_cancellation_service.py tests/integration/test_cli.py
+pytest（全量，1169 项）
+```
+
 ## v2.11 — 2026-12-11
 
 主题：架构审查后的结构收敛（去重、单一事实来源、依赖方向修正）。

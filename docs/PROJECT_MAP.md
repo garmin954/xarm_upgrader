@@ -402,7 +402,8 @@ flowchart TD
 
 ```mermaid
 flowchart LR
-    SIG["Ctrl+C"] --> TOKEN["CancellationService<br/>设置取消标志"]
+    SIG["Ctrl+C"] --> NOTICE["立即向 stderr 打印：<br/>等待当前步骤完成<br/>下一个安全边界停止"]
+    SIG --> TOKEN["CancellationService<br/>设置取消标志"]
     TOKEN --> B1["批次循环入口"]
     TOKEN --> B2["模块边界"]
     TOKEN --> B3["重启命令下发前"]
@@ -419,6 +420,7 @@ flowchart LR
 
 取消不是设备故障：
 
+- 第一次按键立即打印等待提示；重复按键只重复提示，不强制中止；
 - 已完成的模块不回滚；
 - 不执行控制器整机重启；
 - 当前设备记 `STOPPED`，不启动后续 IP；

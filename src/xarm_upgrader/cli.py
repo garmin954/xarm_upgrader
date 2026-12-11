@@ -115,8 +115,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         # handler 的生命周期与本次运行绑定；退出 with 时关闭并移除，
         # 不修改全局 logger 的 propagate，也不替换其它 handler。
         with logging_run(config.common.log_dir) as run:
-            # Ctrl+C 只设置取消标志；真正的停止发生在应用层定义的安全边界
-            # （模块之间、重启之前）。烧写中的远端进程不会被客户端中断。
+            # Ctrl+C 立即向 stderr 打印等待提示，但仍只设置取消标志；真正的
+            # 停止发生在应用层定义的安全边界（模块之间、重启之前）。烧写中的
+            # 远端进程不会被客户端中断。
             cancellation = CancellationService()
             with cancellation.install_sigint_handler() as token:
                 result = run_upgrade(

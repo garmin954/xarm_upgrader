@@ -1,7 +1,7 @@
 """``CancellationService`` 的安全取消语义测试。
 
 取消只设置标志；只有调用方在安全边界显式检查时才抛异常。SIGINT 处理器
-在离开上下文后必须恢复，否则会污染同进程内的其他调用。
+必须立即给出可见反馈，但不得抛 ``KeyboardInterrupt`` 或强杀远端步骤。
 """
 
 from __future__ import annotations
@@ -11,6 +11,7 @@ import signal
 import pytest
 
 from xarm_upgrader.application.cancellation_service import (
+    CTRL_C_REASON,
     CancellationService,
     CancellationToken,
 )
@@ -22,7 +23,7 @@ def test_token_starts_uncancelled_and_raises_after_cancel() -> None:
     assert token.is_cancelled is False
     token.raise_if_cancelled("safe")
 
-    token.cancel("operator pressed Ctrl+C")
+    token.cancel(CTRL_C_REASON)
 
     assert token.is_cancelled is True
     with pytest.raises(UpgradeCancelled) as caught:
@@ -31,8 +32,10 @@ def test_token_starts_uncancelled_and_raises_after_cancel() -> None:
     assert "Ctrl+C" in str(caught.value)
 
 
-def test_sigint_only_sets_the_flag_and_is_restored() -> None:
-    service = CancellationService()
+def test_sigint_prints_immediately_and_only_sets_the_flag() -> None:
+    """第一次按键立即打印等待说明，但仍然只设置标志。"""
+    messages: list[str] = []
+    service = CancellationService(notify=messages.append)
     previous = signal.getsignal(signal.SIGINT)
 
     with service.install_sigint_handler() as token:
@@ -42,10 +45,45 @@ def test_sigint_only_sets_the_flag_and_is_restored() -> None:
         assert signal.getsignal(signal.SIGINT) is not previous
 
     assert signal.getsignal(signal.SIGINT) is previous
+    assert len(messages) == 1
+    assert "Ctrl+C" in messages[0]
+    assert "current step" in messages[0]
+    assert "next safe boundary" in messages[0]
+    assert "not interrupted" in messages[0]
+
+
+def test_second_sigint_reports_that_it_is_already_waiting() -> None:
+    """重复按键只提示仍在等待，不升级为强制中止。"""
+    messages: list[str] = []
+    service = CancellationService(notify=messages.append)
+
+    with service.install_sigint_handler() as token:
+        signal.raise_signal(signal.SIGINT)
+        signal.raise_signal(signal.SIGINT)
+        assert token.is_cancelled is True
+
+    assert len(messages) == 2
+    assert "Already waiting" in messages[1]
+    assert "Force-killing is not supported" in messages[1]
+
+
+def test_default_notice_goes_to_stderr(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """默认通知写入 stderr，操作员无需等待下一个日志事件。"""
+    service = CancellationService()
+
+    with service.install_sigint_handler() as token:
+        signal.raise_signal(signal.SIGINT)
+        assert token.is_cancelled is True
+
+    captured = capsys.readouterr()
+    assert "Ctrl+C" in captured.err
+    assert "next safe boundary" in captured.err
 
 
 def test_handler_is_restored_when_the_block_raises() -> None:
-    service = CancellationService()
+    service = CancellationService(notify=lambda _message: None)
     previous = signal.getsignal(signal.SIGINT)
 
     with pytest.raises(RuntimeError), service.install_sigint_handler():
@@ -55,8 +93,8 @@ def test_handler_is_restored_when_the_block_raises() -> None:
 
 
 def test_sigint_does_not_interrupt_work_in_progress() -> None:
-    """处理器只设标志：模拟"烧写中的远端命令"不会被客户端强杀。"""
-    service = CancellationService()
+    """处理器只设标志：模拟“烧写中的远端命令”不会被客户端强杀。"""
+    service = CancellationService(notify=lambda _message: None)
     with service.install_sigint_handler() as token:
         signal.raise_signal(signal.SIGINT)
         # 这里相当于仍在等待 flash.py 返回；没有异常被抛出。

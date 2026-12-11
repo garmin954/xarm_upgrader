@@ -339,6 +339,9 @@ def test_ctrl_c_sets_the_token_instead_of_killing_the_run(
 
     assert seen == [True]
     assert signal.getsignal(signal.SIGINT) is previous, "处理器必须恢复"
-    output = capsys.readouterr().out
-    assert "cancelled by the operator" in output
-    assert "STOPPED" in output
+    captured = capsys.readouterr()
+    assert "cancelled by the operator" in captured.out
+    assert "STOPPED" in captured.out
+    # 按下 Ctrl+C 时立即提示；不能等下一个日志事件才让操作员看到。
+    assert "Ctrl+C" in captured.err
+    assert "next safe boundary" in captured.err

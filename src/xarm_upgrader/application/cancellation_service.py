@@ -1,17 +1,37 @@
-"""Cooperative cancellation used only at explicit safe boundaries."""
+"""只在显式安全边界生效的协作式取消。"""
 
 from __future__ import annotations
 
+import os
 import signal
-from collections.abc import Iterator
+import sys
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from types import FrameType
 
 from xarm_upgrader.domain.exceptions import UpgradeCancelled
 
+#: 写进令牌和最终结果的稳定原因；日志与报告都依赖这段英文文本。
+CTRL_C_REASON = "operator pressed Ctrl+C"
+
+#: 第一次 Ctrl+C 的即时提示。必须立即告诉操作员：按键已被识别、当前步骤
+#: 会继续完成、停止发生在下一个安全边界，且远端烧写不会被客户端中断。
+_CTRL_C_WAITING = (
+    "\n[Ctrl+C] Cancellation requested: waiting for the current step to finish "
+    "before stopping.\n"
+    "[Ctrl+C] The run stops at the next safe boundary; remote flashing and "
+    "boot/Ymodem transfers are not interrupted. Do not force-kill this process.\n"
+)
+
+#: 重复按键的提示。仍然只设置标志，绝不升级为强制中止。
+_CTRL_C_WAITING_AGAIN = (
+    "\n[Ctrl+C] Already waiting for the current step to finish; the run will stop "
+    "at the next safe boundary. Force-killing is not supported.\n"
+)
+
 
 class CancellationToken:
-    """A simple, single-threaded cancellation flag."""
+    """单线程取消标志；信号处理器只翻转标志，不抛异常。"""
 
     def __init__(self) -> None:
         self._cancelled = False
@@ -26,12 +46,12 @@ class CancellationToken:
         return self._reason
 
     def cancel(self, reason: str) -> None:
-        """Request cancellation; safe to call from a signal handler."""
+        """请求取消；可在信号处理器中安全调用。"""
         self._cancelled = True
         self._reason = reason
 
     def raise_if_cancelled(self, stage: str) -> None:
-        """Raise only when the caller is at a documented safe boundary."""
+        """只在调用方定义的安全边界抛出 ``UpgradeCancelled``。"""
         if self._cancelled:
             raise UpgradeCancelled(
                 self._reason or "upgrade cancelled",
@@ -40,10 +60,18 @@ class CancellationToken:
 
 
 class CancellationService:
-    """Owns a token and, optionally, the SIGINT handler for one run."""
+    """持有取消令牌，并可选地管理一次运行的 SIGINT 处理器。"""
 
-    def __init__(self, token: CancellationToken | None = None) -> None:
+    def __init__(
+        self,
+        token: CancellationToken | None = None,
+        *,
+        notify: Callable[[str], None] | None = None,
+    ) -> None:
         self._token = token or CancellationToken()
+        #: ``notify`` 在信号处理器内执行，必须立即返回且不得抛异常。
+        #: 测试可注入列表收集器；生产默认直接写 stderr。
+        self._notify = notify or _write_to_stderr
 
     @property
     def token(self) -> CancellationToken:
@@ -51,15 +79,20 @@ class CancellationService:
 
     @contextmanager
     def install_sigint_handler(self) -> Iterator[CancellationToken]:
-        """Set the flag on Ctrl+C instead of interrupting boot/Ymodem I/O.
+        """捕获 Ctrl+C：立即提示，并只在安全边界停止。
 
-        The previous handler is restored on exit. Raising the typed error is
-        left to ``raise_if_cancelled`` at a safe boundary.
+        第一次按键立即打印“等待当前步骤完成”；重复按键只提示仍在等待。
+        处理器绝不抛 ``KeyboardInterrupt``，也不强杀 Boot/Ymodem 或远端烧写；
+        真正的停止由调用方的 ``raise_if_cancelled`` 在安全边界执行。
+        离开上下文时恢复原处理器。
         """
 
         def _handle_sigint(signum: int, frame: FrameType | None) -> None:
             del signum, frame
-            self._token.cancel("operator pressed Ctrl+C")
+            already_waiting = self._token.is_cancelled
+            self._token.cancel(CTRL_C_REASON)
+            # 先置标志再提示：即使提示写入失败，取消语义也已经生效。
+            self._notify(_CTRL_C_WAITING_AGAIN if already_waiting else _CTRL_C_WAITING)
 
         previous = signal.getsignal(signal.SIGINT)
         signal.signal(signal.SIGINT, _handle_sigint)
@@ -67,3 +100,26 @@ class CancellationService:
             yield self._token
         finally:
             signal.signal(signal.SIGINT, previous)
+
+
+def _write_to_stderr(message: str) -> None:
+    """信号处理器内的立即输出，不获取 Python 流锁。
+
+    SIGINT 可能正好打断一次日志写入；在处理器里调用 ``logging`` 或
+    ``print`` 会再次申请同一个流锁，存在死锁风险。这里直接写文件描述符。
+    没有 ``fileno`` 的流（测试或调用方替换了 ``sys.stderr``）才退回
+    ``print``。
+    """
+    try:
+        fd = sys.stderr.fileno()
+    except (AttributeError, OSError, ValueError):
+        print(message, file=sys.stderr, end="", flush=True)
+        return
+    try:
+        os.write(fd, message.encode("utf-8", "replace"))
+    except OSError:
+        # 控制台已关闭等情况下，信号处理器不能抛异常中断主流程。
+        return
+
+
+__all__ = ["CTRL_C_REASON", "CancellationService", "CancellationToken"]
