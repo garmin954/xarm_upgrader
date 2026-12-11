@@ -1,5 +1,36 @@
 # CHANGELOG
 
+## v2.09 — 2026-12-11
+
+主题：版本读取的范围与严格策略收敛到单一 module。
+
+### 变更
+
+- `XArmControllerVersionReader.read()` 新增 `strict` 参数。`strict=True`
+  时任何被降级为 warning 的读取失败（当前为 Studio）抛 `DeviceReadError`；
+  预检与复检共用同一个读取 seam 和同一个错误族。
+- 删除只被测试调用的 `XArmControllerVersionReader.read_strict()`。
+- `XArmControllerSession.read_versions()` / `read_strict_versions()` 退化为
+  同一读取调用的两个委托；严格策略不再在 session 内重复实现。
+- 会话注入的 `version_reader` 需要接受 `strict` 关键字参数；测试替身已同步。
+- 两处 `wait_until_ready` 单元测试改为显式替换 `tcp_port_open`，不再探测
+  真实设备的 22 / 18333 端口。
+
+### 兼容性
+
+- 严格读取失败的错误类型由 `VerificationError` 统一为 `DeviceReadError`。
+  生产路径原本就是 `DeviceReadError`，实际错误码不变；只有直接调用 reader
+  严格模式的代码会看到异常类型变化。
+- `read_strict()` 已删除；仓库外代码应改用 `read(strict=True)`。
+
+### 验证
+
+```text
+ruff check / format --check   通过
+mypy src                      通过
+pytest                        通过
+```
+
 ## v2.08 — 2026-12-11
 
 主题：包校验收敛为单一 module，本地预检与设备感知解析共用规则。

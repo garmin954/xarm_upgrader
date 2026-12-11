@@ -157,6 +157,11 @@ UPGRADE_ORDER = (
   共用固件 / Studio 内容校验与 `upgrades.package_rules.sha256_of`。计划阶段
   把 `PackageInspection` 写进 `Package`，Studio 安装器优先复用它，避免再次
   扫描同一个归档。
+- 版本读取的范围（`items`）与严格策略由
+  `devices/xarm_controller/version_reader.py` 拥有：`read(strict=True)` 在
+  复检模式下把任何 warning 升级为 `DeviceReadError`。会话的
+  `read_versions()` / `read_strict_versions()` 只是两个委托，不再各自实现
+  严格判定；同一读取失败不会因入口不同而映射成不同错误码。
 - Infrastructure 实现接口，不决定业务升级顺序。
 - 进度日志通过 `application/progress.py` 的 `ProgressReporter` 端口注入：
   Application / Device / Upgrade 层只调用 `for_device(ip, module)`，不直接

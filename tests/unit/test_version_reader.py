@@ -14,7 +14,7 @@ from xarm_upgrader.devices.xarm_controller.version_reader import (
     read_studio_version,
 )
 from xarm_upgrader.domain.enums.modules import UpgradeItemType
-from xarm_upgrader.domain.exceptions import DeviceReadError, VerificationError
+from xarm_upgrader.domain.exceptions import DeviceReadError
 from xarm_upgrader.domain.models.version import Version
 
 
@@ -290,22 +290,24 @@ def test_studio_is_not_read_when_out_of_scope() -> None:
 
 
 def test_read_strict_raises_on_studio_warning() -> None:
-    """复检模式不允许把 Studio 读取失败当作通过。"""
+    """复检模式不允许把 Studio 读取失败当作通过；错误族与 session 一致。"""
     reader, _ = _reader()
 
     def failing_studio() -> Version:
         raise DeviceReadError("studio unreachable", stage="versions")
 
-    with pytest.raises(VerificationError):
-        reader.read_strict(studio_reader=failing_studio)
+    with pytest.raises(DeviceReadError):
+        reader.read(strict=True, studio_reader=failing_studio)
 
 
 def test_read_strict_returns_versions_when_all_ok() -> None:
     reader, _ = _reader()
 
-    versions = reader.read_strict(studio_reader=lambda: Version.parse("2.8.2"))
+    result = reader.read(strict=True, studio_reader=lambda: Version.parse("2.8.2"))
 
-    assert versions.studio is not None and versions.studio.normalized == "2.8.2"
+    assert result.versions.studio is not None
+    assert result.versions.studio.normalized == "2.8.2"
+    assert result.warnings == ()
 
 
 # --- WebSocket 连接失败路径 -------------------------------------------------

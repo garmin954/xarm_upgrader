@@ -29,7 +29,7 @@ from dataclasses import dataclass
 
 from xarm_upgrader.devices.sdk.adapter import XArmSdkAdapter
 from xarm_upgrader.domain.enums.modules import UpgradeItemType
-from xarm_upgrader.domain.exceptions import DeviceReadError, VerificationError
+from xarm_upgrader.domain.exceptions import DeviceReadError
 from xarm_upgrader.domain.models.device import DeviceVersions
 from xarm_upgrader.domain.models.version import Version
 
@@ -249,7 +249,8 @@ class VersionReadResult:
     """一次读取的结果与警告。
 
     ``versions`` 包含所有成功读取的项；``warnings`` 记录可选模块的失败
-    （目前只有 Studio），调用方据此决定是否阻断。
+    （目前只有 Studio）。非严格模式下调用方据此决定是否阻断；严格模式下
+    ``read()`` 不会返回带 warnings 的结果，而是直接抛 ``DeviceReadError``。
     """
 
     versions: DeviceVersions
@@ -264,6 +265,10 @@ class XArmControllerVersionReader:
     版本只在对应模块升级时需要：设备处于 state=4（未使能/急停）时
     ``get_servo_version`` 与 ``get_tgpio_version`` 会返回 code 10，若把它
     当成本次升级的前置条件，会无谓阻断 Safe/PWR 等与它们无关的模块。
+
+    读取范围与严格策略都由本模块拥有：``read(strict=True)`` 表示复检模式，
+    任何被降级为 warning 的读取失败都会抛 ``DeviceReadError``。调用方不再
+    需要区分“session 的严格读取”和“reader 的严格读取”。
     """
 
     def __init__(
@@ -283,13 +288,15 @@ class XArmControllerVersionReader:
         self,
         *,
         studio_reader: Callable[[], Version] | None = None,
+        strict: bool = False,
     ) -> VersionReadResult:
         """读取本次范围内各模块的版本；可选读取 Studio。
 
         ``studio_reader`` 返回已解析的 Studio ``Version``；为 ``None`` 或
-        Studio 不在读取范围时跳过。Studio 读取失败不阻断其他模块，只记录
-        警告。关节/末端不在范围内时不会调用对应的 SDK 接口，因此它们的
-        读取失败不会成为其它模块升级的前置条件。
+        Studio 不在读取范围时跳过。Studio 读取失败在非严格模式下不阻断其他
+        模块，只记录警告；``strict=True`` 时任何警告都会抛
+        ``DeviceReadError``，用于重启后复检。关节/末端不在范围内时不会调用
+        对应的 SDK 接口，因此它们的读取失败不会成为其它模块升级的前置条件。
         """
         warnings: list[str] = []
         studio: Version | None = None
@@ -324,24 +331,15 @@ class XArmControllerVersionReader:
             safe=safe,
             pwr=pwr,
         )
-        return VersionReadResult(versions=versions, warnings=tuple(warnings))
-
-    def read_strict(
-        self,
-        *,
-        studio_reader: Callable[[], Version] | None = None,
-    ) -> DeviceVersions:
-        """读取全部版本；任何失败（含 Studio）都抛异常。
-
-        用于重启后复检：此时不允许把读取失败当作“无需升级”。
-        """
-        result = self.read(studio_reader=studio_reader)
-        if result.warnings:
-            raise VerificationError(
-                "version verification failed: " + "; ".join(result.warnings),
+        result = VersionReadResult(versions=versions, warnings=tuple(warnings))
+        if strict and result.warnings:
+            # 严格读取与预检共用同一错误族：读取失败一律是 DeviceReadError，
+            # 不再因为入口是 session 还是 reader 而映射成不同错误码。
+            raise DeviceReadError(
+                "strict version read failed: " + "; ".join(result.warnings),
                 stage="versions",
             )
-        return result.versions
+        return result
 
 
 __all__ = [

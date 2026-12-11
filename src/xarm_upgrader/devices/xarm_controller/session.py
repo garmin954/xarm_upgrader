@@ -413,8 +413,8 @@ class XArmControllerSession:
         return device
 
     def read_versions(self) -> DeviceVersions:
-        """读取六类版本；Studio 失败只记 warning。"""
-        result = self._read_versions()
+        """读取范围内版本；Studio 失败只记 warning。"""
+        result = self._read_versions(strict=False)
         for warning in result.warnings:
             self._reporter.for_device(self._ip).warning("version read warning: %s", warning)
         return result.versions
@@ -436,17 +436,13 @@ class XArmControllerSession:
         return self._require_adapter().read_motor_enable_states()
 
     def read_strict_versions(self) -> DeviceVersions:
-        """读取六类版本，任何一项（含 Studio）失败都抛异常。
+        """读取范围内版本，任何一项（含 Studio）失败都抛异常。
 
-        用于重启后复检：此时不能把读取失败当作"无需升级"。
+        用于重启后复检：此时不能把读取失败当作"无需升级"。严格策略由
+        ``XArmControllerVersionReader.read(strict=True)`` 实现，本方法只做
+        委托，错误族统一为 ``DeviceReadError``。
         """
-        result = self._read_versions()
-        if result.warnings:
-            raise DeviceReadError(
-                "strict version read failed: " + "; ".join(result.warnings),
-                stage="versions",
-            )
-        return result.versions
+        return self._read_versions(strict=True).versions
 
     @property
     def verification_output(self) -> Co0VerificationOutput:
@@ -461,14 +457,19 @@ class XArmControllerSession:
             )
         return Co0VerificationOutput(self._sdk)
 
-    def _read_versions(self) -> VersionReadResult:
+    def _read_versions(self, *, strict: bool) -> VersionReadResult:
         adapter = self._require_adapter()
         if self._version_reader is not None:
-            return self._version_reader(adapter, studio_reader=self._studio_reader)
+            return self._version_reader(
+                adapter,
+                studio_reader=self._studio_reader,
+                strict=strict,
+            )
         return _default_version_reader(
             adapter,
             studio_reader=self._studio_reader,
             version_items=self._version_items,
+            strict=strict,
         )
 
     # ------------------------------------------------------------------
@@ -798,9 +799,11 @@ def _default_version_reader(
     *,
     studio_reader: Callable[[], Version] | None = None,
     version_items: Collection[UpgradeItemType] | None = None,
+    strict: bool = False,
 ) -> VersionReadResult:
     return XArmControllerVersionReader(adapter, items=version_items).read(
-        studio_reader=studio_reader
+        studio_reader=studio_reader,
+        strict=strict,
     )
 
 

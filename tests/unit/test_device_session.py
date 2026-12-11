@@ -238,6 +238,7 @@ class Harness:
         self.sdk = FakeSdk()
         self.identity_calls = 0
         self.version_calls = 0
+        self.version_strict: list[bool] = []
         self.studio_error: BaseException | None = None
         self.session = XArmControllerSession(
             ip=IP,
@@ -256,12 +257,24 @@ class Harness:
         self.identity_calls += 1
         return dataclasses.replace(_device(), architecture=architecture)
 
-    def _read_versions(self, adapter: Any, *, studio_reader: Any) -> Any:
-        del adapter
+    def _read_versions(
+        self,
+        adapter: Any,
+        *,
+        studio_reader: Any,
+        strict: bool = False,
+    ) -> Any:
+        del adapter, studio_reader
         warnings: tuple[str, ...] = ()
         if self.studio_error is not None:
             warnings = (str(self.studio_error),)
         self.version_calls += 1
+        self.version_strict.append(strict)
+        if strict and warnings:
+            raise DeviceReadError(
+                "strict version read failed: " + "; ".join(warnings),
+                stage="versions",
+            )
         return VersionReadResult(versions=_versions(), warnings=warnings)
 
     def _read_studio(self) -> Version:
@@ -431,6 +444,7 @@ def test_read_versions_returns_all_six_modules() -> None:
     versions = harness.session.read_versions()
     assert versions.firmware == Version.parse("2.8.2")
     assert harness.version_calls == 1
+    assert harness.version_strict == [False]
 
 
 def test_studio_failure_does_not_block_other_modules() -> None:
@@ -461,6 +475,7 @@ def test_read_strict_versions_raises_when_studio_fails() -> None:
     with pytest.raises(DeviceReadError) as caught:
         harness.session.read_strict_versions()
     assert "studio" in str(caught.value).lower()
+    assert harness.version_strict == [True]
 
 
 # ---------------------------------------------------------------------------
@@ -605,7 +620,14 @@ def test_reboot_tolerates_a_failing_lock_release() -> None:
     )
 
 
-def test_wait_until_ready_reconnects_and_returns_true() -> None:
+def test_wait_until_ready_reconnects_and_returns_true(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """恢复流程只依赖假传输层，不能探测真实设备的 22/18333 端口。"""
+    monkeypatch.setattr(
+        "xarm_upgrader.infrastructure.network.reconnect.tcp_port_open",
+        lambda *args, **kwargs: True,
+    )
     harness = Harness()
     harness.session.connect(timeout_s=10)
     harness.session.reboot()
@@ -673,12 +695,18 @@ def test_reconnect_timeout_logs_attempts_and_failed_probe() -> None:
     )
 
 
-def test_lock_can_be_reacquired_after_reconnect() -> None:
+def test_lock_can_be_reacquired_after_reconnect(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """重启已释放锁；重连后可以重新获取，不需要人工清锁。
 
     重启后的复检是只读的，编排层可以不重新加锁；但"能重新加锁"说明重启
     没有留下死锁——这是 ``reboot()`` 先释放锁的直接结果。
     """
+    monkeypatch.setattr(
+        "xarm_upgrader.infrastructure.network.reconnect.tcp_port_open",
+        lambda *args, **kwargs: True,
+    )
     harness = Harness()
     harness.session.connect(timeout_s=10)
     harness.session.acquire_upgrade_lock()
