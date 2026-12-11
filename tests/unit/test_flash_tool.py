@@ -21,9 +21,9 @@ from xarm_upgrader.domain.models.device import DeviceInfo, DeviceVersions
 from xarm_upgrader.domain.models.packages import Package
 from xarm_upgrader.domain.models.upgrade import UpgradeContext
 from xarm_upgrader.domain.models.version import Version
+from xarm_upgrader.upgrades.drivers.board import BOARD_SPECS
 from xarm_upgrader.upgrades.drivers.flash_tool import (
     ALL_SUCCEED_MARKER,
-    REMOTE_BIN_BY_BOARD,
     REMOTE_FLASH_SCRIPT,
     REMOTE_TOOL_DIR,
     BoardRequest,
@@ -446,13 +446,13 @@ def test_motor_enable_state_must_cover_every_axis(tmp_path: Path) -> None:
 
 def test_remote_bin_names_match_production(tmp_path: Path) -> None:
     """远端 BIN 名必须与生产工具一致。"""
-    assert REMOTE_BIN_BY_BOARD[1] == "uf_servo_app.bin"
-    assert REMOTE_BIN_BY_BOARD[7] == "uf_servo_app.bin"
-    assert REMOTE_BIN_BY_BOARD[9] == "io_board_app.bin"
-    assert REMOTE_BIN_BY_BOARD[10] == "safe_board_app.bin"
-    assert REMOTE_BIN_BY_BOARD[11] == "pwr_control_app.bin"
-    assert 8 not in REMOTE_BIN_BY_BOARD
-    assert 12 not in REMOTE_BIN_BY_BOARD
+    assert BOARD_SPECS[1].remote_bin == "uf_servo_app.bin"
+    assert BOARD_SPECS[7].remote_bin == "uf_servo_app.bin"
+    assert BOARD_SPECS[9].remote_bin == "io_board_app.bin"
+    assert BOARD_SPECS[10].remote_bin == "safe_board_app.bin"
+    assert BOARD_SPECS[11].remote_bin == "pwr_control_app.bin"
+    assert 8 not in BOARD_SPECS
+    assert 12 not in BOARD_SPECS
 
 
 def test_bin_uploaded_under_fixed_remote_name(tmp_path: Path) -> None:

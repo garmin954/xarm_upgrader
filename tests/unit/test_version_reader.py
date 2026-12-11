@@ -8,11 +8,11 @@ from typing import Any
 import pytest
 
 from xarm_upgrader.devices.sdk.adapter import XArmSdkAdapter
-from xarm_upgrader.devices.xarm_controller.version_reader import (
-    XArmControllerVersionReader,
+from xarm_upgrader.devices.xarm_controller.studio_ws import (
     _parse_studio_info,
     read_studio_version,
 )
+from xarm_upgrader.devices.xarm_controller.version_reader import XArmControllerVersionReader
 from xarm_upgrader.domain.enums.modules import UpgradeItemType
 from xarm_upgrader.domain.exceptions import DeviceReadError
 from xarm_upgrader.domain.models.version import Version

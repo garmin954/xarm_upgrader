@@ -3,8 +3,8 @@
 架构识别与支持范围策略在 ``domain/policies/architecture.py``；本模块只负责
 执行 ``uname -m``，并与可选的 18330 端口探测做单向交叉校验。
 
-为兼容既有导入，仍 re-export 纯策略函数；新代码应直接从
-``domain.policies.architecture`` 导入。
+这里是**唯一**的架构门禁实现：会话的 ``read_architecture()`` 把命令执行
+包成 ``run_command`` 后调用本函数，不再保留第二份解析与错误映射。
 """
 
 from __future__ import annotations
@@ -13,11 +13,7 @@ from collections.abc import Callable
 
 from xarm_upgrader.domain.enums.device import Architecture
 from xarm_upgrader.domain.exceptions import ArchitectureMismatchError
-from xarm_upgrader.domain.policies.architecture import (
-    UNAME_TO_ARCHITECTURE,
-    ensure_supported_architecture,
-    parse_uname_machine,
-)
+from xarm_upgrader.domain.policies.architecture import parse_uname_machine
 
 #: 读取 ``uname -m`` 的固定命令；不拼接任何参数。
 UNAME_COMMAND = "uname -m"
@@ -52,10 +48,4 @@ def read_architecture(
     return architecture
 
 
-__all__ = [
-    "UNAME_COMMAND",
-    "UNAME_TO_ARCHITECTURE",
-    "ensure_supported_architecture",
-    "parse_uname_machine",
-    "read_architecture",
-]
+__all__ = ["UNAME_COMMAND", "read_architecture"]

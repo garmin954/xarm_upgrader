@@ -175,9 +175,3 @@ class UpgradeCancelled(UpgradeAbort):
     """
 
     code = ErrorCode.UPGRADE_CANCELLED
-
-
-class UpgradeNotImplementedError(UpgradeError):
-    """A feature intentionally not available in the current phase."""
-
-    code = ErrorCode.NOT_IMPLEMENTED

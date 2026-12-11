@@ -1,8 +1,7 @@
 """每台设备一个会话的创建入口。
 
-``PendingDeviceFactory`` 保留为"明确未实现"的占位（Phase 1 骨架的默认值），
-``XArmControllerFactory`` 是真实实现。两者都满足
-``application.ports.DeviceFactory`` 协议，API 只需要换一个对象，不必改调用方。
+``XArmControllerFactory`` 是唯一实现，满足 ``application.ports.DeviceFactory``
+协议；API 只依赖协议，不依赖具体工厂。
 
 工厂**不打开连接**：``open()`` 只构造会话对象，``connect()`` 由编排层调用。
 这样「构造会话」与「占用 SSH/SDK 连接」的时机分开，测试可以只检查工厂
@@ -19,25 +18,14 @@ import socket
 import uuid
 from collections.abc import Callable
 
-from xarm_upgrader.application.progress import DEFAULT_PROGRESS_REPORTER, ProgressReporter
 from xarm_upgrader.config.models import AppConfig
 from xarm_upgrader.devices.xarm_controller.session import (
     SessionOptions,
     XArmControllerSession,
     default_sdk_factory,
 )
-from xarm_upgrader.domain.exceptions import UpgradeNotImplementedError
 from xarm_upgrader.domain.ports import DeviceSession
-
-
-class PendingDeviceFactory:
-    """Phase 1 placeholder; no socket, SSH, or SDK connection is opened."""
-
-    def open(self, ip: str, *, config: AppConfig) -> DeviceSession:
-        raise UpgradeNotImplementedError(
-            "device session creation is not implemented in the Phase 1 skeleton",
-            stage="device",
-        )
+from xarm_upgrader.progress import DEFAULT_PROGRESS_REPORTER, ProgressReporter
 
 
 def default_client_id() -> str:
@@ -112,7 +100,6 @@ def _default_transport_factory() -> object:
 
 
 __all__ = [
-    "PendingDeviceFactory",
     "XArmControllerFactory",
     "default_client_id",
 ]

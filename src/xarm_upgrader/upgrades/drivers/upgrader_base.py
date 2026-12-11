@@ -23,7 +23,6 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from pathlib import Path
 
-from xarm_upgrader.application.progress import DEFAULT_PROGRESS_REPORTER, ProgressReporter
 from xarm_upgrader.domain.enums.errors import ErrorCode
 from xarm_upgrader.domain.enums.modules import UpgradeItemType
 from xarm_upgrader.domain.models.packages import Package
@@ -31,6 +30,7 @@ from xarm_upgrader.domain.models.upgrade import InstallReport, InstallStep, Upgr
 from xarm_upgrader.domain.models.version import Version
 from xarm_upgrader.domain.ports import DeviceSession
 from xarm_upgrader.infrastructure.ssh.output import collect_output_tail
+from xarm_upgrader.progress import DEFAULT_PROGRESS_REPORTER, ProgressReporter
 from xarm_upgrader.upgrades.base import BaseUpgrader
 from xarm_upgrader.upgrades.drivers.flash_tool import (
     BoardRequest,

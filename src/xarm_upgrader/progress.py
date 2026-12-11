@@ -1,4 +1,8 @@
-"""进度日志端口：Application / Device / Upgrade 层只依赖这里的协议。
+"""进度日志端口：跨层共享模块，放在包根以保持依赖方向。
+
+Application / Device / Upgrade 层都只依赖这里的协议，不再经由
+``application`` 间接取得进度端口。它和 ``exit_codes.py``、``config/`` 一样
+是跨层模块，不属于任何一层。
 
 调用方只表达“在哪个设备、哪个模块、发生了什么”；这些调用最终落到全局
 logging、测试收集器还是直接丢弃，由注入的 ``ProgressReporter`` 决定。

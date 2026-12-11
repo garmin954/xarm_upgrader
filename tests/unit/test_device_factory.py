@@ -16,13 +16,12 @@ import pytest
 from xarm_upgrader.config.loader import load_config
 from xarm_upgrader.config.models import AppConfig
 from xarm_upgrader.devices.device_factory import (
-    PendingDeviceFactory,
     XArmControllerFactory,
     default_client_id,
 )
 from xarm_upgrader.devices.xarm_controller.session import XArmControllerSession
 from xarm_upgrader.domain.enums.modules import UpgradeItemType
-from xarm_upgrader.domain.exceptions import ConfigurationError, UpgradeNotImplementedError
+from xarm_upgrader.domain.exceptions import ConfigurationError
 
 IP = "192.168.1.76"
 
@@ -99,11 +98,6 @@ def test_factory_client_id_defaults_to_this_machine() -> None:
     client_id = default_client_id()
     assert client_id.strip()
     assert "@" in client_id or client_id.startswith("client-")
-
-
-def test_pending_factory_still_refuses_explicitly(app_config: AppConfig) -> None:
-    with pytest.raises(UpgradeNotImplementedError):
-        PendingDeviceFactory().open(IP, config=app_config)
 
 
 def test_factory_never_carries_a_password(app_config: AppConfig) -> None:

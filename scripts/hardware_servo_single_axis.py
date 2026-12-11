@@ -61,6 +61,7 @@ from xarm_upgrader.application.cancellation_service import (
     CancellationToken,
 )
 from xarm_upgrader.application.models import BatchRequest
+from xarm_upgrader.application.ports import DeviceFactory as SessionFactory
 from xarm_upgrader.application.preflight_service import (
     LocalResourceReport,
     PreflightService,
@@ -73,11 +74,16 @@ from xarm_upgrader.domain.cancellation import CancellationCheck
 from xarm_upgrader.domain.enums.modules import UpgradeItemType
 from xarm_upgrader.domain.enums.states import ModuleState
 from xarm_upgrader.domain.exceptions import UpgradeError, VersionParseError
-from xarm_upgrader.domain.models.device import DeviceInfo, DeviceVersions
 from xarm_upgrader.domain.models.upgrade import UpgradeContext, UpgradeItem, UpgradePlan
 from xarm_upgrader.domain.models.version import Version
 from xarm_upgrader.domain.ports import DeviceSession
 from xarm_upgrader.exit_codes import ExitCode, exit_code_for_error
+from xarm_upgrader.probes.report import (
+    plan_item_dict as _plan_item_summary,
+)
+from xarm_upgrader.probes.report import (
+    plan_summary,
+)
 from xarm_upgrader.probes.runner import Step
 from xarm_upgrader.probes.runner import close_session as _close_session
 from xarm_upgrader.probes.runner import error_details as _error
@@ -87,6 +93,11 @@ from xarm_upgrader.upgrades.drivers.flash_tool import (
     FlashSession,
 )
 
+
+def _plan_summary(plan: UpgradePlan) -> dict[str, Any]:
+    return plan_summary(plan, include_axis_versions=True)
+
+
 #: 本脚本唯一允许执行的模块。
 _SERVO = UpgradeItemType.SERVO
 
@@ -94,12 +105,6 @@ _SERVO = UpgradeItemType.SERVO
 DEFAULT_H18_IP = "192.168.1.76"
 DEFAULT_H18_CONFIG_PATH = "configs/.h18_config.ini"
 DEFAULT_AXIS = 1
-
-
-class SessionFactory(Protocol):
-    """打开一个尚未连接的设备会话。"""
-
-    def open(self, ip: str, *, config: AppConfig) -> DeviceSession: ...
 
 
 class PlanBuilder(Protocol):
@@ -741,70 +746,6 @@ def _report(
             "(which restores the joint driver and services) and hard-reboot if that fails.",
         ],
     }
-
-
-def _plan_item_summary(item: UpgradeItem) -> dict[str, Any]:
-    return {
-        "item": item.item.value,
-        "state": item.state.value,
-        "current_version": _version_text(item.current_version),
-        "target_version": _version_text(item.target_version),
-        "package": (
-            None
-            if item.package is None
-            else {
-                "path": str(item.package.path),
-                "sha256": item.package.sha256,
-                "size_bytes": item.package.size_bytes,
-            }
-        ),
-        "axis_versions": [
-            {"axis": entry.axis, "version": entry.version.normalized}
-            for entry in item.axis_versions
-        ],
-    }
-
-
-def _plan_summary(plan: UpgradePlan) -> dict[str, Any]:
-    return {
-        "device": _device_dict(plan.device),
-        "versions": _versions_dict(plan.versions),
-        "requires_reboot": plan.requires_reboot,
-        "items": [_plan_item_summary(item) for item in plan.items],
-        "notes": list(plan.notes),
-        "warnings": list(plan.warnings),
-    }
-
-
-def _device_dict(device: DeviceInfo) -> dict[str, Any]:
-    return {
-        "ip": device.ip,
-        "arm_sn": device.arm_sn,
-        "arm_model": device.arm_model.value,
-        "controller_sn": device.controller_sn,
-        "controller_model": device.controller_model.value,
-        "architecture": device.architecture.value,
-        "axis_count": device.axis_count,
-        "device_type": device.device_type,
-    }
-
-
-def _versions_dict(versions: DeviceVersions) -> dict[str, Any]:
-    return {
-        "firmware": _version_text(versions.firmware),
-        "studio": _version_text(versions.studio),
-        "servo": [
-            {"axis": entry.axis, "version": _version_text(entry.version)}
-            for entry in versions.servo
-        ],
-        "end_io": _version_text(versions.end_io),
-        "safe": _version_text(versions.safe),
-        "pwr": _version_text(versions.pwr),
-    }
-
-
-def _version_text(version: Version | None) -> str | None:
-    return None if version is None else version.normalized
 
 
 def _failed(name: str, exc: BaseException) -> Step:

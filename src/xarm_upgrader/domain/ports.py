@@ -3,15 +3,12 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import ClassVar, Protocol
+from typing import Protocol
 
 from xarm_upgrader.domain.cancellation import CancellationCheck
 from xarm_upgrader.domain.enums.device import Architecture
-from xarm_upgrader.domain.enums.modules import UpgradeItemType
 from xarm_upgrader.domain.models.commands import RemoteCommandResult
 from xarm_upgrader.domain.models.device import DeviceInfo, DeviceVersions
-from xarm_upgrader.domain.models.packages import Package
-from xarm_upgrader.domain.models.upgrade import InstallReport, InstallStep, UpgradeContext
 
 
 class VerificationOutputControl(Protocol):
@@ -169,29 +166,6 @@ class DeviceSession(
     """
 
 
-class ModuleInstaller(Protocol):
-    """One module's install behavior, without batch or reboot policy."""
-
-    item: ClassVar[UpgradeItemType]
-
-    def install(
-        self,
-        device: DeviceSession,
-        context: UpgradeContext,
-        package: Package,
-    ) -> InstallReport:
-        """Install one module. Must not reboot the whole controller."""
-        ...
-
-    def cleanup_after_verification(
-        self,
-        device: DeviceSession,
-        context: UpgradeContext,
-    ) -> tuple[InstallStep, ...]:
-        """重启复检通过后的模块专属清理；默认实现返回空元组。"""
-        ...
-
-
 __all__ = [
     "CancellationCheck",
     "DeviceConnection",
@@ -201,7 +175,6 @@ __all__ = [
     "DeviceRemoteOperations",
     "DeviceSession",
     "DeviceVersionReader",
-    "ModuleInstaller",
     "MotorStateReader",
     "PreflightSession",
     "RebootableSession",

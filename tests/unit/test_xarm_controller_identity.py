@@ -9,7 +9,7 @@ import pytest
 from xarm_upgrader.devices.sdk.adapter import XArmSdkAdapter
 from xarm_upgrader.devices.xarm_controller.identity import (
     expected_axis_count,
-    read_lite6_identity,
+    read_controller_identity,
 )
 from xarm_upgrader.domain.enums.device import Architecture, ArmModel, ControllerModel
 from xarm_upgrader.domain.exceptions import DeviceIdentityError
@@ -78,7 +78,7 @@ class FakeSdk:
 
 
 def _read(**overrides: Any) -> Any:
-    return read_lite6_identity(
+    return read_controller_identity(
         XArmSdkAdapter(FakeSdk(**overrides)),
         ip="192.168.1.76",
         architecture=Architecture.AARCH64,

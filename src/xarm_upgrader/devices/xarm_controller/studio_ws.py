@@ -1,0 +1,231 @@
+"""Studio WebSocket 协议适配（18333 / ``get_studio_info``）。
+
+这里只负责“连上 Studio、发一次请求、解析响应”，不决定何时读版本、
+是否严格、读哪些模块——那些策略在 ``version_reader.py``。拆分后协议细节
+（握手、掩码、分片、ping/pong、缓冲读取）可以独立回放测试，版本读取策略
+也不再与帧解析混在同一个模块里。
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+import os
+import socket
+import struct
+
+from xarm_upgrader.domain.exceptions import DeviceReadError
+from xarm_upgrader.domain.models.version import Version
+
+STUDIO_WS_PORT = 18333
+STUDIO_WS_PATH = "/ws"
+STUDIO_INFO_CMD = "get_studio_info"
+STUDIO_INFO_REQUEST_ID = 1
+_DEFAULT_WS_TIMEOUT_S = 10.0
+_MAX_FRAME_BYTES = 8 * 1024 * 1024
+
+
+def _send_text(sock: socket.socket, text: str) -> None:
+    """发送一个带掩码的 WebSocket 文本帧（客户端必须掩码）。"""
+    payload = text.encode("utf-8")
+    header = bytearray([0x81])
+    length = len(payload)
+    if length < 126:
+        header.append(0x80 | length)
+    elif length < 65536:
+        header.append(0x80 | 126)
+        header += struct.pack(">H", length)
+    else:
+        header.append(0x80 | 127)
+        header += struct.pack(">Q", length)
+    mask = os.urandom(4)
+    header += mask
+    masked = bytes(byte ^ mask[index % 4] for index, byte in enumerate(payload))
+    sock.sendall(bytes(header) + masked)
+
+
+class _BufferedSocket:
+    """带预读缓冲的 socket 读取器。
+
+    握手响应与第一个 WebSocket 帧可能在同一个 TCP 段里到达。若直接按固定
+    长度读握手，会把帧头一起吞掉，导致后续解析错位（实机表现为
+    ``0x81`` 出现在 payload 中间）。
+    """
+
+    def __init__(self, sock: socket.socket) -> None:
+        self._sock = sock
+        self._buffer = bytearray()
+
+    def read_until(self, delimiter: bytes, *, limit: int) -> bytes:
+        """读到分隔符为止，返回包含分隔符的内容；多余字节留在缓冲。"""
+        while delimiter not in self._buffer:
+            chunk = self._sock.recv(4096)
+            if not chunk:
+                break
+            self._buffer += chunk
+            if len(self._buffer) > limit:
+                raise DeviceReadError(
+                    f"response exceeded {limit} bytes before delimiter",
+                    stage="versions",
+                )
+        index = self._buffer.find(delimiter)
+        if index < 0:
+            data = bytes(self._buffer)
+            self._buffer.clear()
+            return data
+        end = index + len(delimiter)
+        data = bytes(self._buffer[:end])
+        del self._buffer[:end]
+        return data
+
+    def read_exact(self, size: int) -> bytes:
+        """精确读取 ``size`` 字节；不足时返回已读部分。"""
+        while len(self._buffer) < size:
+            chunk = self._sock.recv(max(4096, size - len(self._buffer)))
+            if not chunk:
+                break
+            self._buffer += chunk
+        data = bytes(self._buffer[:size])
+        del self._buffer[:size]
+        return data
+
+
+def _recv_frame(reader: _BufferedSocket) -> bytes | None:
+    """读取一个 WebSocket 帧的载荷；连接关闭时返回 ``None``。
+
+    服务端帧不掩码；这里校验 opcode 并拼接分片。
+    """
+    payload = bytearray()
+    while True:
+        header = reader.read_exact(2)
+        if len(header) < 2:
+            return None
+        fin = bool(header[0] & 0x80)
+        opcode = header[0] & 0x0F
+        masked = bool(header[1] & 0x80)
+        length = header[1] & 0x7F
+        if length == 126:
+            raw = reader.read_exact(2)
+            if len(raw) < 2:
+                return None
+            length = struct.unpack(">H", raw)[0]
+        elif length == 127:
+            raw = reader.read_exact(8)
+            if len(raw) < 8:
+                return None
+            length = struct.unpack(">Q", raw)[0]
+        if length > _MAX_FRAME_BYTES:
+            raise DeviceReadError(
+                f"Studio WebSocket frame too large: {length} bytes",
+                stage="versions",
+            )
+        mask_key = reader.read_exact(4) if masked else b""
+        data = reader.read_exact(length)
+        if len(data) < length:
+            return None
+        if masked:
+            data = bytes(byte ^ mask_key[index % 4] for index, byte in enumerate(data))
+        # 0x8 = close, 0x9/0xA = ping/pong
+        if opcode == 0x8:
+            return None
+        if opcode in (0x9, 0xA):
+            continue
+        payload += data
+        if fin:
+            return bytes(payload)
+
+
+def read_studio_version(ip: str, *, timeout_s: float = _DEFAULT_WS_TIMEOUT_S) -> Version:
+    """通过 Studio WebSocket 读取 Studio 版本。
+
+    发送一次 ``get_studio_info``，等待 ``id == 1`` 的响应并解析
+    ``data.version``。超时、连接失败、响应缺失或版本不可解析时抛
+    ``DeviceReadError``，不猜测版本。
+    """
+    if timeout_s <= 0:
+        raise DeviceReadError(
+            f"Studio WebSocket timeout must be positive, got {timeout_s}",
+            stage="versions",
+        )
+    try:
+        sock = socket.create_connection((ip, STUDIO_WS_PORT), timeout=timeout_s)
+    except OSError as exc:
+        raise DeviceReadError(
+            f"cannot connect to Studio WebSocket {ip}:{STUDIO_WS_PORT}: {exc}",
+            stage="versions",
+            cause=exc,
+        ) from exc
+
+    try:
+        sock.settimeout(timeout_s)
+        key = base64.b64encode(os.urandom(16)).decode("ascii")
+        handshake = (
+            f"GET {STUDIO_WS_PATH} HTTP/1.1\r\n"
+            f"Host: {ip}:{STUDIO_WS_PORT}\r\n"
+            "Upgrade: websocket\r\n"
+            "Connection: Upgrade\r\n"
+            f"Sec-WebSocket-Key: {key}\r\n"
+            "Sec-WebSocket-Version: 13\r\n\r\n"
+        )
+        sock.sendall(handshake.encode("ascii"))
+        reader = _BufferedSocket(sock)
+        response = reader.read_until(b"\r\n\r\n", limit=64 * 1024)
+        if b"101" not in response.split(b"\r\n", 1)[0]:
+            raise DeviceReadError(
+                f"Studio WebSocket handshake rejected: {response[:80]!r}",
+                stage="versions",
+            )
+
+        _send_text(
+            sock,
+            json.dumps({"cmd": STUDIO_INFO_CMD, "id": STUDIO_INFO_REQUEST_ID}),
+        )
+
+        # 服务端会先推送若干 report 帧，直到收到 id 匹配的 response
+        while True:
+            payload = _recv_frame(reader)
+            if payload is None:
+                raise DeviceReadError(
+                    "Studio WebSocket closed before returning studio info",
+                    stage="versions",
+                )
+            try:
+                message = json.loads(payload)
+            except (json.JSONDecodeError, UnicodeDecodeError):
+                continue
+            if message.get("type") == "response" and message.get("id") == STUDIO_INFO_REQUEST_ID:
+                return _parse_studio_info(message)
+    except TimeoutError as exc:
+        raise DeviceReadError(
+            f"Studio WebSocket timed out after {timeout_s:g}s",
+            stage="versions",
+            cause=exc,
+        ) from exc
+    finally:
+        sock.close()
+
+
+def _parse_studio_info(message: dict[str, object]) -> Version:
+    """从 ``get_studio_info`` 响应中解析版本。"""
+    data = message.get("data")
+    if not isinstance(data, dict):
+        raise DeviceReadError(
+            f"Studio info response has no data object: {message!r}",
+            stage="versions",
+        )
+    raw_version = data.get("version")
+    if not isinstance(raw_version, str) or not raw_version.strip():
+        raise DeviceReadError(
+            f"Studio info has no usable 'version': {raw_version!r}",
+            stage="versions",
+        )
+    version = Version.try_parse(raw_version)
+    if not version.is_parseable:
+        raise DeviceReadError(
+            f"Studio version is not parseable: {raw_version!r}",
+            stage="versions",
+        )
+    return version
+
+
+__all__ = ["STUDIO_WS_PORT", "read_studio_version"]

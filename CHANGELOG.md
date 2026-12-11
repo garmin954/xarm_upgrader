@@ -1,5 +1,65 @@
 # CHANGELOG
 
+## v2.11 — 2026-12-11
+
+主题：架构审查后的结构收敛（去重、单一事实来源、依赖方向修正）。
+
+### 变更
+
+- **架构门禁合并**：删除 `devices/xarm_controller/session.py` 中重复的
+  `uname -m` 解析与 18330 交叉校验，会话改为调用
+  `architecture.read_architecture()`；同一条安全规则只保留一个实现。
+- **板号单表**：新增 `upgrades/drivers/board.py::BOARD_SPECS`（板号 →
+  模块 → 远端 BIN → 是否需要 IO 版本）；`flash_tool.py` 删除
+  `REMOTE_BIN_BY_BOARD` / `ITEM_BY_BOARD` 与 `board_id == 9` 字面量。
+- **驱动升级器合并**：删除 `drivers/{servo,end_io,safe,pwr}/` 四个包，
+  四个升级器合并到 `drivers/upgraders.py`；脚本改从 `drivers.board`
+  导入板号常量。
+- **进度端口上移**：`application/progress.py` 移到包根 `progress.py`
+  （跨层共享模块）；`devices/` 与 `upgrades/` 不再反向 import
+  `application`。
+- **Studio WebSocket 拆分**：`version_reader.py` 只保留读取范围/严格策略；
+  握手、帧解析与 `get_studio_info` 移到 `studio_ws.py`。
+- **脚本报告投影收拢**：新增 `probes/report.py`（`plan_summary` /
+  `batch_summary` / `versions_dict` / `version_text` / `identity_dict` /
+  `plan_item_dict`）。13 个脚本删除本地副本，改用共享投影；各脚本既有
+  JSON 形状通过关键字参数保留。
+- **脚本会话工厂统一**：9 个脚本删除各自的 `SessionFactory` Protocol，
+  改用 `application.ports.DeviceFactory`。
+- **组合根复用**：`api._build_batch_manager` 公开为
+  `api.build_batch_manager`；`hardware_all_skipped.py` 不再复制生产组件
+  装配。
+- **升级器接口去重**：删除 `domain/ports.py::ModuleInstaller` 协议，
+  `DeviceUpgradeRunner` 直接依赖 `upgrades.base.BaseUpgrader`；两者原本
+  声明完全相同的 `item` / `install` / `cleanup_after_verification`。
+- **删除零调用方代码**：`domain/policies/states.py`（转换表）、
+  `PendingDeviceFactory`、`NotPortedUpgrader`、
+  `UpgradeNotImplementedError` / `ErrorCode.NOT_IMPLEMENTED`、
+  `infrastructure/filesystem/archive.py` 及其测试。
+  `infrastructure/serial/crc16.py` 保留（已与旧项目穷举比对，作为显式
+  未接线扩展点）。
+- **文档同步**：新增 `docs/ARCHITECTURE_DIAGRAMS.md`（C4 上下文与容器、
+  依赖矩阵、组合根装配、驱动烧写数据流、窄会话协议、最终目录结构）；
+  修正 `HARDWARE_TESTS.md` 的旧组合根名称、`TASKS.md` 的旧身份函数名和
+  `ARCHITECTURE.md` 的脚本数量描述。
+
+### 兼容性
+
+- 18330 与 `uname -m` 矛盾时，错误码由 `DEVICE_IDENTITY_INVALID` 变为
+  `ARCHITECTURE_MISMATCH`（`ArchitectureMismatchError` 仍是
+  `DeviceIdentityError` 子类，捕获关系与退出码不变）。
+- 诊断脚本的 JSON 形状保持不变；新增共享投影只替换实现，不改变键。
+- 删除的类型此前只有测试或占位调用方；注册表测试改为断言具体升级器类型。
+
+### 验证
+
+```text
+ruff check .                   通过（原 2 处 E501 已修复）
+ruff format --check .          通过
+mypy src                       通过
+pytest                         通过（1167 项）
+```
+
 ## v2.10 — 2026-12-11
 
 主题：hardware 脚本的 probe 记录、错误映射、会话关闭与 boot_id 读取收敛到单一 module。

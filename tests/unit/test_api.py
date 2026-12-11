@@ -44,7 +44,7 @@ def manager(monkeypatch: pytest.MonkeyPatch) -> RecordingManager:
         recording.factories.append(factory)
         return recording
 
-    monkeypatch.setattr("xarm_upgrader.api._build_batch_manager", build)
+    monkeypatch.setattr("xarm_upgrader.api.build_batch_manager", build)
     return recording
 
 

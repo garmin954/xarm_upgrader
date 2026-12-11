@@ -57,6 +57,7 @@ import json
 import sys
 import time
 from collections.abc import Callable
+from functools import partial
 from typing import Any, Protocol
 
 from xarm_upgrader.api import run_upgrade
@@ -78,13 +79,21 @@ from xarm_upgrader.domain.exceptions import (
 from xarm_upgrader.domain.models.device import DeviceInfo
 from xarm_upgrader.domain.models.results import BatchResult
 from xarm_upgrader.domain.models.upgrade import UpgradePlan
-from xarm_upgrader.domain.models.version import Version
 from xarm_upgrader.domain.ports import DeviceSession
 from xarm_upgrader.exit_codes import ExitCode, exit_code_for_batch, exit_code_for_error
 from xarm_upgrader.infrastructure.logging import logging_run
+from xarm_upgrader.probes.report import (
+    batch_summary,
+    identity_dict,
+    version_text,
+)
 from xarm_upgrader.probes.runner import ForwardingSession, Step
 from xarm_upgrader.probes.runner import close_session as _close_session
 from xarm_upgrader.probes.runner import read_boot_id as _read_boot_id
+
+_batch_summary = partial(batch_summary, include_warnings=False, include_duration=False, missing="-")
+_version_text = partial(version_text, missing="-")
+_identity_dict = partial(identity_dict, include_architecture=False)
 
 #: 测试台便利默认值；实际连接后仍执行完整身份、机型与包校验。
 DEFAULT_IP = "192.168.1.76"
@@ -1081,22 +1090,6 @@ def _failed(name: str, exc: BaseException) -> Step:
     )
 
 
-def _identity_dict(device: DeviceInfo) -> dict[str, Any]:
-    return {
-        "ip": device.ip,
-        "arm_sn": device.arm_sn,
-        "arm_model": device.arm_model.value,
-        "controller_sn": device.controller_sn,
-        "controller_model": device.controller_model.value,
-        "axis_count": device.axis_count,
-        "device_type": device.device_type,
-    }
-
-
-def _version_text(version: Version | None) -> str:
-    return "-" if version is None else version.normalized
-
-
 def _plan_summary(plan: UpgradePlan) -> list[dict[str, Any]]:
     return [
         {
@@ -1108,36 +1101,6 @@ def _plan_summary(plan: UpgradePlan) -> list[dict[str, Any]]:
         }
         for planned in plan.items
     ]
-
-
-def _batch_summary(batch: BatchResult) -> dict[str, Any]:
-    return {
-        "succeeded": batch.succeeded,
-        "cancelled": batch.cancelled,
-        "devices": [
-            {
-                "ip": device.ip,
-                "state": device.state.value,
-                "error_code": (None if device.error_code is None else device.error_code.value),
-                "message": device.message,
-                "modules": [
-                    {
-                        "item": module.item.value,
-                        "state": module.state.value,
-                        "current_version": _version_text(module.current_version),
-                        "target_version": _version_text(module.target_version),
-                        "verified_version": _version_text(module.verified_version),
-                        "error_code": (
-                            None if module.error_code is None else module.error_code.value
-                        ),
-                        "message": module.message,
-                    }
-                    for module in device.modules
-                ],
-            }
-            for device in batch.devices
-        ],
-    }
 
 
 def _report(

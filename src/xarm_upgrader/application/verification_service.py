@@ -21,12 +21,6 @@ from xarm_upgrader.application.co0_version_window import (
     CO0_VERSION_TIMEOUT_S,
     Co0VersionWindow,
 )
-from xarm_upgrader.application.progress import (
-    DEFAULT_PROGRESS_REPORTER,
-    ProgressEvent,
-    ProgressLogger,
-    ProgressReporter,
-)
 from xarm_upgrader.domain.enums.errors import ErrorCode
 from xarm_upgrader.domain.enums.modules import UpgradeItemType
 from xarm_upgrader.domain.enums.states import ModuleState
@@ -36,6 +30,12 @@ from xarm_upgrader.domain.models.results import ModuleResult
 from xarm_upgrader.domain.models.upgrade import UpgradeItem, UpgradePlan
 from xarm_upgrader.domain.policies.ordering import UPGRADE_ORDER
 from xarm_upgrader.domain.ports import VerificationOutputControl, VersionReadSession
+from xarm_upgrader.progress import (
+    DEFAULT_PROGRESS_REPORTER,
+    ProgressEvent,
+    ProgressLogger,
+    ProgressReporter,
+)
 
 
 class VerificationService:

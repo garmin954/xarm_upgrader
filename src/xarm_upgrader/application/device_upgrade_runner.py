@@ -23,12 +23,6 @@ from xarm_upgrader.application.models import (
     DeviceUpgradeRun,
     ModuleRun,
 )
-from xarm_upgrader.application.progress import (
-    DEFAULT_PROGRESS_REPORTER,
-    ProgressEvent,
-    ProgressLogger,
-    ProgressReporter,
-)
 from xarm_upgrader.application.report_projection import install_report_lines
 from xarm_upgrader.domain.cancellation import CancellationCheck
 from xarm_upgrader.domain.enums.modules import UpgradeItemType
@@ -47,7 +41,14 @@ from xarm_upgrader.domain.models.upgrade import (
     UpgradePlan,
 )
 from xarm_upgrader.domain.policies.ordering import UPGRADE_ORDER
-from xarm_upgrader.domain.ports import DeviceSession, ModuleInstaller
+from xarm_upgrader.domain.ports import DeviceSession
+from xarm_upgrader.progress import (
+    DEFAULT_PROGRESS_REPORTER,
+    ProgressEvent,
+    ProgressLogger,
+    ProgressReporter,
+)
+from xarm_upgrader.upgrades.base import BaseUpgrader
 
 
 class DeviceUpgradeRunner:
@@ -55,11 +56,11 @@ class DeviceUpgradeRunner:
 
     def __init__(
         self,
-        upgraders: Iterable[ModuleInstaller],
+        upgraders: Iterable[BaseUpgrader],
         *,
         reporter: ProgressReporter = DEFAULT_PROGRESS_REPORTER,
     ) -> None:
-        by_item: dict[UpgradeItemType, ModuleInstaller] = {}
+        by_item: dict[UpgradeItemType, BaseUpgrader] = {}
         for upgrader in upgraders:
             if upgrader.item in by_item:
                 raise ValueError(f"duplicate upgrader for {upgrader.item.value}")
@@ -286,7 +287,7 @@ class DeviceUpgradeRunner:
             )
         return tuple(steps)
 
-    def _upgrader_for(self, item: UpgradeItemType) -> ModuleInstaller:
+    def _upgrader_for(self, item: UpgradeItemType) -> BaseUpgrader:
         for upgrader in self._upgraders:
             if upgrader.item is item:
                 return upgrader

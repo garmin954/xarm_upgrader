@@ -28,7 +28,8 @@
     python scripts/hardware_pwr_recovery.py --preview-only
 
     # 应急恢复烧写
-    python scripts/hardware_pwr_recovery.py --confirm-version 5.6.11 --allow-pwr-recovery-write --ack-preflight-bypass
+    python scripts/hardware_pwr_recovery.py --confirm-version 5.6.11 \
+        --allow-pwr-recovery-write --ack-preflight-bypass
 
 退出码：``0`` 预览通过、烧写成功并重启完成；``1`` 连接/烧写/重启失败；
 ``2`` 参数、配置、包校验或授权错误（未执行烧写）。
@@ -54,8 +55,8 @@ from xarm_upgrader.domain.models.upgrade import UpgradeContext
 from xarm_upgrader.domain.models.version import Version
 from xarm_upgrader.exit_codes import ExitCode
 from xarm_upgrader.probes.runner import error_details as _error
+from xarm_upgrader.upgrades.drivers.board import PWR_BOARD_ID
 from xarm_upgrader.upgrades.drivers.flash_tool import BoardRequest, ControllerFlashTool
-from xarm_upgrader.upgrades.drivers.pwr.upgrader import PWR_BOARD_ID
 from xarm_upgrader.upgrades.package_validation import PackageValidator
 
 #: 应急恢复的默认目标与测试台。
@@ -92,10 +93,6 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--preview-only", action="store_true", help="只读预览，不烧写、不重启")
     parser.add_argument("--json", action="store_true", help="以 JSON 输出")
     return parser
-
-
-def _version_text(version: Version | None) -> str | None:
-    return None if version is None else version.normalized
 
 
 def _report(

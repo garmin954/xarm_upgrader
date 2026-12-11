@@ -1,6 +1,14 @@
-"""驱动板升级器与包选择规则。"""
+"""驱动板升级器、板号身份与包选择规则。"""
 
-from xarm_upgrader.upgrades.drivers.end_io import EndIOUpgrader
+from xarm_upgrader.upgrades.drivers.board import (
+    BOARD_SPECS,
+    END_IO_BOARD_ID,
+    PWR_BOARD_ID,
+    SAFE_BOARD_ID,
+    SERVO_BOARD_IDS,
+    BoardSpec,
+    servo_board_ids,
+)
 from xarm_upgrader.upgrades.drivers.flash_tool import (
     BoardRequest,
     ControllerFlashTool,
@@ -14,13 +22,22 @@ from xarm_upgrader.upgrades.drivers.package_rules import (
     find_unique_board_package,
     parse_board_version,
 )
-from xarm_upgrader.upgrades.drivers.pwr import PwrUpgrader
-from xarm_upgrader.upgrades.drivers.safe import SafeUpgrader
-from xarm_upgrader.upgrades.drivers.servo import ServoUpgrader
+from xarm_upgrader.upgrades.drivers.upgraders import (
+    EndIOUpgrader,
+    PwrUpgrader,
+    SafeUpgrader,
+    ServoUpgrader,
+)
 
 __all__ = [
+    "BOARD_SPECS",
     "DRIVER_BOARD_PREFIX",
+    "END_IO_BOARD_ID",
+    "PWR_BOARD_ID",
+    "SAFE_BOARD_ID",
+    "SERVO_BOARD_IDS",
     "BoardRequest",
+    "BoardSpec",
     "ControllerFlashTool",
     "EndIOUpgrader",
     "FlagState",
@@ -32,4 +49,5 @@ __all__ = [
     "driver_package_directory",
     "find_unique_board_package",
     "parse_board_version",
+    "servo_board_ids",
 ]

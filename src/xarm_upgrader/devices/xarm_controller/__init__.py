@@ -1,21 +1,7 @@
-"""xArm 控制器设备适配器（当前覆盖 Lite6/DG1000）。"""
+"""xArm 控制器设备适配器（当前覆盖 Lite6/DG1000）。
 
-from xarm_upgrader.devices.xarm_controller.architecture import (
-    ensure_supported_architecture,
-    parse_uname_machine,
-    read_architecture,
-)
-from xarm_upgrader.devices.xarm_controller.identity import (
-    read_lite6_identity,
-    validate_device_identity,
-)
-from xarm_upgrader.devices.xarm_controller.version_reader import XArmControllerVersionReader
-
-__all__ = [
-    "XArmControllerVersionReader",
-    "ensure_supported_architecture",
-    "parse_uname_machine",
-    "read_architecture",
-    "read_lite6_identity",
-    "validate_device_identity",
-]
+具体实现按职责分模块：``session``（生命周期/锁/重启）、``identity``（身份）、
+``architecture``（架构门禁）、``version_reader``（版本策略）、
+``verification_output``（CO0 复检输出）。调用方直接导入对应子模块，本包
+不再做兼容性 re-export。
+"""

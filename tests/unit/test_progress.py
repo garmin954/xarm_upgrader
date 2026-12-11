@@ -4,17 +4,17 @@ from __future__ import annotations
 
 from typing import Any
 
-from xarm_upgrader.application.progress import (
+from xarm_upgrader.infrastructure.logging import (
+    LoggingProgressLogger,
+    LoggingProgressReporter,
+)
+from xarm_upgrader.progress import (
     DEFAULT_PROGRESS_REPORTER,
     NULL_PROGRESS_REPORTER,
     NullProgressLogger,
     ProgressEvent,
     TextProgressRenderer,
     render_progress_event,
-)
-from xarm_upgrader.infrastructure.logging import (
-    LoggingProgressLogger,
-    LoggingProgressReporter,
 )
 
 

@@ -44,6 +44,7 @@ from xarm_upgrader.domain.models.packages import Package
 from xarm_upgrader.domain.models.upgrade import UpgradeContext
 from xarm_upgrader.domain.models.version import Version
 from xarm_upgrader.exit_codes import ExitCode
+from xarm_upgrader.probes.report import identity_dict as _identity_dict
 from xarm_upgrader.probes.runner import ForwardingSession, Step
 from xarm_upgrader.probes.runner import error_details as _error
 from xarm_upgrader.upgrades.drivers.flash_tool import (
@@ -254,20 +255,6 @@ def _run_step(
     except Exception as exc:
         return Step(name, False, error=_error(exc))
     return Step(name, True, detail=serialize(value) if serialize else value)
-
-
-def _identity_dict(identity: DeviceInfo) -> dict[str, Any]:
-    """把 ``DeviceInfo`` 转成报告字段。"""
-    return {
-        "ip": identity.ip,
-        "arm_sn": identity.arm_sn,
-        "arm_model": _enum_value(identity.arm_model),
-        "controller_sn": identity.controller_sn,
-        "controller_model": _enum_value(identity.controller_model),
-        "architecture": _enum_value(identity.architecture),
-        "axis_count": identity.axis_count,
-        "device_type": identity.device_type,
-    }
 
 
 def _enum_value(value: Any) -> Any:

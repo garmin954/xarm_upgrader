@@ -99,7 +99,7 @@
 - [x] `sdk/adapter.py`：按 §3 表格封装 6 个读取接口；`ret != 0` 抛 `DeviceReadError`。
   - 2026-12-03 完成：新增 `XArmSdkAdapter` + `SdkLike` 协议。固件读 `version_number`；关节按 `axis` 逐轴调 `get_servo_version(i)`；末端 `get_tgpio_version()`；电源/安全 `get_power_board_version()` 前三位/后三位；SN、轴数、机型读属性。所有返回值校验 `code == 0` 且可解析，`*.*.*`、结构异常、非整数、空 SN 均抛 `DeviceReadError`；不调用 `clean_error()`，不跳过失败轴。新增 `tests/unit/test_sdk_adapter.py`（13 例，假 SDK）。
 - [x] `xarm_controller/identity.py`：SN 规则、轴数映射、`islite6controller` 判定。
-  - 实现位于 `devices/xarm_controller/identity.py`（`read_lite6_identity` / `expected_axis_count`），规则本体在 `domain/policies/identity.py`；测试 `tests/unit/test_xarm_controller_identity.py`（9 例）与 `tests/unit/test_identity.py`。
+  - 实现位于 `devices/xarm_controller/identity.py`（`read_controller_identity` / `expected_axis_count`），规则本体在 `domain/policies/identity.py`；测试 `tests/unit/test_xarm_controller_identity.py`（9 例）与 `tests/unit/test_identity.py`。
   - 2026-12-03 复核时发现该条目一直未勾选，但实现与测试均已就位（`9 passed`）。运行时轴数以 SDK `xarm.axis` 为准，SN 映射只作交叉校验；旧代码 `sn[1]=='X' → 6` 分支未移植。
 - [x] `xarm_controller/version_reader.py`：移植 `get_board_version` 的读取部分，转 `Version`。
   - 2026-12-03 完成：新增 `XArmControllerVersionReader`，组合 SDK 适配器与 Studio 配置读取。SDK 部分：固件 `version_number`、逐轴 servo、末端 tgpio、电源/安全（一次读取拆分）。Studio：SSH 读 `xarm_config.json`，`parse_studio_config()` 只接受已解码文本，去掉旧代码 `json.loads(encoding=)` 的 3.9+ 报错。`read()` 在 Studio 失败时只记 warning，不阻断 Agent 其他模块；`read_strict()` 用于重启后复检，任何 warning 抛 `VerificationError`。电源/安全只读一次，servo 每轴一次。新增 `tests/unit/test_version_reader.py`（12 例）。

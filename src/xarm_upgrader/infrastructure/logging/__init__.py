@@ -7,12 +7,6 @@ import sys
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
-from xarm_upgrader.application.progress import (
-    ProgressEvent,
-    ProgressLogger,
-    ProgressRenderer,
-    TextProgressRenderer,
-)
 from xarm_upgrader.domain.exceptions import ResourceValidationError
 from xarm_upgrader.infrastructure.logging.context import (
     DeviceLoggerAdapter,
@@ -24,6 +18,12 @@ from xarm_upgrader.infrastructure.logging.redaction import (
     RedactingFormatter,
     redact_mapping,
     redact_text,
+)
+from xarm_upgrader.progress import (
+    ProgressEvent,
+    ProgressLogger,
+    ProgressRenderer,
+    TextProgressRenderer,
 )
 
 LOGGER_NAME = "xarm_upgrader"

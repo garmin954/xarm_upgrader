@@ -25,11 +25,11 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from xarm_upgrader.application.progress import DEFAULT_PROGRESS_REPORTER, ProgressReporter
 from xarm_upgrader.domain.cancellation import CancellationCheck
 from xarm_upgrader.domain.exceptions import ConfigurationError, RemoteCommandError
 from xarm_upgrader.domain.exceptions import ConnectionError as DeviceConnectionError
 from xarm_upgrader.domain.ports import RebootableSession
+from xarm_upgrader.progress import DEFAULT_PROGRESS_REPORTER, ProgressReporter
 
 #: 重启命令本身失败时可能出现的异常。
 #: 设备重启断开 SSH，Paramiko 通常抛 EOFError/OSError，socket 层抛

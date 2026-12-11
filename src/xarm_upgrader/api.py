@@ -16,7 +16,6 @@ from xarm_upgrader.application.device_upgrade_runner import DeviceUpgradeRunner
 from xarm_upgrader.application.models import BatchRequest
 from xarm_upgrader.application.ports import DeviceFactory
 from xarm_upgrader.application.preflight_service import PreflightService
-from xarm_upgrader.application.progress import ProgressReporter
 from xarm_upgrader.application.reboot_service import RebootService
 from xarm_upgrader.application.result_service import ResultService
 from xarm_upgrader.application.upgrade_orchestrator import UpgradeOrchestrator
@@ -29,6 +28,7 @@ from xarm_upgrader.domain.cancellation import CancellationCheck
 from xarm_upgrader.domain.exceptions import ConfigurationError
 from xarm_upgrader.domain.models.results import BatchResult
 from xarm_upgrader.infrastructure.logging import LoggingProgressReporter
+from xarm_upgrader.progress import ProgressReporter
 from xarm_upgrader.upgrades.registry import create_upgraders
 from xarm_upgrader.utils.paths import resolve_input_path
 
@@ -80,14 +80,20 @@ def run_upgrade(
     # 本地预检必须在任何设备连接之前完成：缺包、坏包或包自述版本不一致
     # 不应通过连接设备才发现（docs/CONFIGURATION.md §7）。
     PreflightService().validate_local_resources(app_config)
-    return _build_batch_manager(factory, reporter=reporter).run(request, cancellation=cancellation)
+    return build_batch_manager(factory, reporter=reporter).run(request, cancellation=cancellation)
 
 
-def _build_batch_manager(
+def build_batch_manager(
     factory: DeviceFactory | None = None,
     *,
     reporter: ProgressReporter | None = None,
 ) -> BatchManager:
+    """按生产组合装配批次管理器。
+
+    公开为 ``build_batch_manager`` 是为了让实机诊断脚本复用同一份装配，
+    而不是各自复制一份 ``PreflightService`` / ``DeviceUpgradeRunner`` 组合。
+    诊断脚本只会替换 ``factory``（例如包一层只读代理），不改变任何门禁。
+    """
     # 组合根统一选择一个日志落点，再注入所有协作者；Application/Device/
     # Upgrade 层不再各自导入 infrastructure.logging。
     reporter = reporter or LoggingProgressReporter()

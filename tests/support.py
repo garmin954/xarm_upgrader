@@ -12,7 +12,7 @@ import tarfile
 from dataclasses import dataclass
 from pathlib import Path
 
-from xarm_upgrader.application.progress import ProgressEvent, render_progress_event
+from xarm_upgrader.progress import ProgressEvent, render_progress_event
 
 BASE_CONFIG = """\
 [common]

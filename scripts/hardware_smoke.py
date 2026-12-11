@@ -26,9 +26,11 @@ import json
 import sys
 from collections.abc import Callable
 from dataclasses import replace
-from typing import Any, Protocol
+from functools import partial
+from typing import Any
 
 from xarm_upgrader.application.models import BatchRequest
+from xarm_upgrader.application.ports import DeviceFactory as SessionFactory
 from xarm_upgrader.application.preflight_service import PreflightService
 from xarm_upgrader.config.loader import (
     DEFAULT_CONFIG_PATH,
@@ -38,17 +40,22 @@ from xarm_upgrader.config.loader import (
 from xarm_upgrader.config.models import AppConfig
 from xarm_upgrader.devices.device_factory import XArmControllerFactory
 from xarm_upgrader.domain.exceptions import UpgradeError
-from xarm_upgrader.domain.models.device import DeviceInfo, DeviceVersions
 from xarm_upgrader.domain.models.upgrade import UpgradePlan
-from xarm_upgrader.domain.models.version import Version
 from xarm_upgrader.domain.ports import DeviceSession
+from xarm_upgrader.probes.report import (
+    identity_dict as _identity_dict,
+)
+from xarm_upgrader.probes.report import (
+    version_record as _version_dict,
+)
+from xarm_upgrader.probes.report import (
+    versions_dict,
+)
 from xarm_upgrader.probes.runner import Step
 from xarm_upgrader.probes.runner import run_step as _run_step
 from xarm_upgrader.probes.runner import skipped_step as _skipped
 
-
-class SessionFactory(Protocol):
-    def open(self, ip: str, *, config: AppConfig) -> DeviceSession: ...
+_versions_dict = partial(versions_dict, text=False)
 
 
 PlanBuilder = Callable[[DeviceSession, BatchRequest], UpgradePlan]
@@ -179,42 +186,6 @@ def _report(
         "dependency_error": dependency_error,
         "steps": [step.as_dict() for step in steps],
         "observed": observed,
-    }
-
-
-def _version_dict(version: Version | None) -> dict[str, Any] | None:
-    if version is None:
-        return None
-    return {
-        "raw": version.raw,
-        "normalized": version.normalized,
-        "parseable": version.is_parseable,
-    }
-
-
-def _identity_dict(device: DeviceInfo) -> dict[str, Any]:
-    return {
-        "ip": device.ip,
-        "arm_sn": device.arm_sn,
-        "arm_model": device.arm_model.value,
-        "controller_sn": device.controller_sn,
-        "controller_model": device.controller_model.value,
-        "architecture": device.architecture.value,
-        "axis_count": device.axis_count,
-        "device_type": device.device_type,
-    }
-
-
-def _versions_dict(versions: DeviceVersions) -> dict[str, Any]:
-    return {
-        "firmware": _version_dict(versions.firmware),
-        "studio": _version_dict(versions.studio),
-        "servo": [
-            {"axis": axis.axis, "version": _version_dict(axis.version)} for axis in versions.servo
-        ],
-        "end_io": _version_dict(versions.end_io),
-        "safe": _version_dict(versions.safe),
-        "pwr": _version_dict(versions.pwr),
     }
 
 

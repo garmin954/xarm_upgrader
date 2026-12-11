@@ -1,7 +1,9 @@
 # ARCHITECTURE.md — 总体架构
 
 > 图示版（分层、代码组织、批次流程、状态机、时序、计划生成、CO0 复检）
-> 见 [`PROJECT_MAP.md`](PROJECT_MAP.md)。
+> 见 [`PROJECT_MAP.md`](PROJECT_MAP.md)。静态视图（C4、依赖规则、组合根、
+> 驱动烧写数据流、窄会话协议）见
+> [`ARCHITECTURE_DIAGRAMS.md`](ARCHITECTURE_DIAGRAMS.md)。
 
 ## 1. 设计目标
 
@@ -53,51 +55,64 @@ xarm-batch-upgrader/
 ├── README.md
 ├── AGENTS.md
 ├── pyproject.toml
-├── requirements.txt
 ├── upgrade.py
 ├── upgrade_config.ini
 ├── ips.txt
+├── configs/
 ├── packages/
 ├── tools/
+├── docs/
+├── scripts/                  # 22 个 hardware_* 实机入口 + 3 个辅助脚本（共用 probes/）
 ├── src/xarm_upgrader/
 │   ├── __init__.py
-│   ├── api.py
+│   ├── api.py                # 组合根（run_upgrade / build_batch_manager）
 │   ├── cli.py
 │   ├── exit_codes.py
+│   ├── progress.py           # 跨层进度端口（不属于任何一层）
 │   ├── application/
 │   │   ├── batch_manager.py
 │   │   ├── upgrade_orchestrator.py
 │   │   ├── device_upgrade_runner.py
 │   │   ├── preflight_service.py
+│   │   ├── plan_assembler.py
+│   │   ├── device_snapshot_reader.py
+│   │   ├── co0_version_window.py
 │   │   ├── reboot_service.py
 │   │   ├── verification_service.py
+│   │   ├── result_service.py
+│   │   ├── failure_policy.py
+│   │   ├── report_projection.py
 │   │   ├── cancellation_service.py
-│   │   └── result_service.py
+│   │   ├── models.py
+│   │   └── ports.py
 │   ├── domain/
 │   │   ├── models/
 │   │   ├── enums/
-│   │   ├── policies/
+│   │   ├── policies/         # architecture / boot / identity / ordering / version_policy
+│   │   ├── ports.py
+│   │   ├── cancellation.py
 │   │   └── exceptions.py
 │   ├── devices/
 │   │   ├── device_factory.py
-│   │   ├── xarm_controller/
+│   │   ├── lock.py
+│   │   ├── xarm_controller/  # session / identity / architecture / version_reader
+│   │   │                     # / studio_ws / verification_output
 │   │   └── sdk/
 │   ├── upgrades/
 │   │   ├── base.py
+│   │   ├── registry.py
+│   │   ├── package_rules.py
+│   │   ├── package_validation.py
 │   │   ├── firmware/
 │   │   ├── studio/
-│   │   └── drivers/
-│   │       ├── servo/
-│   │       ├── end_io/
-│   │       ├── safe/
-│   │       └── pwr/
+│   │   └── drivers/          # board.py 板号单表 + upgraders.py + flash_tool.py
+│   │                         # + upgrader_base.py + package_rules.py
 │   ├── infrastructure/
 │   │   ├── ssh/
-│   │   ├── serial/
-│   │   ├── filesystem/
-│   │   ├── process/
+│   │   ├── network/
 │   │   └── logging/
 │   ├── config/
+│   ├── probes/               # runner / report /（脚本共用）
 │   └── utils/
 └── tests/
     ├── unit/
@@ -162,15 +177,32 @@ UPGRADE_ORDER = (
   复检模式下把任何 warning 升级为 `DeviceReadError`。会话的
   `read_versions()` / `read_strict_versions()` 只是两个委托，不再各自实现
   严格判定；同一读取失败不会因入口不同而映射成不同错误码。
-- 实机诊断脚本共用 `probes/runner.py`：`Step` / `run_step` /
-  `close_session` / `read_boot_id` 只维护一份，脚本保留自己的报告结构、
-  退出码与探测流程。需要只覆盖个别方法的会话包装继承
-  `ForwardingSession`，不再重复转发样板代码。
+- 架构门禁只有 `devices/xarm_controller/architecture.py::read_architecture`
+  一份实现：会话只负责执行 `uname -m` 并把 stdout/退出码包成
+  `run_command`，解析与 18330 交叉校验都在该函数内完成，统一抛
+  `ArchitectureMismatchError`。
+- Studio WebSocket 协议（握手、掩码帧、分片、ping/pong、`get_studio_info`
+  解析）集中在 `devices/xarm_controller/studio_ws.py`；`version_reader.py`
+  只保留读取范围、警告升级与严格策略。
+- 驱动板号身份集中在 `upgrades/drivers/board.py::BOARD_SPECS`（板号 →
+  模块 → 远端 BIN → 是否需要 IO 版本）。`flash_tool.py` 与四个驱动升级器
+  都读这张表，不再各写一份映射；四个升级器合并在
+  `upgrades/drivers/upgraders.py`。
+- 实机诊断脚本共用 `probes/runner.py` 与 `probes/report.py`：
+  `Step` / `run_step` / `close_session` / `read_boot_id` 以及
+  `plan_summary` / `batch_summary` / `versions_dict` / `version_text`
+  只维护一份。脚本保留自己的报告外壳、人类可读输出、退出码和探测流程；
+  需要不同报告形状时用关键字参数表达，不再复制第二份投影。会话工厂统一
+  使用 `application.ports.DeviceFactory`，不再各自声明 `SessionFactory`。
+- `api.build_batch_manager()` 是唯一的生产组合根；实机诊断脚本复用同一份
+  装配，只替换 `factory`（例如包一层只读代理），不复制
+  `PreflightService` / `DeviceUpgradeRunner` 的组合。
 - Infrastructure 实现接口，不决定业务升级顺序。
-- 进度日志通过 `application/progress.py` 的 `ProgressReporter` 端口注入：
+- 进度日志通过包根 `progress.py` 的 `ProgressReporter` 端口注入：
   Application / Device / Upgrade 层只调用 `for_device(ip, module)`，不直接
-  导入 `infrastructure.logging`。生产组合根 `api.py` 注入
-  `LoggingProgressReporter`；测试可注入收集器或
+  导入 `infrastructure.logging`。该模块是跨层共享模块（与 `exit_codes.py`
+  同级），设备与升级模块不再反向依赖 `application`。生产组合根 `api.py`
+  注入 `LoggingProgressReporter`；测试可注入收集器或
   `NULL_PROGRESS_REPORTER`。默认 `DEFAULT_PROGRESS_REPORTER` 只保留一个
   惰性委托，日志适配器实现只在 Infrastructure 维护一份。
 - 主链路（批次、设备、阶段、模块、复检）以 `ProgressEvent` 表达结构化

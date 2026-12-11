@@ -1,4 +1,4 @@
-"""xArm 控制器身份读取与校验（当前覆盖 Lite6/DG1000）。
+"""xArm 控制器身份读取与校验（机械臂 XF/XI/XS + DG1000 控制器）。
 
 本模块把 SDK 只读适配器的结果组装成 ``DeviceInfo``，再应用
 ``domain/policies/identity.py`` 中的纯规则：
@@ -28,7 +28,7 @@ from xarm_upgrader.domain.policies.identity import (
 )
 
 
-def read_lite6_identity(
+def read_controller_identity(
     adapter: XArmSdkAdapter,
     *,
     ip: str,
@@ -81,7 +81,7 @@ __all__ = [
     "cross_check_axis_count",
     "expected_axis_count",
     "is_lite6_controller",
-    "read_lite6_identity",
+    "read_controller_identity",
     "validate_arm_sn",
     "validate_controller_sn",
     "validate_device_identity",

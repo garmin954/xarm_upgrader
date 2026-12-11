@@ -31,11 +31,6 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from xarm_upgrader.application.progress import (
-    DEFAULT_PROGRESS_REPORTER,
-    ProgressLogger,
-    ProgressReporter,
-)
 from xarm_upgrader.domain.enums.errors import ErrorCode
 from xarm_upgrader.domain.enums.modules import UpgradeItemType
 from xarm_upgrader.domain.exceptions import (
@@ -49,6 +44,11 @@ from xarm_upgrader.domain.models.packages import Package
 from xarm_upgrader.domain.models.upgrade import InstallReport, InstallStep, UpgradeContext
 from xarm_upgrader.domain.ports import DeviceSession
 from xarm_upgrader.infrastructure.ssh.output import OUTPUT_TAIL_LINES, collect_output_tail
+from xarm_upgrader.progress import (
+    DEFAULT_PROGRESS_REPORTER,
+    ProgressLogger,
+    ProgressReporter,
+)
 from xarm_upgrader.upgrades.base import BaseUpgrader
 from xarm_upgrader.upgrades.studio.layout import (
     KEY_FILES,

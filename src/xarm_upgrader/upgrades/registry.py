@@ -2,15 +2,17 @@
 
 from __future__ import annotations
 
-from xarm_upgrader.application.progress import DEFAULT_PROGRESS_REPORTER, ProgressReporter
 from xarm_upgrader.domain.enums.modules import UpgradeItemType
 from xarm_upgrader.domain.policies.ordering import UPGRADE_ORDER
+from xarm_upgrader.progress import DEFAULT_PROGRESS_REPORTER, ProgressReporter
 from xarm_upgrader.upgrades.base import BaseUpgrader
-from xarm_upgrader.upgrades.drivers.end_io import EndIOUpgrader
 from xarm_upgrader.upgrades.drivers.flash_tool import ControllerFlashTool
-from xarm_upgrader.upgrades.drivers.pwr import PwrUpgrader
-from xarm_upgrader.upgrades.drivers.safe import SafeUpgrader
-from xarm_upgrader.upgrades.drivers.servo import ServoUpgrader
+from xarm_upgrader.upgrades.drivers.upgraders import (
+    EndIOUpgrader,
+    PwrUpgrader,
+    SafeUpgrader,
+    ServoUpgrader,
+)
 from xarm_upgrader.upgrades.firmware import FirmwareUpgrader
 from xarm_upgrader.upgrades.studio import StudioUpgrader
 

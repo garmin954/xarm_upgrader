@@ -53,11 +53,13 @@ import json
 import sys
 from collections.abc import Callable
 from dataclasses import replace
+from functools import partial
 from typing import Any, Protocol
 
 from xarm_upgrader.api import run_upgrade
 from xarm_upgrader.application.cancellation_service import CancellationService
 from xarm_upgrader.application.models import BatchRequest
+from xarm_upgrader.application.ports import DeviceFactory as SessionFactory
 from xarm_upgrader.application.preflight_service import PreflightService
 from xarm_upgrader.config.loader import load_config
 from xarm_upgrader.config.models import AppConfig
@@ -66,16 +68,26 @@ from xarm_upgrader.domain.cancellation import CancellationCheck
 from xarm_upgrader.domain.enums.modules import UpgradeItemType
 from xarm_upgrader.domain.enums.states import ModuleState
 from xarm_upgrader.domain.exceptions import UpgradeError, VersionParseError
-from xarm_upgrader.domain.models.device import DeviceInfo, DeviceVersions
 from xarm_upgrader.domain.models.results import BatchResult
 from xarm_upgrader.domain.models.upgrade import UpgradeItem, UpgradePlan
 from xarm_upgrader.domain.models.version import Version
 from xarm_upgrader.domain.ports import DeviceSession
 from xarm_upgrader.exit_codes import ExitCode, exit_code_for_error
+from xarm_upgrader.probes.report import (
+    batch_summary,
+)
+from xarm_upgrader.probes.report import (
+    plan_item_dict as _plan_item_summary,
+)
+from xarm_upgrader.probes.report import (
+    plan_summary as _plan_summary,
+)
 from xarm_upgrader.probes.runner import Step
 from xarm_upgrader.probes.runner import close_session as _close_session
 from xarm_upgrader.probes.runner import error_details as _error
 from xarm_upgrader.upgrades.studio.package import KEY_FILES
+
+_batch_summary = partial(batch_summary, include_duration=False, include_versions=False)
 
 #: 本脚本唯一允许执行的模块。
 _STUDIO = UpgradeItemType.STUDIO
@@ -88,12 +100,6 @@ DEFAULT_H8_ROLLBACK_CONFIG_PATH = "configs/.h8_rollback_config.ini"
 REMOTE_SCRIPT_PATH = "/home/uf/install_studio.sh"
 REMOTE_SOFTWARE_DIR = "/home/uf/.UFACTORY/xarm/software"
 REMOTE_BACKUP_DIR = "/home/uf/.UFACTORY/xarm/software-bak"
-
-
-class SessionFactory(Protocol):
-    """打开一个尚未连接的设备会话。"""
-
-    def open(self, ip: str, *, config: AppConfig) -> DeviceSession: ...
 
 
 class PlanBuilder(Protocol):
@@ -652,93 +658,6 @@ def _report(
             "If the rollback failed, software-bak is the recovery point; do not delete it.",
         ],
     }
-
-
-def _plan_item_summary(item: UpgradeItem) -> dict[str, Any]:
-    return {
-        "item": item.item.value,
-        "state": item.state.value,
-        "current_version": _version_text(item.current_version),
-        "target_version": _version_text(item.target_version),
-        "package": (
-            None
-            if item.package is None
-            else {
-                "path": str(item.package.path),
-                "sha256": item.package.sha256,
-                "size_bytes": item.package.size_bytes,
-            }
-        ),
-    }
-
-
-def _plan_summary(plan: UpgradePlan) -> dict[str, Any]:
-    return {
-        "device": _device_dict(plan.device),
-        "versions": _versions_dict(plan.versions),
-        "requires_reboot": plan.requires_reboot,
-        "items": [_plan_item_summary(item) for item in plan.items],
-        "notes": list(plan.notes),
-        "warnings": list(plan.warnings),
-    }
-
-
-def _device_dict(device: DeviceInfo) -> dict[str, Any]:
-    return {
-        "ip": device.ip,
-        "arm_sn": device.arm_sn,
-        "arm_model": device.arm_model.value,
-        "controller_sn": device.controller_sn,
-        "controller_model": device.controller_model.value,
-        "architecture": device.architecture.value,
-        "axis_count": device.axis_count,
-        "device_type": device.device_type,
-    }
-
-
-def _versions_dict(versions: DeviceVersions) -> dict[str, Any]:
-    return {
-        "firmware": _version_text(versions.firmware),
-        "studio": _version_text(versions.studio),
-        "servo": [
-            {"axis": axis.axis, "version": _version_text(axis.version)} for axis in versions.servo
-        ],
-        "end_io": _version_text(versions.end_io),
-        "safe": _version_text(versions.safe),
-        "pwr": _version_text(versions.pwr),
-    }
-
-
-def _batch_summary(batch: BatchResult) -> dict[str, Any]:
-    return {
-        "succeeded": batch.succeeded,
-        "cancelled": batch.cancelled,
-        "warnings": list(batch.warnings),
-        "devices": [
-            {
-                "ip": device.ip,
-                "state": device.state.value,
-                "error_code": (None if device.error_code is None else device.error_code.value),
-                "message": device.message,
-                "modules": [
-                    {
-                        "item": module.item.value,
-                        "state": module.state.value,
-                        "error_code": (
-                            None if module.error_code is None else module.error_code.value
-                        ),
-                        "message": module.message,
-                    }
-                    for module in device.modules
-                ],
-            }
-            for device in batch.devices
-        ],
-    }
-
-
-def _version_text(version: Version | None) -> str | None:
-    return None if version is None else version.normalized
 
 
 def _output_preview(result: Any) -> str:

@@ -8,7 +8,7 @@
 * **不获取设备锁、不写设备、不重启、不复检**。
 
 为了在真机上证明"没有写操作"，本脚本不会直接调用 ``run_upgrade()``，
-而是用与 ``api._build_batch_manager()`` 相同的生产组件（``BatchManager`` /
+而是用与 ``api.build_batch_manager()`` 相同的生产组件（``BatchManager`` /
 ``UpgradeOrchestrator`` / ``DeviceUpgradeRunner``）组装批次，并把真实会话包进
 一个只读代理：
 
@@ -54,16 +54,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
+from xarm_upgrader.api import build_batch_manager
 from xarm_upgrader.application.batch_manager import BatchManager
 from xarm_upgrader.application.cancellation_service import CancellationService
-from xarm_upgrader.application.device_upgrade_runner import DeviceUpgradeRunner
 from xarm_upgrader.application.models import BatchRequest
 from xarm_upgrader.application.ports import DeviceFactory
 from xarm_upgrader.application.preflight_service import PreflightService
-from xarm_upgrader.application.reboot_service import RebootService
-from xarm_upgrader.application.result_service import ResultService
-from xarm_upgrader.application.upgrade_orchestrator import UpgradeOrchestrator
-from xarm_upgrader.application.verification_service import VerificationService
 from xarm_upgrader.config.loader import load_config
 from xarm_upgrader.config.models import AppConfig
 from xarm_upgrader.devices.device_factory import XArmControllerFactory
@@ -75,15 +71,15 @@ from xarm_upgrader.domain.exceptions import ConfigurationError, UpgradeError
 from xarm_upgrader.domain.models.commands import RemoteCommandResult
 from xarm_upgrader.domain.models.device import DeviceInfo, DeviceVersions
 from xarm_upgrader.domain.models.results import BatchResult
-from xarm_upgrader.domain.models.upgrade import UpgradeItem, UpgradePlan
-from xarm_upgrader.domain.models.version import Version
+from xarm_upgrader.domain.models.upgrade import UpgradePlan
 from xarm_upgrader.domain.ports import DeviceSession
 from xarm_upgrader.exit_codes import ExitCode, exit_code_for_error
+from xarm_upgrader.probes.report import batch_summary as _batch_summary
+from xarm_upgrader.probes.report import plan_summary as _plan_summary
 from xarm_upgrader.probes.runner import Step
 from xarm_upgrader.probes.runner import close_session as _close_session
 from xarm_upgrader.probes.runner import error_details as _error
 from xarm_upgrader.probes.runner import read_boot_id as _read_boot_id
-from xarm_upgrader.upgrades.registry import create_upgraders
 
 #: H12 测试台的便利默认值；实际连接后仍会执行完整身份与升级门禁。
 DEFAULT_H12_IP = "192.168.1.76"
@@ -672,16 +668,8 @@ def _default_runner(
 
 
 def _build_manager(factory: DeviceFactory) -> BatchManager:
-    """与 ``api._build_batch_manager()`` 相同的生产组件组合。"""
-    results = ResultService()
-    orchestrator = UpgradeOrchestrator(
-        preflight=PreflightService(),
-        runner=DeviceUpgradeRunner(create_upgraders()),
-        reboot=RebootService(),
-        verification=VerificationService(),
-        results=results,
-    )
-    return BatchManager(factory, orchestrator, results=results)
+    """复用 API 的生产组合根；脚本只替换会话工厂。"""
+    return build_batch_manager(factory)
 
 
 def _report(
@@ -722,93 +710,6 @@ def _report(
             "controller was not rebooted.",
         ],
     }
-
-
-def _plan_item_summary(item: UpgradeItem) -> dict[str, Any]:
-    return {
-        "item": item.item.value,
-        "state": item.state.value,
-        "current_version": _version_text(item.current_version),
-        "target_version": _version_text(item.target_version),
-        "package": (
-            None
-            if item.package is None
-            else {
-                "path": str(item.package.path),
-                "sha256": item.package.sha256,
-                "size_bytes": item.package.size_bytes,
-            }
-        ),
-    }
-
-
-def _plan_summary(plan: UpgradePlan) -> dict[str, Any]:
-    return {
-        "device": {
-            "ip": plan.device.ip,
-            "arm_sn": plan.device.arm_sn,
-            "arm_model": plan.device.arm_model.value,
-            "controller_sn": plan.device.controller_sn,
-            "controller_model": plan.device.controller_model.value,
-            "architecture": plan.device.architecture.value,
-            "axis_count": plan.device.axis_count,
-            "device_type": plan.device.device_type,
-        },
-        "versions": _versions_dict(plan.versions),
-        "requires_reboot": plan.requires_reboot,
-        "items": [_plan_item_summary(item) for item in plan.items],
-        "notes": list(plan.notes),
-        "warnings": list(plan.warnings),
-    }
-
-
-def _versions_dict(versions: DeviceVersions) -> dict[str, Any]:
-    return {
-        "firmware": _version_text(versions.firmware),
-        "studio": _version_text(versions.studio),
-        "servo": [
-            {"axis": axis.axis, "version": _version_text(axis.version)} for axis in versions.servo
-        ],
-        "end_io": _version_text(versions.end_io),
-        "safe": _version_text(versions.safe),
-        "pwr": _version_text(versions.pwr),
-    }
-
-
-def _batch_summary(batch: BatchResult) -> dict[str, Any]:
-    return {
-        "succeeded": batch.succeeded,
-        "cancelled": batch.cancelled,
-        "warnings": list(batch.warnings),
-        "devices": [
-            {
-                "ip": device.ip,
-                "state": device.state.value,
-                "error_code": (None if device.error_code is None else device.error_code.value),
-                "message": device.message,
-                "duration_s": device.duration_s,
-                "modules": [
-                    {
-                        "item": module.item.value,
-                        "state": module.state.value,
-                        "current_version": _version_text(module.current_version),
-                        "target_version": _version_text(module.target_version),
-                        "verified_version": _version_text(module.verified_version),
-                        "error_code": (
-                            None if module.error_code is None else module.error_code.value
-                        ),
-                        "message": module.message,
-                    }
-                    for module in device.modules
-                ],
-            }
-            for device in batch.devices
-        ],
-    }
-
-
-def _version_text(version: Version | None) -> str | None:
-    return None if version is None else version.normalized
 
 
 def _failed(name: str, exc: BaseException) -> Step:

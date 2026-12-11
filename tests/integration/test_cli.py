@@ -168,7 +168,7 @@ def test_run_reports_the_batch_result_and_exit_code(
             )
 
     monkeypatch.setattr(
-        "xarm_upgrader.api._build_batch_manager",
+        "xarm_upgrader.api.build_batch_manager",
         lambda factory=None, **_: Manager(),
     )
     assert main(["--config", str(config_file)]) == 0
@@ -199,7 +199,7 @@ def test_allow_preflight_co0_flag_enables_the_controlled_assist(
             )
 
     monkeypatch.setattr(
-        "xarm_upgrader.api._build_batch_manager",
+        "xarm_upgrader.api.build_batch_manager",
         lambda factory=None, **_: Manager(),
     )
     assert main(["--config", str(config_file), "--allow-preflight-co0"]) == 0
@@ -231,7 +231,7 @@ def test_run_returns_one_when_a_device_failed(
             )
 
     monkeypatch.setattr(
-        "xarm_upgrader.api._build_batch_manager",
+        "xarm_upgrader.api.build_batch_manager",
         lambda factory=None, **_: Manager(),
     )
     assert main(["--config", str(config_file), "--ip", "192.168.1.101"]) == 1
@@ -290,7 +290,7 @@ def test_failure_summary_is_split_into_device_module_and_reason(
             )
 
     monkeypatch.setattr(
-        "xarm_upgrader.api._build_batch_manager",
+        "xarm_upgrader.api.build_batch_manager",
         lambda factory=None, **_: Manager(),
     )
     assert main(["--config", str(config_file), "--ip", "192.168.1.76"]) == 1
@@ -331,7 +331,7 @@ def test_ctrl_c_sets_the_token_instead_of_killing_the_run(
             )
 
     monkeypatch.setattr(
-        "xarm_upgrader.api._build_batch_manager",
+        "xarm_upgrader.api.build_batch_manager",
         lambda factory=None, **_: Manager(),
     )
 

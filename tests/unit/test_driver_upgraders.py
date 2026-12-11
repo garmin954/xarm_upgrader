@@ -18,16 +18,18 @@ from xarm_upgrader.domain.models.packages import Package
 from xarm_upgrader.domain.models.upgrade import UpgradeContext
 from xarm_upgrader.domain.models.version import Version
 from xarm_upgrader.upgrades.base import BaseUpgrader
-from xarm_upgrader.upgrades.drivers.end_io import EndIOUpgrader
 from xarm_upgrader.upgrades.drivers.flash_tool import (
     BoardFlashResult,
     BoardRequest,
     FlagState,
     FlashSession,
 )
-from xarm_upgrader.upgrades.drivers.pwr import PwrUpgrader
-from xarm_upgrader.upgrades.drivers.safe import SafeUpgrader
-from xarm_upgrader.upgrades.drivers.servo import ServoUpgrader
+from xarm_upgrader.upgrades.drivers.upgraders import (
+    EndIOUpgrader,
+    PwrUpgrader,
+    SafeUpgrader,
+    ServoUpgrader,
+)
 from xarm_upgrader.upgrades.registry import create_upgraders
 
 
@@ -172,14 +174,19 @@ def test_report_carries_board_output_tail(tmp_path: Path) -> None:
     assert report.output_tail == ("board 11: ALL_SUCCEED_FLAG:T",)
 
 
-def test_no_upgrader_is_still_a_placeholder() -> None:
-    """Phase 4 完成后，注册表里不应再有任何 ``NotPortedUpgrader``。"""
-    from xarm_upgrader.upgrades.base import NotPortedUpgrader
+def test_every_registered_upgrader_is_a_concrete_implementation() -> None:
+    """六个模块都已接线：注册表里必须是具体升级器。"""
+    expected = {
+        UpgradeItemType.FIRMWARE: "FirmwareUpgrader",
+        UpgradeItemType.STUDIO: "StudioUpgrader",
+        UpgradeItemType.SERVO: "ServoUpgrader",
+        UpgradeItemType.END_IO: "EndIOUpgrader",
+        UpgradeItemType.SAFE: "SafeUpgrader",
+        UpgradeItemType.PWR: "PwrUpgrader",
+    }
 
     for upgrader in create_upgraders():
-        assert not isinstance(upgrader, NotPortedUpgrader), (
-            f"{upgrader.item.value} is still a placeholder"
-        )
+        assert type(upgrader).__name__ == expected[upgrader.item]
 
 
 # ---------------------------------------------------------------------------

@@ -8,7 +8,6 @@
 from __future__ import annotations
 
 from xarm_upgrader.application.models import DeviceSnapshot
-from xarm_upgrader.application.progress import DEFAULT_PROGRESS_REPORTER, ProgressReporter
 from xarm_upgrader.application.report_projection import package_selection_line, plan_note_lines
 from xarm_upgrader.config.models import AppConfig
 from xarm_upgrader.domain.enums.modules import UpgradeItemType
@@ -20,6 +19,7 @@ from xarm_upgrader.domain.models.upgrade import UpgradeItem, UpgradePlan
 from xarm_upgrader.domain.models.version import Version
 from xarm_upgrader.domain.policies.ordering import canonical_order
 from xarm_upgrader.domain.policies.version_policy import assess_version
+from xarm_upgrader.progress import DEFAULT_PROGRESS_REPORTER, ProgressReporter
 from xarm_upgrader.upgrades.package_validation import PackageValidator
 
 

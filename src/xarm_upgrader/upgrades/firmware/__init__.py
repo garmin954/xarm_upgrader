@@ -10,11 +10,11 @@
 
 from __future__ import annotations
 
-from xarm_upgrader.application.progress import DEFAULT_PROGRESS_REPORTER, ProgressReporter
 from xarm_upgrader.domain.enums.modules import UpgradeItemType
 from xarm_upgrader.domain.models.packages import Package
 from xarm_upgrader.domain.models.upgrade import InstallReport, UpgradeContext
 from xarm_upgrader.domain.ports import DeviceSession
+from xarm_upgrader.progress import DEFAULT_PROGRESS_REPORTER, ProgressReporter
 from xarm_upgrader.upgrades.base import BaseUpgrader
 from xarm_upgrader.upgrades.firmware.installer import FirmwareInstaller
 

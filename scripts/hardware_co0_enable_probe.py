@@ -50,15 +50,16 @@ import time
 from collections.abc import Callable
 from typing import Any, Protocol
 
+from xarm_upgrader.application.ports import DeviceFactory as SessionFactory
 from xarm_upgrader.config.loader import DEFAULT_CONFIG_PATH, load_config
 from xarm_upgrader.config.models import AppConfig
 from xarm_upgrader.devices.device_factory import XArmControllerFactory
 from xarm_upgrader.devices.sdk.adapter import XArmSdkAdapter
-from xarm_upgrader.devices.xarm_controller.version_reader import read_studio_version
+from xarm_upgrader.devices.xarm_controller.studio_ws import read_studio_version
 from xarm_upgrader.domain.enums.device import Architecture
 from xarm_upgrader.domain.exceptions import UpgradeError
-from xarm_upgrader.domain.models.device import DeviceInfo
 from xarm_upgrader.exit_codes import ExitCode, exit_code_for_error
+from xarm_upgrader.probes.report import identity_dict as _identity_dict
 
 DEFAULT_IP = "192.168.1.76"
 #: 本探针固定验证 CO0；不要改成其它输出，避免与操作员确认的流程不一致。
@@ -82,12 +83,6 @@ POLL_INTERVAL_S = 0.5
 STUDIO_TIMEOUT_S = 5.0
 
 REQUIRED_SDK_VERSIONS = ("firmware", "servo", "end_io", "safe", "pwr")
-
-
-class SessionFactory(Protocol):
-    """构造未连接设备会话的工厂。"""
-
-    def open(self, ip: str, *, config: AppConfig) -> Any: ...
 
 
 class ApiFactory(Protocol):
@@ -123,20 +118,6 @@ def build_api(ip: str, timeout_s: float) -> Any:
     if not getattr(api, "connected", False):
         raise ProbeError(f"xarm SDK did not report a connected session for {ip}")
     return api
-
-
-def _identity_dict(identity: DeviceInfo) -> dict[str, Any]:
-    """把身份对象转成可序列化字典。"""
-    return {
-        "ip": identity.ip,
-        "arm_sn": identity.arm_sn,
-        "arm_model": identity.arm_model.value,
-        "controller_sn": identity.controller_sn,
-        "controller_model": identity.controller_model.value,
-        "architecture": identity.architecture.value,
-        "axis_count": identity.axis_count,
-        "device_type": identity.device_type,
-    }
 
 
 def preflight(

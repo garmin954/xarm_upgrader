@@ -39,12 +39,6 @@ from xarm_upgrader.application.device_upgrade_runner import DeviceUpgradeRunner
 from xarm_upgrader.application.failure_policy import FailurePhase, is_cancellation
 from xarm_upgrader.application.models import BatchRequest, DeviceUpgradeRun, ModuleRun
 from xarm_upgrader.application.preflight_service import PreflightService
-from xarm_upgrader.application.progress import (
-    DEFAULT_PROGRESS_REPORTER,
-    ProgressEvent,
-    ProgressLogger,
-    ProgressReporter,
-)
 from xarm_upgrader.application.reboot_service import RebootService
 from xarm_upgrader.application.result_service import ResultService, utcnow
 from xarm_upgrader.application.verification_service import VerificationService
@@ -61,6 +55,12 @@ from xarm_upgrader.domain.exceptions import (
 from xarm_upgrader.domain.models.results import DeviceUpgradeResult, ModuleResult
 from xarm_upgrader.domain.models.upgrade import UpgradeItem, UpgradePlan
 from xarm_upgrader.domain.ports import DeviceSession
+from xarm_upgrader.progress import (
+    DEFAULT_PROGRESS_REPORTER,
+    ProgressEvent,
+    ProgressLogger,
+    ProgressReporter,
+)
 
 T = TypeVar("T")
 

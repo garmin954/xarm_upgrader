@@ -6,13 +6,6 @@ from xarm_upgrader.application.cancellation_service import CancellationToken
 from xarm_upgrader.application.failure_policy import FailurePhase, is_cancellation
 from xarm_upgrader.application.models import BatchRequest
 from xarm_upgrader.application.ports import DeviceFactory
-from xarm_upgrader.application.progress import (
-    DEFAULT_PROGRESS_REPORTER,
-    ProgressEvent,
-    ProgressLevel,
-    ProgressLogger,
-    ProgressReporter,
-)
 from xarm_upgrader.application.result_service import ResultService, utcnow
 from xarm_upgrader.application.upgrade_orchestrator import UpgradeOrchestrator
 from xarm_upgrader.domain.cancellation import CancellationCheck
@@ -20,6 +13,13 @@ from xarm_upgrader.domain.enums.states import DeviceState, ModuleState
 from xarm_upgrader.domain.exceptions import UpgradeAbort
 from xarm_upgrader.domain.models.results import BatchResult, DeviceUpgradeResult
 from xarm_upgrader.domain.ports import DeviceSession
+from xarm_upgrader.progress import (
+    DEFAULT_PROGRESS_REPORTER,
+    ProgressEvent,
+    ProgressLevel,
+    ProgressLogger,
+    ProgressReporter,
+)
 
 
 class BatchManager:

@@ -16,7 +16,6 @@ from xarm_upgrader.application.co0_version_window import (
     Co0VersionWindow,
 )
 from xarm_upgrader.application.models import DeviceSnapshot
-from xarm_upgrader.application.progress import DEFAULT_PROGRESS_REPORTER, ProgressReporter
 from xarm_upgrader.config.models import AppConfig
 from xarm_upgrader.domain.enums.device import Architecture
 from xarm_upgrader.domain.exceptions import (
@@ -32,6 +31,7 @@ from xarm_upgrader.domain.policies.identity import (
     ensure_upgrade_supported,
 )
 from xarm_upgrader.domain.ports import PreflightSession, VerificationOutputControl
+from xarm_upgrader.progress import DEFAULT_PROGRESS_REPORTER, ProgressReporter
 
 
 class DeviceSnapshotReader:

@@ -2,7 +2,9 @@
 
 本文用 Mermaid 图描述项目的分层、代码组织、批次流程、单设备状态机、
 模块计划和重启后复检。图与 `docs/ARCHITECTURE.md`、`docs/UPGRADE_FLOW.md`
-配合阅读；流程变化时同步更新本文。
+配合阅读；静态视图（C4、依赖规则、组合根装配、驱动烧写数据流、窄会话
+协议）见 [`ARCHITECTURE_DIAGRAMS.md`](ARCHITECTURE_DIAGRAMS.md)。
+流程变化时同步更新本文与静态视图。
 
 ## 1. 一句话理解项目
 
@@ -43,8 +45,12 @@ flowchart TB
 
     subgraph DOMAIN["领域层 Domain（不依赖第三方 I/O）"]
         MODELS["模型<br/>DeviceInfo / Version / UpgradePlan<br/>UpgradeItem / UpgradeResult"]
-        POLICY["策略<br/>identity / architecture<br/>version_policy / ordering / states / boot"]
+        POLICY["策略<br/>identity / architecture / boot<br/>version_policy / ordering"]
         ENUMS["枚举与异常<br/>DeviceState / ModuleState<br/>UpgradeAbort（错误 / 取消）"]
+    end
+
+    subgraph SHARED["跨层共享模块"]
+        PROG["progress.py<br/>进度端口（不属于任何一层）"]
     end
 
     subgraph DEVICE["设备与升级模块层"]
@@ -57,10 +63,14 @@ flowchart TB
 
     subgraph INFRA["基础设施层 Infrastructure"]
         SSH["SSH / SFTP<br/>命令、上传、超时"]
-        SERIAL["串口 / CRC16 / Ymodem"]
-        FS["文件系统 / 归档 / 包解析"]
+        SERIAL["serial/crc16.py<br/>已验证，当前未接线"]
         LOG["日志 / 上下文 / 脱敏"]
     end
+
+    APP -.-> PROG
+    DEVICE -.-> PROG
+    UPG -.-> PROG
+    INFRA -.-> PROG
 
     CLI --> API
     CLI --> CFG
@@ -111,8 +121,10 @@ flowchart LR
 
     ROOT --> ENTRY["入口"]
     ENTRY --> E1["cli.py<br/>参数 / 打印 / 退出码"]
-    ENTRY --> E2["api.py<br/>run_upgrade()"]
+    ENTRY --> E2["api.py<br/>run_upgrade() / build_batch_manager()"]
     ENTRY --> E3["exit_codes.py"]
+
+    ROOT --> PROG["progress.py<br/>跨层进度端口"]
 
     ROOT --> APP["application/"]
     APP --> A1["batch_manager.py<br/>批次循环"]
@@ -126,29 +138,32 @@ flowchart LR
 
     ROOT --> DOM["domain/"]
     DOM --> D1["models/<br/>device / version / upgrade / results"]
-    DOM --> D2["policies/<br/>identity / version / ordering / states"]
+    DOM --> D2["policies/<br/>identity / architecture / boot<br/>version / ordering"]
     DOM --> D3["enums/<br/>states / modules / errors / device"]
     DOM --> D4["ports.py<br/>设备/输出控制接口"]
     DOM --> D5["exceptions.py"]
 
     ROOT --> DEV["devices/"]
     DEV --> V1["device_factory.py"]
-    DEV --> V2["xarm_controller/<br/>session / identity / version_reader<br/>architecture / verification_output"]
+    DEV --> V2["xarm_controller/<br/>session / identity / architecture<br/>version_reader / studio_ws<br/>verification_output"]
     DEV --> V3["sdk/adapter.py"]
     DEV --> V4["lock.py"]
 
     ROOT --> UPG["upgrades/"]
-    UPG --> U1["base.py / registry.py /<br/>package_validation.py"]
+    UPG --> U1["base.py / registry.py /<br/>package_rules.py / package_validation.py"]
     UPG --> U2["firmware/"]
     UPG --> U3["studio/"]
-    UPG --> U4["drivers/<br/>servo / end_io / safe / pwr"]
+    UPG --> U4["drivers/<br/>board.py / upgraders.py<br/>flash_tool.py / package_rules.py"]
 
     ROOT --> INF["infrastructure/"]
     INF --> I1["ssh/"]
-    INF --> I2["serial/"]
-    INF --> I3["filesystem/"]
+    INF --> I2["serial/<br/>crc16.py（未接线）"]
     INF --> I4["network/"]
     INF --> I5["logging/"]
+
+    ROOT --> PROBES["probes/"]
+    PROBES --> P1["runner.py<br/>Step / run_step / boot_id"]
+    PROBES --> P2["report.py<br/>plan / batch / versions 投影"]
 
     ROOT --> CFG["config/<br/>loader / models / ips"]
     ROOT --> UTIL["utils/<br/>paths"]

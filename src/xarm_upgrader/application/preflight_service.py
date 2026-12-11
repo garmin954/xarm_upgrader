@@ -12,10 +12,10 @@ from xarm_upgrader.application.co0_version_window import (
 from xarm_upgrader.application.device_snapshot_reader import DeviceSnapshotReader
 from xarm_upgrader.application.models import BatchRequest
 from xarm_upgrader.application.plan_assembler import PlanAssembler
-from xarm_upgrader.application.progress import DEFAULT_PROGRESS_REPORTER, ProgressReporter
 from xarm_upgrader.config.models import AppConfig
 from xarm_upgrader.domain.models.upgrade import UpgradePlan
 from xarm_upgrader.domain.ports import DeviceSession
+from xarm_upgrader.progress import DEFAULT_PROGRESS_REPORTER, ProgressReporter
 from xarm_upgrader.upgrades.package_validation import (
     LocalResourceReport,
     PackageValidator,

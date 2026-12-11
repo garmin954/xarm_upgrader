@@ -108,9 +108,9 @@ H12 已用 `scripts/hardware_all_skipped.py` 在 `192.168.1.76` 验证：六项�
 
 | 编号 | 状态 | 验证内容 | 代码位置 | 通过判据 |
 |---|---|---|---|---|
-| H18 | [x] | Servo 逐轴烧写（1..N），同一时间一轴 | `upgrades/drivers/servo/upgrader.py`、`upgrades/drivers/flash_tool.py:163`、`scripts/hardware_servo_single_axis.py`（§11）、`scripts/hardware_servo_full_upgrade.py`（§12） | 每轴各执行一次；轴号与日志一致；失败即停；**烧写前必须断使能**。单轴 axis 1 `5.0.19→5.0.18` 通过；断使能门禁反例实机通过（§3.15）；全轴以目标 `5.0.19` 完成 7 轴烧写并重启，人工复检 7 轴全部 `5.0.19`（§3.16）。自动复检因使能时机失败，属 H11 范畴 |
+| H18 | [x] | Servo 逐轴烧写（1..N），同一时间一轴 | `upgrades/drivers/upgraders.py`（ServoUpgrader）、`upgrades/drivers/flash_tool.py:163`、`scripts/hardware_servo_single_axis.py`（§11）、`scripts/hardware_servo_full_upgrade.py`（§12） | 每轴各执行一次；轴号与日志一致；失败即停；**烧写前必须断使能**。单轴 axis 1 `5.0.19→5.0.18` 通过；断使能门禁反例实机通过（§3.15）；全轴以目标 `5.0.19` 完成 7 轴烧写并重启，人工复检 7 轴全部 `5.0.19`（§3.16）。自动复检因使能时机失败，属 H11 范畴 |
 | H19 | [~] | End IO 板号 9：Boot ID 1 与 9 | `flash_tool.py`、`DRIVER_FLASH.md §5`、`scripts/hardware_end_io_upgrade.py`（§13） | 新版 3.x → `AA 09` 路径已真机通过（§3.18：`3.1.7 → 3.1.6`，模块 INSTALLED，人工复检版本正确）；V1.x → `AA 01` 待 V1.x 末端板（H40） |
-| H20 | [~] | Safe 板 10 / PWR 板 11 | `upgrades/drivers/safe`、`pwr`、`scripts/hardware_safe_pwr_upgrade.py`（§14）、`scripts/hardware_pwr_recovery.py`（§15） | Safe `5.6.15 → 5.6.14` 通过并复检；PWR `5.6.11 → 5.5.4` 后控制器 state 5，经应急恢复烧回 `5.6.11`（§3.20、§3.21）。PWR 5.5.4 兼容性问题待平台确认；平台提示 Safe/PWR 驱动应保持次版本一致 |
+| H20 | [~] | Safe 板 10 / PWR 板 11 | `upgrades/drivers/upgraders.py`（SafeUpgrader / PwrUpgrader）、`upgrades/drivers/board.py`、`scripts/hardware_safe_pwr_upgrade.py`（§14）、`scripts/hardware_pwr_recovery.py`（§15） | Safe `5.6.15 → 5.6.14` 通过并复检；PWR `5.6.11 → 5.5.4` 后控制器 state 5，经应急恢复烧回 `5.6.11`（§3.20、§3.21）。PWR 5.5.4 兼容性问题待平台确认；平台提示 Safe/PWR 驱动应保持次版本一致 |
 | H21 | [x] | 真实输出解析（stdout/stderr、`SINGLE_SUCCEED_FLAG`） | `upgrades/drivers/flash_tool.py`、`scripts/hardware_flash_output_probe.py` | 退出码 0 但标记 F 仍判失败。2026-12-07 真机空 servo 列表探针：exit 0 + `ALL_SUCCEED_FLAG:F` → 判失败；归档真实成功输出 T + SINGLE T 判成功（§3.27） |
 | H22 | [ ] | 驱动切换：kill → `rmmod` → `insmod` → `chmod` | 归档内 `flash.py`（客户端只调用） | `.ko` 成功加载；服务按预期停止/恢复 |
 | H23 | [ ] | 烧写失败后的现场与人工恢复 | `flash_tool.py`、`docs/DRIVER_FLASH.md §9.2` | 2026-12-04 已确认流程：失败即停、不烧剩余关节；操作员手动重启控制器恢复驱动/服务；仍不行则硬重启，最后汇总失败板卡。**流程已确认，失败场景未实际触发** |
@@ -1911,7 +1911,7 @@ python scripts/hardware_studio_rollback.py \
 
 `scripts/hardware_all_skipped.py` 把 H12 固化为只读脚本。它先用生产
 `PreflightService` 构建计划，强制要求六项全部 `SKIPPED`；随后用与
-`api._build_batch_manager()` 相同的生产组件运行批次，并把真实会话包进
+`api.build_batch_manager()` 相同的生产组件运行批次，并把真实会话包进
 只读代理：`acquire_upgrade_lock` / `upload_file` / `reboot` 一旦被调用就
 记录并抛错，因此即使计划在预检之后发生变化，也不会进入写路径。
 

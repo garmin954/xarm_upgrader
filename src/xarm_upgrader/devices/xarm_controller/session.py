@@ -28,7 +28,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
-from xarm_upgrader.application.progress import DEFAULT_PROGRESS_REPORTER, ProgressReporter
 from xarm_upgrader.devices.lock import (
     DEFAULT_LOCK_PATH,
     LockRecord,
@@ -36,14 +35,16 @@ from xarm_upgrader.devices.lock import (
     validate_lock_path,
 )
 from xarm_upgrader.devices.sdk.adapter import XArmSdkAdapter
-from xarm_upgrader.devices.xarm_controller.architecture import UNAME_COMMAND
-from xarm_upgrader.devices.xarm_controller.identity import read_lite6_identity
+from xarm_upgrader.devices.xarm_controller.architecture import read_architecture
+from xarm_upgrader.devices.xarm_controller.identity import read_controller_identity
+from xarm_upgrader.devices.xarm_controller.studio_ws import (
+    STUDIO_WS_PORT,
+    read_studio_version,
+)
 from xarm_upgrader.devices.xarm_controller.verification_output import Co0VerificationOutput
 from xarm_upgrader.devices.xarm_controller.version_reader import (
-    STUDIO_WS_PORT,
     VersionReadResult,
     XArmControllerVersionReader,
-    read_studio_version,
 )
 from xarm_upgrader.domain.enums.device import Architecture
 from xarm_upgrader.domain.enums.modules import UpgradeItemType
@@ -58,7 +59,6 @@ from xarm_upgrader.domain.exceptions import ConnectionError as DeviceConnectionE
 from xarm_upgrader.domain.models.commands import RemoteCommandResult
 from xarm_upgrader.domain.models.device import DeviceInfo, DeviceVersions
 from xarm_upgrader.domain.models.version import Version
-from xarm_upgrader.domain.policies.architecture import parse_uname_machine
 from xarm_upgrader.infrastructure.network.reconnect import wait_until_ready
 from xarm_upgrader.infrastructure.ssh.command import SshCommandRunner
 from xarm_upgrader.infrastructure.ssh.credentials import (
@@ -66,6 +66,7 @@ from xarm_upgrader.infrastructure.ssh.credentials import (
     resolve_password,
 )
 from xarm_upgrader.infrastructure.ssh.transport import SshTransport
+from xarm_upgrader.progress import DEFAULT_PROGRESS_REPORTER, ProgressReporter
 
 #: 重连轮询间隔。设备重启通常需要数十秒，5 秒粒度足够且不会造成压力。
 _RECONNECT_POLL_INTERVAL_S = 5.0
@@ -210,7 +211,7 @@ class XArmControllerSession:
         self._transport_factory = transport_factory
         self._sdk_factory = sdk_factory
         self._identity_reader = identity_reader or (
-            lambda adapter, architecture: read_lite6_identity(
+            lambda adapter, architecture: read_controller_identity(
                 adapter, ip=ip, architecture=architecture
             )
         )
@@ -369,21 +370,28 @@ class XArmControllerSession:
         18330 有响应说明是新固件（ARM 控制器）；此时 ``uname -m`` 若报
         x86_64 则两者矛盾，阻断。反过来无响应不能推断 x86（老固件的 ARM
         控制器同样没有该服务）。
+
+        命令执行留在会话内（需要 SSH 超时与退出码），解析与交叉校验只在
+        ``architecture.read_architecture`` 实现一次，避免同一条安全规则
+        出现两个错误码。
         """
-        runner = self._require_runner()
-        result = runner.run(UNAME_COMMAND, timeout_s=self._options.command_timeout_s)
-        if not result.succeeded:
-            raise DeviceReadError(
-                f"uname -m failed with exit status {result.exit_status}",
-                stage="architecture",
+
+        def _run_uname(command: str) -> str:
+            result = self._require_runner().run(
+                command,
+                timeout_s=self._options.command_timeout_s,
             )
-        architecture = parse_uname_machine(result.stdout)
-        if self._probe_new_firmware() and architecture is not Architecture.AARCH64:
-            raise DeviceIdentityError(
-                f"uname -m reports {architecture.value} but the 18330 firmware "
-                "service responded; refusing to choose a package",
-                stage="architecture",
-            )
+            if not result.succeeded:
+                raise DeviceReadError(
+                    f"uname -m failed with exit status {result.exit_status}",
+                    stage="architecture",
+                )
+            return result.stdout
+
+        architecture = read_architecture(
+            _run_uname,
+            new_firmware_probe=self._probe_new_firmware,
+        )
         self._architecture = architecture
         return architecture
 

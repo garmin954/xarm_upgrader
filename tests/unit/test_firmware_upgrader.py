@@ -5,7 +5,7 @@
 
 * 升级器实现 ``BaseUpgrader`` 的 ``install(device, context, package)``；
 * 它把工作委托给注入的安装器，自身不新增任何远端操作；
-* 仍未实现的模块继续显式抛 ``UpgradeNotImplementedError``，不会"看起来能跑"；
+* 注册表里的每个模块都是具体实现，不存在"看起来能跑"的占位；
 * 升级器本身不重启控制器（重启属于编排层）。
 """
 

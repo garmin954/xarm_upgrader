@@ -43,14 +43,12 @@ def test_registry_returns_fixed_order() -> None:
     assert tuple(upgrader.item for upgrader in upgraders) == UPGRADE_ORDER
 
 
-def test_every_registered_upgrader_is_implemented() -> None:
-    """Phase 4 完成后，六个模块都已接线；不应再有占位实现。"""
-    from xarm_upgrader.upgrades.base import NotPortedUpgrader
+def test_every_registered_upgrader_overrides_install() -> None:
+    """六个模块都已接线；注册表里不应出现未实现 install 的基类实例。"""
+    from xarm_upgrader.upgrades.base import BaseUpgrader
 
     for upgrader in create_upgraders():
-        assert not isinstance(upgrader, NotPortedUpgrader), (
-            f"{upgrader.item.value} is still a placeholder"
-        )
+        assert type(upgrader).install is not BaseUpgrader.install
 
 
 def test_firmware_upgrader_is_wired() -> None:

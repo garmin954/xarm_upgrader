@@ -1,4 +1,4 @@
-"""Unified upgrader interface and explicit placeholders.
+"""Unified upgrader interface.
 
 接口演进（Phase 3）：
 
@@ -26,7 +26,6 @@ from abc import ABC, abstractmethod
 from typing import ClassVar
 
 from xarm_upgrader.domain.enums.modules import UpgradeItemType
-from xarm_upgrader.domain.exceptions import UpgradeNotImplementedError
 from xarm_upgrader.domain.models.packages import Package
 from xarm_upgrader.domain.models.upgrade import InstallReport, InstallStep, UpgradeContext
 from xarm_upgrader.domain.ports import DeviceSession
@@ -66,27 +65,4 @@ class BaseUpgrader(ABC):
         return ()
 
 
-class NotPortedUpgrader(BaseUpgrader):
-    """Explicit placeholder for modules not yet wired.
-
-    It raises a typed error instead of attempting guessed device behavior, so a
-    module that is not implemented can never look like it succeeded.
-    """
-
-    def _pending(self, operation: str) -> UpgradeNotImplementedError:
-        return UpgradeNotImplementedError(
-            f"{self.item.value} {operation} is not implemented yet",
-            stage=self.item.value,
-        )
-
-    def install(
-        self,
-        device: DeviceSession,
-        context: UpgradeContext,
-        package: Package,
-    ) -> InstallReport:
-        del device, context, package
-        raise self._pending("installation")
-
-
-__all__ = ["BaseUpgrader", "NotPortedUpgrader"]
+__all__ = ["BaseUpgrader"]

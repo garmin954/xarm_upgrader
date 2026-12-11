@@ -33,7 +33,6 @@ from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 
-from xarm_upgrader.application.progress import DEFAULT_PROGRESS_REPORTER, ProgressReporter
 from xarm_upgrader.domain.enums.errors import ErrorCode
 from xarm_upgrader.domain.enums.modules import UpgradeItemType
 from xarm_upgrader.domain.exceptions import (
@@ -51,6 +50,8 @@ from xarm_upgrader.domain.policies.boot import end_io_boot_id
 from xarm_upgrader.domain.ports import DeviceSession
 from xarm_upgrader.infrastructure.logging.redaction import redact_text
 from xarm_upgrader.infrastructure.ssh.output import OUTPUT_TAIL_LINES, collect_output_tail
+from xarm_upgrader.progress import DEFAULT_PROGRESS_REPORTER, ProgressReporter
+from xarm_upgrader.upgrades.drivers.board import BOARD_SPECS
 
 REMOTE_HOME = "/home/uf"
 REMOTE_ARCHIVE_NAME = "tmp-joint-flash-tool"
@@ -63,22 +64,6 @@ REQUIRED_ARCHIVE_MEMBERS = (
     "joint_lite6_flash_tool/joint_flash/joint_update2.py",
     "joint_lite6_flash_tool/joint_flash/ymodem.py",
 )
-
-#: 板号 -> 远端 BIN 文件名。板号 8（FT）与 12（基板）不在现行生产范围。
-REMOTE_BIN_BY_BOARD: dict[int, str] = {
-    **{board: "uf_servo_app.bin" for board in range(1, 8)},
-    9: "io_board_app.bin",
-    10: "safe_board_app.bin",
-    11: "pwr_control_app.bin",
-}
-
-#: 板号 -> 产生该板请求的模块。
-ITEM_BY_BOARD: dict[int, UpgradeItemType] = {
-    **{board: UpgradeItemType.SERVO for board in range(1, 8)},
-    9: UpgradeItemType.END_IO,
-    10: UpgradeItemType.SAFE,
-    11: UpgradeItemType.PWR,
-}
 
 #: ``flash.py`` 成功标记。
 ALL_SUCCEED_MARKER = "ALL_SUCCEED_FLAG:"
@@ -106,11 +91,11 @@ class BoardRequest:
 
     @property
     def item(self) -> UpgradeItemType:
-        return ITEM_BY_BOARD[self.board_id]
+        return BOARD_SPECS[self.board_id].item
 
     @property
     def remote_bin_name(self) -> str:
-        return REMOTE_BIN_BY_BOARD[self.board_id]
+        return BOARD_SPECS[self.board_id].remote_bin
 
 
 @dataclass(frozen=True, slots=True)
@@ -218,7 +203,7 @@ class ControllerFlashTool:
                 error_code=ErrorCode.FLASH_PROTOCOL_FAILED,
                 reason=f"duplicate board ids in one flash session: {duplicate}",
             )
-        unsupported = [board.board_id for board in boards if board.board_id not in ITEM_BY_BOARD]
+        unsupported = [board.board_id for board in boards if board.board_id not in BOARD_SPECS]
         if unsupported:
             return FlashSession(
                 boards=(),
@@ -503,7 +488,7 @@ class ControllerFlashTool:
 
         只有包含 9 号板时才需要它；此时必须可解析（``'*.*.*'`` 不可解析）。
         """
-        needs_io = any(board.board_id == 9 for board in boards)
+        needs_io = any(BOARD_SPECS[board.board_id].needs_io_version for board in boards)
         normalized = getattr(io_version, "normalized", None)
         if not needs_io:
             # 不需要时只在确实可解析的情况下顺带传入，绝不编造。
@@ -690,8 +675,6 @@ def _require_ok(
 
 __all__ = [
     "ALL_SUCCEED_MARKER",
-    "ITEM_BY_BOARD",
-    "REMOTE_BIN_BY_BOARD",
     "REMOTE_TOOL_DIR",
     "REQUIRED_ARCHIVE_MEMBERS",
     "SINGLE_SUCCEED_MARKER",
