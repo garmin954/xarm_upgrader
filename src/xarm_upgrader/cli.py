@@ -6,18 +6,13 @@ import argparse
 import sys
 import textwrap
 from collections.abc import Sequence
-from dataclasses import replace
 
 from xarm_upgrader._version import __version__
 from xarm_upgrader.api import run_upgrade
 from xarm_upgrader.application.cancellation_service import CancellationService
 from xarm_upgrader.application.preflight_service import PreflightService
 from xarm_upgrader.config.ips import normalize_ip, parse_ip_file
-from xarm_upgrader.config.loader import (
-    DEFAULT_CONFIG_PATH,
-    load_config,
-    parse_allow_arm_models,
-)
+from xarm_upgrader.config.loader import DEFAULT_CONFIG_PATH, load_config
 from xarm_upgrader.config.models import AppConfig
 from xarm_upgrader.domain.enums.states import DeviceState, ModuleState
 from xarm_upgrader.domain.exceptions import UpgradeAbort
@@ -68,25 +63,6 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="PATH",
         help="file containing one IPv4 address per line",
     )
-    parser.add_argument(
-        "--allow-arm-model",
-        action="append",
-        metavar="MODEL",
-        help=(
-            "temporarily allow a future 1305 arm model for upgrade; XF1305, "
-            "XI1305 and XS1305 are already officially supported, so this is "
-            "only for new models"
-        ),
-    )
-    parser.add_argument(
-        "--allow-preflight-co0",
-        action="store_true",
-        help=(
-            "enable the controlled preflight CO0 assist: set CO0 high before "
-            "reading identity, reopen it before reading versions, and restore it; "
-            "reversible output only, no motion"
-        ),
-    )
     return parser
 
 
@@ -95,30 +71,18 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     try:
+        # 机型例外与预检 CO0 只能通过配置文件显式开启，不提供 CLI 临时开关：
+        # 安全例外必须落在可审计的配置里，而不是一次性的命令行参数。
         config = load_config(args.config)
-        if args.allow_arm_model:
-            extra_models = parse_allow_arm_models(args.allow_arm_model)
-            config = replace(
-                config,
-                common=replace(
-                    config.common,
-                    allow_arm_models=config.common.allow_arm_models | extra_models,
-                ),
-            )
-        if args.allow_preflight_co0:
-            config = replace(
-                config,
-                common=replace(config.common, preflight_co0=True),
-            )
         if args.check:
             return _run_check(config, args.ip, args.ip_file)
         # handler 的生命周期与本次运行绑定；退出 with 时关闭并移除，
         # 不修改全局 logger 的 propagate，也不替换其它 handler。
         with logging_run(config.common.log_dir) as run:
-            # Ctrl+C 立即向 stderr 打印等待提示，但仍只设置取消标志；真正的
-            # 停止发生在应用层定义的安全边界（模块之间、重启之前）。烧写中的
-            # 远端进程不会被客户端中断。
-            cancellation = CancellationService()
+            # Ctrl+C 立即向 stderr 打印等待提示，并同步追加到日志文件；
+            # 但仍只设置取消标志。真正的停止发生在应用层定义的安全边界
+            # （模块之间、重启之前）。烧写中的远端进程不会被客户端中断。
+            cancellation = CancellationService(log=run.log_signal)
             with cancellation.install_sigint_handler() as token:
                 result = run_upgrade(
                     ips=[args.ip] if args.ip else None,

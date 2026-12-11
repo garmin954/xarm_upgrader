@@ -12,7 +12,10 @@ from typing import Any
 
 from tests.support import RecordingProgressReporter
 from xarm_upgrader.application.batch_manager import BatchManager, _log_device_result
-from xarm_upgrader.application.cancellation_service import CancellationToken
+from xarm_upgrader.application.cancellation_service import (
+    CTRL_C_REASON,
+    CancellationToken,
+)
 from xarm_upgrader.application.models import BatchRequest
 from xarm_upgrader.config.loader import load_config
 from xarm_upgrader.domain.enums.errors import ErrorCode
@@ -198,6 +201,25 @@ def test_cancelled_token_before_the_first_device_starts_nothing(config_file: Pat
     assert result.devices == ()
     assert result.cancelled is True
     assert result.succeeded is False, "取消的批次不能返回成功"
+
+
+def test_cancelled_batch_logs_the_ctrl_c_termination(config_file: Path) -> None:
+    """批次结束时写一条明确的 Ctrl+C 主动终止记录。"""
+    reporter = RecordingProgressReporter()
+    token = CancellationToken()
+    token.cancel(CTRL_C_REASON)
+    manager = BatchManager(FakeFactory(), FakeOrchestrator(), reporter=reporter)  # type: ignore[arg-type]
+
+    result = manager.run(
+        _request(config_file, ("192.168.1.10", "192.168.1.11")),
+        cancellation=token,
+    )
+
+    assert result.cancelled is True
+    event = next(event for event in reporter.events if event.name == "batch.cancelled")
+    assert event.level == "warning"
+    assert "Ctrl+C" in (event.detail or "")
+    assert dict(event.fields) == {"processed": "0", "not_started": "2"}
 
 
 def test_orchestrator_cancellation_exception_stops_the_batch(config_file: Path) -> None:

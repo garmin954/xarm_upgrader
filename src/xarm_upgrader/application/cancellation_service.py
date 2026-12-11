@@ -16,17 +16,17 @@ CTRL_C_REASON = "operator pressed Ctrl+C"
 
 #: 第一次 Ctrl+C 的即时提示。必须立即告诉操作员：按键已被识别、当前步骤
 #: 会继续完成、停止发生在下一个安全边界，且远端烧写不会被客户端中断。
+#: 文本不带前缀和换行；控制台与日志各自负责格式，避免两边出现不同的措辞。
 _CTRL_C_WAITING = (
-    "\n[Ctrl+C] Cancellation requested: waiting for the current step to finish "
-    "before stopping.\n"
-    "[Ctrl+C] The run stops at the next safe boundary; remote flashing and "
-    "boot/Ymodem transfers are not interrupted. Do not force-kill this process.\n"
+    "Cancellation requested: waiting for the current step to finish before stopping. "
+    "The run stops at the next safe boundary; remote flashing and boot/Ymodem "
+    "transfers are not interrupted. Do not force-kill this process."
 )
 
 #: 重复按键的提示。仍然只设置标志，绝不升级为强制中止。
 _CTRL_C_WAITING_AGAIN = (
-    "\n[Ctrl+C] Already waiting for the current step to finish; the run will stop "
-    "at the next safe boundary. Force-killing is not supported.\n"
+    "Already waiting for the current step to finish; the run will stop at the next "
+    "safe boundary. Force-killing is not supported."
 )
 
 
@@ -67,11 +67,14 @@ class CancellationService:
         token: CancellationToken | None = None,
         *,
         notify: Callable[[str], None] | None = None,
+        log: Callable[[str], None] | None = None,
     ) -> None:
         self._token = token or CancellationToken()
-        #: ``notify`` 在信号处理器内执行，必须立即返回且不得抛异常。
-        #: 测试可注入列表收集器；生产默认直接写 stderr。
+        #: ``notify`` 与 ``log`` 都在信号处理器内执行，必须立即返回且不得
+        #: 抛异常。``notify`` 默认写 stderr；``log`` 是额外的日志落点，
+        #: CLI 传入 ``LoggingRun.log_signal``，它直接写文件、不获取 logging 锁。
         self._notify = notify or _write_to_stderr
+        self._log = log
 
     @property
     def token(self) -> CancellationToken:
@@ -92,7 +95,10 @@ class CancellationService:
             already_waiting = self._token.is_cancelled
             self._token.cancel(CTRL_C_REASON)
             # 先置标志再提示：即使提示写入失败，取消语义也已经生效。
-            self._notify(_CTRL_C_WAITING_AGAIN if already_waiting else _CTRL_C_WAITING)
+            message = _CTRL_C_WAITING_AGAIN if already_waiting else _CTRL_C_WAITING
+            self._notify(message)
+            if self._log is not None:
+                self._log(message)
 
         previous = signal.getsignal(signal.SIGINT)
         signal.signal(signal.SIGINT, _handle_sigint)
@@ -110,13 +116,14 @@ def _write_to_stderr(message: str) -> None:
     没有 ``fileno`` 的流（测试或调用方替换了 ``sys.stderr``）才退回
     ``print``。
     """
+    notice = f"\n[Ctrl+C] {message}\n"
     try:
         fd = sys.stderr.fileno()
     except (AttributeError, OSError, ValueError):
-        print(message, file=sys.stderr, end="", flush=True)
+        print(notice, file=sys.stderr, end="", flush=True)
         return
     try:
-        os.write(fd, message.encode("utf-8", "replace"))
+        os.write(fd, notice.encode("utf-8", "replace"))
     except OSError:
         # 控制台已关闭等情况下，信号处理器不能抛异常中断主流程。
         return

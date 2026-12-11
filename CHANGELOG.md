@@ -1,5 +1,64 @@
 # CHANGELOG
 
+## v2.15 — 2026-12-11
+
+主题：移除两个安全例外的 CLI 临时开关。
+
+### 变更（破坏性）
+
+- 删除主 CLI 的 `--allow-arm-model` 与 `--allow-preflight-co0`。两项能力
+  仍然保留，但只能通过配置文件显式开启：
+  `[common] allow_arm_models = ...` 与 `[common] preflight_co0 = true`。
+  安全例外必须落在可审计的配置文件里，而不是一次性的命令行历史。
+- 诊断脚本自己的同名参数不受影响：
+  `scripts/hardware_smoke.py --allow-arm-model`、
+  `scripts/hardware_end_io_upgrade.py` / `hardware_servo_full_upgrade.py`
+  的 `--allow-preflight-co0` 保留。
+- 文档与测试同步：删除两个 CLI 开关的行为测试，新增“旧开关被 argparse
+  拒绝（退出码 2）”测试；更新 `CONFIGURATION.md`、`UPGRADE_FLOW.md`、
+  `PROJECT_MAP.md`、`README.md`、`AGENTS.md`、`HARDWARE_TESTS.md`。
+
+### 兼容性
+
+- 旧命令 `--allow-arm-model` / `--allow-preflight-co0` 现在以退出码 `2`
+  失败（argparse 未知参数），不会静默忽略。
+- 配置文件方式与 `run_upgrade()` API 契约不变；退出码语义不变。
+
+### 验证
+
+```text
+ruff / ruff format / mypy                     通过
+pytest（全量，1170 项）                       通过
+```
+
+## v2.14 — 2026-12-11
+
+主题：Ctrl+C 提示进入日志，并记录批次终止原因。
+
+### 变更
+
+- Ctrl+C 的即时提示除 stderr 外，同步以 WARNING 追加到 `upgrade.log`。
+  写入使用独立文件描述符（open/write/close），不经过 logging handler，
+  避免信号正好打断日志写入时死锁，也不长期持有 fd 影响日志轮转。
+- 批次结束时新增 `batch.cancelled` 记录：明确写出升级由操作员按 Ctrl+C
+  （或调用方取消）主动终止，以及已处理/未启动设备数；这是日志的最后一条。
+- `CancellationCheck` 协议增加 `reason`，供最终终止记录使用。
+- `LoggingRun` 新增 `log_signal()`；CLI 通过
+  `CancellationService(log=run.log_signal)` 接线。
+
+### 兼容性
+
+- 取消语义、安全边界与退出码不变；新增的只是日志记录与控制台提示。
+- 自定义 `CancellationCheck` 实现需要补 `reason` 属性。
+
+### 验证
+
+```text
+pytest（全量，1171 项）                       通过
+ruff / ruff format / mypy                     通过
+手工验证 upgrade.log 含 [Ctrl+C] WARNING 行   通过
+```
+
 ## v2.13 — 2026-12-11
 
 主题：作为 Python SDK 使用。

@@ -87,7 +87,9 @@ raise SystemExit(int(exit_code_for_batch(result)))
   需要接管输出时传入 `reporter=`（实现 `ProgressReporter` 协议），或传
   `NULL_PROGRESS_REPORTER` 静默运行。
 - 取消由宿主令牌驱动；工具只在模块边界、重启前等安全边界停止。CLI 可用
-  `CancellationService(token).install_sigint_handler()` 获得 Ctrl+C 即时提示。
+  `CancellationService(token).install_sigint_handler()` 获得 Ctrl+C 即时提示；
+  若还要把提示写进宿主日志，传入 `log=` 一个不取锁的追加函数，
+  `logging_run(...).log_signal` 就是 SDK 提供的实现。
 - 导入 `xarm_upgrader` 不会修改宿主的解释器全局设置，也不会自动安装信号
   处理器或配置全局日志。
 - 完整可运行示例见 [`examples/library_usage.py`](examples/library_usage.py)。
@@ -103,7 +105,7 @@ python scripts/read_device_versions.py --ip 192.168.1.76 --json
 
 脚本只调用只读接口：不使能、不运动、不写参数、不调用 `clean_error()`、不改驱动、不重启控制器。每项独立捕获异常，单项失败不影响其余项；全部成功退出码 `0`，任一项失败 `1`，参数或依赖错误 `2`。
 
-控制器未使能或处于急停 IO 错误时，生产预检默认会因 servo/end_io 版本不可读而阻断。确需在未使能状态预检时，可显式开启受控 CO0：配置 `common.preflight_co0 = true`，或 CLI 加 `--allow-preflight-co0`。该路径只切换 CO0 可逆数字输出，读取身份/版本后恢复原值，**不使能、不运动**；默认关闭，详见 [配置规范](docs/CONFIGURATION.md) 与 [升级流程 §9](docs/UPGRADE_FLOW.md)。
+控制器未使能或处于急停 IO 错误时，生产预检默认会因 servo/end_io 版本不可读而阻断。确需在未使能状态预检时，可在配置文件中显式设置 `common.preflight_co0 = true`；CLI 不提供临时开关。该路径只切换 CO0 可逆数字输出，读取身份/版本后恢复原值，**不使能、不运动**；默认关闭，详见 [配置规范](docs/CONFIGURATION.md) 与 [升级流程 §9](docs/UPGRADE_FLOW.md)。
 
 ## 文档索引
 

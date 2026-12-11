@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
-from xarm_upgrader.application.cancellation_service import CancellationToken
+from xarm_upgrader.application.cancellation_service import (
+    CTRL_C_REASON,
+    CancellationToken,
+)
 from xarm_upgrader.application.failure_policy import FailurePhase, is_cancellation
 from xarm_upgrader.application.models import BatchRequest
 from xarm_upgrader.application.ports import DeviceFactory
@@ -178,6 +181,20 @@ class BatchManager:
                 ),
             )
         )
+        if cancelled:
+            # 最终审计记录：明确写出升级由 Ctrl+C/调用方终止，以及还有多少
+            # 设备没有启动。放在 batch.finish 之后，日志的最后一条即为终止原因。
+            self._reporter.for_device("-").emit(
+                ProgressEvent(
+                    name="batch.cancelled",
+                    level="warning",
+                    detail=_cancellation_summary(token, len(devices), total),
+                    fields=(
+                        ("processed", str(len(devices))),
+                        ("not_started", str(total - len(devices))),
+                    ),
+                )
+            )
         return batch
 
 
@@ -215,6 +232,20 @@ def _log_device_result(
             detail=result.message,
             fields=(("failed_modules", ", ".join(failed_items)),),
         )
+    )
+
+
+def _cancellation_summary(token: CancellationCheck, processed: int, total: int) -> str:
+    """生成最终取消记录：谁终止、处理到哪、还剩多少未启动。"""
+    if token.reason == CTRL_C_REASON:
+        cause = "the operator pressing Ctrl+C"
+    elif token.reason:
+        cause = f"cancellation requested by the caller ({token.reason})"
+    else:
+        cause = "cancellation requested by the caller"
+    return (
+        f"upgrade terminated by {cause}; {processed}/{total} device(s) processed, "
+        f"{total - processed} not started"
     )
 
 

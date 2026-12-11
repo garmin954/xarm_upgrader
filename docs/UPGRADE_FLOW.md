@@ -50,6 +50,10 @@ PENDING
 - **按下 Ctrl+C 立即向 stderr 打印等待提示**：当前步骤会继续完成，工具在
   下一个安全边界停止；远端烧写和 Boot/Ymodem 不会被客户端中断。
 - 重复按键只重复提示“仍在等待下一个安全边界”，不升级为强制中止。
+- 即时提示同时以 WARNING 追加到 `upgrade.log`；写入使用独立文件描述符，
+  不经过 logging handler，避免信号正好打断日志写入时死锁。
+- 批次结束时再写一条 `batch.cancelled`：明确说明升级由 Ctrl+C（或调用方）
+  主动终止，以及已处理设备数与未启动设备数。
 - 在安全步骤边界检查取消标志。
 - 普通查询/上传可在定义好的安全边界取消。
 - MCU Boot/Ymodem 传输过程中，不得直接杀死串口进程；必须先按硬件协议定义的安全收尾或超时恢复流程处理。
@@ -117,7 +121,7 @@ Servo/End IO 未启用时不会调用 `get_servo_version` / `get_tgpio_version`�
 
 **2026-12-07 H11 已通过生产 `run_upgrade()` 端到端验证**：Studio `2.8.2 → 2.8.0` 安装后只重启一次，重启后首次读版本失败，`VerificationService` 自动置高 CO0 并重试，六类版本全部符合计划；CO0 恢复 0、电机断使能、批次 `SUCCESS`。详见 `docs/HARDWARE_TESTS.md §3.36`。
 
-**预检 CO0 是显式受控能力，默认关闭。** 若升级前 servo/end_io 就已不可读（例如控制器 `error_code=2`、未使能），默认 `build_plan()` 仍会阻断，需操作员先释放急停/使能后断使能。显式配置 `common.preflight_co0 = true`（或 CLI `--allow-preflight-co0`）后，生产预检会：读架构 → 置高 CO0 → 读身份并校验 SN/机型/控制器/架构 → 拉低再拉高 CO0 → 轮询版本 → 恢复 CO0 → 解析唯一包。该开关只写可逆 CO0 数字输出，不调用 `motion_enable`、`set_mode`、`set_state` 或运动接口；恢复失败则预检失败，不进入模块写阶段。计划 `warnings` 会记录该例外。2026-12-07 H44 真机已验证生产预检路径（`docs/HARDWARE_TESTS.md §3.38`）。
+**预检 CO0 是显式受控能力，默认关闭。** 若升级前 servo/end_io 就已不可读（例如控制器 `error_code=2`、未使能），默认 `build_plan()` 仍会阻断，需操作员先释放急停/使能后断使能。显式配置 `common.preflight_co0 = true` 后，生产预检会：读架构 → 置高 CO0 → 读身份并校验 SN/机型/控制器/架构 → 拉低再拉高 CO0 → 轮询版本 → 恢复 CO0 → 解析唯一包。该开关只写可逆 CO0 数字输出，不调用 `motion_enable`、`set_mode`、`set_state` 或运动接口；恢复失败则预检失败，不进入模块写阶段。计划 `warnings` 会记录该例外。2026-12-07 H44 真机已验证生产预检路径（`docs/HARDWARE_TESTS.md §3.38`）。
 
 这是对 `AGENTS.md` 第 2 条的显式受控例外：真机要求 CO0 在身份读取前就为高，才能在身份读取后重开版本窗口；预检仍在同一流程内完成全部身份、版本和包校验后才允许模块写操作。未显式开启时，生产预检不写 CO0。
 

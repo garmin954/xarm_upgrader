@@ -34,8 +34,8 @@ def test_token_starts_uncancelled_and_raises_after_cancel() -> None:
 
 def test_sigint_prints_immediately_and_only_sets_the_flag() -> None:
     """第一次按键立即打印等待说明，但仍然只设置标志。"""
-    messages: list[str] = []
-    service = CancellationService(notify=messages.append)
+    notices: list[str] = []
+    service = CancellationService(notify=notices.append)
     previous = signal.getsignal(signal.SIGINT)
 
     with service.install_sigint_handler() as token:
@@ -45,26 +45,40 @@ def test_sigint_prints_immediately_and_only_sets_the_flag() -> None:
         assert signal.getsignal(signal.SIGINT) is not previous
 
     assert signal.getsignal(signal.SIGINT) is previous
-    assert len(messages) == 1
-    assert "Ctrl+C" in messages[0]
-    assert "current step" in messages[0]
-    assert "next safe boundary" in messages[0]
-    assert "not interrupted" in messages[0]
+    assert len(notices) == 1
+    assert "Cancellation requested" in notices[0]
+    assert "current step" in notices[0]
+    assert "next safe boundary" in notices[0]
+    assert "not interrupted" in notices[0]
+
+
+def test_sigint_notice_is_sent_to_the_log_sink_too() -> None:
+    """同一条提示既写控制台，也交给日志落点。"""
+    notices: list[str] = []
+    logged: list[str] = []
+    service = CancellationService(notify=notices.append, log=logged.append)
+
+    with service.install_sigint_handler() as token:
+        signal.raise_signal(signal.SIGINT)
+        assert token.is_cancelled is True
+
+    assert logged == notices
+    assert "next safe boundary" in logged[0]
 
 
 def test_second_sigint_reports_that_it_is_already_waiting() -> None:
     """重复按键只提示仍在等待，不升级为强制中止。"""
-    messages: list[str] = []
-    service = CancellationService(notify=messages.append)
+    notices: list[str] = []
+    service = CancellationService(notify=notices.append)
 
     with service.install_sigint_handler() as token:
         signal.raise_signal(signal.SIGINT)
         signal.raise_signal(signal.SIGINT)
         assert token.is_cancelled is True
 
-    assert len(messages) == 2
-    assert "Already waiting" in messages[1]
-    assert "Force-killing is not supported" in messages[1]
+    assert len(notices) == 2
+    assert "Already waiting" in notices[1]
+    assert "Force-killing is not supported" in notices[1]
 
 
 def test_default_notice_goes_to_stderr(

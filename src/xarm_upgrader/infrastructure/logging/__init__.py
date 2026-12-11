@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import logging
+import os
 import sys
+from contextlib import suppress
+from datetime import datetime
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
@@ -133,6 +136,7 @@ class LoggingRun:
     __slots__ = (
         "_closed",
         "_handlers",
+        "_log_path",
         "_logger",
         "_paramiko_level",
         "_previous_level",
@@ -144,11 +148,13 @@ class LoggingRun:
         logger: logging.Logger,
         handlers: tuple[logging.Handler, ...],
         *,
+        log_path: Path,
         previous_level: int,
         paramiko_level: int,
     ) -> None:
         self._logger = logger
         self._handlers = handlers
+        self._log_path = log_path
         self._previous_level = previous_level
         self._paramiko_level = paramiko_level
         self._closed = False
@@ -161,6 +167,27 @@ class LoggingRun:
     @property
     def reporter(self) -> LoggingProgressReporter:
         return self._reporter
+
+    def log_signal(self, message: str) -> None:
+        """在信号处理器内把一条 WARNING 追加到日志文件。
+
+        SIGINT 可能正好打断一次日志写入；若在处理器里走 ``logging``，会再次
+        申请同一个 handler 锁而死锁。这里用独立的文件描述符追加，打开、
+        写入、关闭都很短，不长期持有 fd，因此不会阻止日志轮转。
+        处理器不能抛异常，所有文件错误都静默忽略。
+        """
+        line = (
+            f"[{datetime.now().strftime(LOG_DATE_FORMAT)}] [WARNING] [-] [-] [Ctrl+C] {message}\n"
+        )
+        try:
+            fd = os.open(self._log_path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
+        except OSError:
+            return
+        with suppress(OSError):
+            try:
+                os.write(fd, line.encode("utf-8", "replace"))
+            finally:
+                os.close(fd)
 
     def __enter__(self) -> LoggingRun:
         return self
@@ -194,10 +221,11 @@ def logging_run(
     修改 ``propagate``。句柄关闭时只移除自己附加的 handler。日志目录初始化
     失败仍抛 ``ResourceValidationError``。
     """
+    log_path = log_dir / LOG_FILENAME
     try:
         log_dir.mkdir(parents=True, exist_ok=True)
         file_handler = RotatingFileHandler(
-            log_dir / LOG_FILENAME,
+            log_path,
             maxBytes=10 * 1024 * 1024,
             backupCount=5,
             encoding="utf-8",
@@ -223,6 +251,7 @@ def logging_run(
     run = LoggingRun(
         logger,
         tuple(handlers),
+        log_path=log_path,
         previous_level=logger.level,
         paramiko_level=paramiko_logger.level,
     )

@@ -121,6 +121,10 @@ def _render_batch_finish(event: ProgressEvent) -> str:
     )
 
 
+def _render_batch_cancelled(event: ProgressEvent) -> str:
+    return event.detail or "batch cancelled by the operator"
+
+
 def _render_device_start(event: ProgressEvent) -> str:
     return f"device {_position(event)}: connecting and building the plan"
 
@@ -278,6 +282,7 @@ def _render_generic(event: ProgressEvent) -> str:
 _RENDERERS: dict[str, Callable[[ProgressEvent], str]] = {
     "batch.start": _render_batch_start,
     "batch.finish": _render_batch_finish,
+    "batch.cancelled": _render_batch_cancelled,
     "device.start": _render_device_start,
     "device.not_started": _render_device_not_started,
     "device.close_failed": _render_device_close_failed,

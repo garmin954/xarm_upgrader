@@ -7,8 +7,6 @@ from pathlib import Path
 import pytest
 
 from xarm_upgrader.cli import main
-from xarm_upgrader.domain.enums.device import ArmModel
-from xarm_upgrader.domain.models.results import BatchResult
 
 
 def test_help_exits_zero(capsys: pytest.CaptureFixture[str]) -> None:
@@ -102,51 +100,18 @@ def test_check_does_not_duplicate_resource_warnings(
     assert output.count("servo candidates") == 1
 
 
-def test_allow_arm_model_merges_into_config(
+@pytest.mark.parametrize(
+    "removed_flag",
+    ["--allow-arm-model", "--allow-preflight-co0"],
+)
+def test_removed_override_flags_are_rejected(
+    removed_flag: str,
     config_file: Path,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    captured: dict[str, object] = {}
-
-    def fake_run_upgrade(**kwargs: object) -> BatchResult:
-        captured.update(kwargs)
-        return BatchResult(devices=(), cancelled=False)
-
-    monkeypatch.setattr("xarm_upgrader.cli.run_upgrade", fake_run_upgrade)
-    (config_file.parent / "log").mkdir(exist_ok=True)
-
-    code = main(
-        [
-            "--config",
-            str(config_file),
-            "--ip",
-            "192.168.1.76",
-            "--allow-arm-model",
-            "XI1305",
-        ]
-    )
-
-    assert code == 0
-    config = captured["config"]
-    assert config.common.allow_arm_models == frozenset({ArmModel.XI1305})  # type: ignore[attr-defined]
-
-
-def test_invalid_allow_arm_model_returns_2(
-    config_file: Path,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    code = main(
-        [
-            "--check",
-            "--config",
-            str(config_file),
-            "--allow-arm-model",
-            "XI9999",
-        ]
-    )
-
-    assert code == 2
-    assert "CONFIGURATION_INVALID" in capsys.readouterr().err
+    """安全例外只能通过配置文件开启，CLI 不再接受临时开关。"""
+    with pytest.raises(SystemExit) as caught:
+        main(["--config", str(config_file), removed_flag])
+    assert caught.value.code == 2
 
 
 def test_run_reports_the_batch_result_and_exit_code(
@@ -176,34 +141,6 @@ def test_run_reports_the_batch_result_and_exit_code(
     assert "1/1 device(s) successful" in output
     assert "192.168.1.101: SUCCESS" in output
     assert (config_file.parent / "log" / "upgrade.log").exists()
-
-
-def test_allow_preflight_co0_flag_enables_the_controlled_assist(
-    config_file: Path,
-    resource_tree: Path,
-    capsys: pytest.CaptureFixture[str],
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    del resource_tree, capsys
-    from xarm_upgrader.domain.enums.states import DeviceState
-    from xarm_upgrader.domain.models.results import BatchResult, DeviceUpgradeResult
-
-    seen: list[bool] = []
-
-    class Manager:
-        def run(self, request, *, cancellation=None):
-            del cancellation
-            seen.append(request.config.common.preflight_co0)
-            return BatchResult(
-                devices=(DeviceUpgradeResult(ip="192.168.1.101", state=DeviceState.SUCCESS),)
-            )
-
-    monkeypatch.setattr(
-        "xarm_upgrader.api.build_batch_manager",
-        lambda factory=None, **_: Manager(),
-    )
-    assert main(["--config", str(config_file), "--allow-preflight-co0"]) == 0
-    assert seen == [True]
 
 
 def test_run_returns_one_when_a_device_failed(
@@ -345,3 +282,7 @@ def test_ctrl_c_sets_the_token_instead_of_killing_the_run(
     # 按下 Ctrl+C 时立即提示；不能等下一个日志事件才让操作员看到。
     assert "Ctrl+C" in captured.err
     assert "next safe boundary" in captured.err
+    # 同一条提示也必须进入日志文件，供事后审计。
+    log_text = (config_file.parent / "log" / "upgrade.log").read_text(encoding="utf-8")
+    assert "[Ctrl+C] Cancellation requested" in log_text
+    assert "next safe boundary" in log_text

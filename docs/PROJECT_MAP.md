@@ -362,7 +362,7 @@ flowchart TD
 
 这是 `AGENTS.md` 第 2 条的**显式受控例外**：
 
-- 只在 `common.preflight_co0=true` 或 CLI `--allow-preflight-co0` 时启用；
+- 只在配置文件显式设置 `common.preflight_co0=true` 时启用；
 - 只写可逆数字输出 CO0，不调用 `motion_enable`/`set_mode`/`set_state`；
 - 身份、版本、包校验仍然全部完成；恢复失败即阻断；
 - 默认关闭，未开启时预检保持只读。
@@ -403,6 +403,7 @@ flowchart TD
 ```mermaid
 flowchart LR
     SIG["Ctrl+C"] --> NOTICE["立即向 stderr 打印：<br/>等待当前步骤完成<br/>下一个安全边界停止"]
+    SIG --> LOG["立即追加 upgrade.log<br/>独立 fd，不取 logging 锁"]
     SIG --> TOKEN["CancellationService<br/>设置取消标志"]
     TOKEN --> B1["批次循环入口"]
     TOKEN --> B2["模块边界"]
@@ -416,11 +417,15 @@ flowchart LR
 
     B5["Boot / Ymodem 传输中"] --> N1["不得强杀远端串口进程"]
     B5 --> N2["等待协议安全边界或超时恢复"]
+
+    TOKEN --> FINAL["批次结束：batch.cancelled<br/>WARNING 记录 Ctrl+C 主动终止<br/>已处理 / 未启动设备数"]
 ```
 
 取消不是设备故障：
 
-- 第一次按键立即打印等待提示；重复按键只重复提示，不强制中止；
+- 第一次按键立即打印等待提示，并同步追加到 `upgrade.log`；
+- 重复按键只重复提示，不强制中止；
+- 批次结束写一条 `batch.cancelled`，作为日志中的最终终止记录；
 - 已完成的模块不回滚；
 - 不执行控制器整机重启；
 - 当前设备记 `STOPPED`，不启动后续 IP；

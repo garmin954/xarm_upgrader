@@ -215,7 +215,9 @@ UPGRADE_ORDER = (
 - 日志 handler 的生命周期由 `logging_run()` 返回的 `LoggingRun` 句柄持有：
   只附加/移除本次运行的 handler，不替换其它 handler，也不修改
   `propagate`。CLI 把句柄的 reporter 传给 `run_upgrade()`；库调用方也可
-  通过 `reporter=` 注入自己的实现。
+  通过 `reporter=` 注入自己的实现。Ctrl+C 的即时提示走
+  `LoggingRun.log_signal()`：直接追加日志文件、不获取 logging 锁；批次
+  结束由 `BatchManager` 记录 `batch.cancelled` 作为最终终止审计。
 - CLI/API 不得绕过 `UpgradeOrchestrator` 直接调用某个升级器。
 
 ## 7. 设备端锁与互斥

@@ -152,7 +152,7 @@ Studio 中断使能、保持 state 0，不要按急停（急停 state 4 会让
 | H37 | [ ] | 连错 IP / 身份不一致 | `BLOCKED`，零写操作 |
 | H38 | [ ] | 烧写报成功但版本未变 | 复检 `FAILED`，不报告成功 |
 | H43 | [x] | CO0 置高 + 复检 | `scripts/hardware_co0_enable_probe.py`、`VerificationService` CO0 路径；2026-12-07 真机：置高 CO0 后 servo `5.0.19` ×6 与 end_io `3.1.7` 均可读，无需使能；生产 `VerificationService` 首次读取失败后自动置高 CO0、重试成功并恢复 CO0=0（§3.35） |
-| H44 | [x] | 受控生产预检 CO0 | `common.preflight_co0`、`--allow-preflight-co0`、`scripts/hardware_preflight_co0.py`；2026-12-07 真机：显式开启后生产 `build_plan()` 在 `error_code=2`、未使能状态下读取 servo/end_io 并生成完整计划，CO0 恢复 0（§3.38） |
+| H44 | [x] | 受控生产预检 CO0 | `common.preflight_co0`、`scripts/hardware_preflight_co0.py`（CLI 临时开关 `--allow-preflight-co0` 已于 v2.15 移除）；2026-12-07 真机：显式开启后生产 `build_plan()` 在 `error_code=2`、未使能状态下读取 servo/end_io 并生成完整计划，CO0 恢复 0（§3.38） |
 
 ---
 
@@ -1537,8 +1537,8 @@ CO0-only 复测（2026-12-07，未调用 `motion_enable`，通过）：
 - 因此 H11 测试台通过 `run_upgrade(factory=...)` 注入
   `Co0TogglingSession`：生产预检仍完成架构、SN、机型、控制器、版本和
   包校验，但测试台在身份读取后切换 CO0，并在窗口内重试版本读取。
-- **测试台注入是当时的验证方式。** 生产现已提供显式受控的
-  `common.preflight_co0` / `--allow-preflight-co0`（H44，§3.38），
+- **测试台注入是当时的验证方式。** 生产现已提供显式受控的配置项
+  `common.preflight_co0`（H44，§3.38；CLI 临时开关已于 v2.15 移除），
   默认关闭；未开启时生产预检仍不会自动置高 CO0，servo/end_io 不可读
   仍会阻断。2026-12-07 已用该开关完整复跑 `run_upgrade()` 与恢复
   （H45，§3.39）。
@@ -1614,8 +1614,8 @@ CO0-only 复测（2026-12-07，未调用 `motion_enable`，通过）：
 
 实现（生产默认路径，显式开关）：
 
-- `CommonConfig.preflight_co0` 默认 `false`；配置文件
-  `common.preflight_co0 = true` 或 CLI `--allow-preflight-co0` 才启用；
+- `CommonConfig.preflight_co0` 默认 `false`；只有配置文件
+  `common.preflight_co0 = true` 才启用（CLI 临时开关已于 v2.15 移除）；
 - `PreflightService.build_plan()` 在该开关开启时：
   1. 连接并读架构；
   2. 置高 CO0（可逆数字输出）；
@@ -1666,7 +1666,8 @@ CO0 恢复 0、无锁/上传/安装/烧写/重启/使能/运动。全部满足�
 设备：192.168.1.76 / XI1305 + DG1000 / aarch64 / 6 轴
 执行项：H45 生产 preflight_co0 全链路
 升级配置：configs/.h44_preflight_co0.ini（preflight_co0 = true）
-恢复配置：configs/.h11_restore_config.ini + --allow-preflight-co0
+恢复配置：configs/.h11_restore_config.ini（当时用 CLI 开关 --allow-preflight-co0；
+          该开关已于 v2.15 移除，现需在配置中设 preflight_co0 = true）
 原始输出：log/h11_prod_co0_upgrade_20261207.out
           log/h11_prod_co0_restore_20261207.out
 ```
@@ -1694,10 +1695,12 @@ CO0 恢复 0、无锁/上传/安装/烧写/重启/使能/运动。全部满足�
   CO0 恢复 0；
 - 批次 `SUCCESS`，`1/1`，总耗时 195.6s，退出码 `0`。
 
-恢复运行（生产 CLI + CLI 开关）：
+恢复运行（生产 CLI；历史记录使用当时的 CLI 开关）：
 
-- 命令：`python upgrade.py --ip 192.168.1.76
+- 命令（历史）：`python upgrade.py --ip 192.168.1.76
   --config configs/.h11_restore_config.ini --allow-preflight-co0`；
+  `--allow-preflight-co0` 已于 v2.15 移除，现在等效做法是在该配置文件中
+  设置 `common.preflight_co0 = true`；
 - 生产预检同样通过 CO0 读取 servo/end_io；计划 studio
   `2.8.0 → 2.8.2` 为唯一 `READY`；
 - Studio 安装耗时 56.3s；**只重启一次**：`17:07:25` 下发，
@@ -2189,12 +2192,14 @@ python scripts/hardware_pwr_recovery.py \
 allow_arm_models = XI1305
 ```
 
-或 CLI：
+诊断脚本仍保留自己的同名参数：
 
 ```bash
-xarm-upgrader --config <配置> --allow-arm-model XI1305
 python scripts/hardware_smoke.py --ip 192.168.1.76 --plan --allow-arm-model XI1305
 ```
+
+主 CLI 的 `--allow-arm-model` 已于 v2.15 移除；生产路径只能通过配置文件
+`allow_arm_models` 开启。
 
 范围与边界：
 

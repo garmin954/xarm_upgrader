@@ -47,7 +47,8 @@ Safe/PWR 至少一项、且升级后的生效版本次版本不一致时，设�
 allow_arm_models = XF1305
 ```
 
-也可以使用 CLI `--allow-arm-model XF1305`（语法示例；当前三种机型已正式支持）。
+该例外只能通过配置文件开启；CLI 不提供临时开关，避免安全例外只存在于
+一次性命令历史里。
 
 - 只放宽 `ensure_upgrade_supported()` 的**机型**门禁；
 - SN 格式/代际、SN→轴数交叉校验、控制器 SN/型号、架构、六类版本、包唯一
@@ -74,7 +75,7 @@ servo/end_io 版本会返回 code 10。显式开启以下配置后，生产预�
 preflight_co0 = true
 ```
 
-CLI 也可用 `--allow-preflight-co0` 开启。该开关：
+该能力只能通过配置文件开启；CLI 不提供临时开关。该开关：
 
 - **默认关闭**；不做自动探测、不做隐式开启；
 - 只写 CO0 这一个可逆数字输出，不调用 `motion_enable`、`set_mode`、
