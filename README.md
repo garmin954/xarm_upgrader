@@ -38,6 +38,60 @@ python upgrade.py --ip-file ips.txt
 
 真实固件/Studio/驱动包放在 `packages/`，生产烧写工具归档放在 `tools/`；两者不纳入版本库（体积大且为厂商制品），请按 [配置规范](docs/CONFIGURATION.md) 在本地放置；`--check` 会报告缺失路径。
 
+## 作为 Python SDK 使用
+
+安装到宿主项目（真实设备操作需要 `device` 额外依赖）：
+
+```bash
+python -m pip install "/path/to/xarm-batch-upgrader[device]"
+```
+
+最小调用：
+
+```python
+import logging
+
+from xarm_upgrader import run_upgrade
+from xarm_upgrader.application.cancellation_service import CancellationToken
+from xarm_upgrader.config.loader import load_config
+from xarm_upgrader.domain.exceptions import UpgradeAbort
+from xarm_upgrader.exit_codes import exit_code_for_batch, exit_code_for_error
+
+logging.basicConfig(level=logging.INFO)
+
+config = load_config("upgrade_config.ini")
+token = CancellationToken()  # 宿主的取消入口调用 token.cancel("...")
+
+
+try:
+    result = run_upgrade(
+        ips=["192.168.1.101"],
+        config=config,
+        cancellation=token,
+    )
+except UpgradeAbort as exc:
+    # 批次开始前的配置/资源错误；单台设备的失败记录在 result 里，不抛异常。
+    raise SystemExit(int(exit_code_for_error(exc)))
+
+for device in result.devices:
+    print(device.ip, device.state.value, device.error_code)
+raise SystemExit(int(exit_code_for_batch(result)))
+```
+
+要点：
+
+- `run_upgrade()` 是唯一入口；单台设备的失败不会抛异常，而是记录在
+  `result.devices[*].state` / `error_code`。只有批次开始前的配置、本地资源、
+  参数类错误会抛 `UpgradeAbort`。
+- 进度默认写入包 logger `xarm_upgrader`，宿主用标准 `logging` 配置即可接收；
+  需要接管输出时传入 `reporter=`（实现 `ProgressReporter` 协议），或传
+  `NULL_PROGRESS_REPORTER` 静默运行。
+- 取消由宿主令牌驱动；工具只在模块边界、重启前等安全边界停止。CLI 可用
+  `CancellationService(token).install_sigint_handler()` 获得 Ctrl+C 即时提示。
+- 导入 `xarm_upgrader` 不会修改宿主的解释器全局设置，也不会自动安装信号
+  处理器或配置全局日志。
+- 完整可运行示例见 [`examples/library_usage.py`](examples/library_usage.py)。
+
 ## 只读诊断
 
 升级前可用诊断脚本读取一台控制器的身份与版本，用于核对 SDK 返回结构：

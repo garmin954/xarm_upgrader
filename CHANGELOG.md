@@ -1,5 +1,32 @@
 # CHANGELOG
 
+## v2.13 — 2026-12-11
+
+主题：作为 Python SDK 使用。
+
+### 变更
+
+- 导入 `xarm_upgrader` 不再设置 `sys.dont_write_bytecode`；该进程级副作用
+  只保留在 `upgrade.py` 与 `python -m xarm_upgrader` 的入口，避免宿主项目
+  导入 SDK 后被意外关闭字节码缓存。
+- 新增 `examples/library_usage.py`：演示安装方式、加载配置、`--check`、
+  `run_upgrade()`、宿主取消令牌、Ctrl+C 处理器、结果检查与退出码映射。
+- README 增加“作为 Python SDK 使用”小节。
+
+### 兼容性
+
+- `run_upgrade()`、`BatchResult`、`UpgradeAbort` 与退出码契约不变。
+- 唯一行为变化：导入包不再修改解释器全局设置；工具自身 CLI 入口仍禁止
+  在源码树写字节码。
+
+### 验证
+
+```text
+ruff check examples/library_usage.py          通过
+mypy examples/library_usage.py                通过
+pytest（全量，1169 项）                       通过
+```
+
 ## v2.12 — 2026-12-11
 
 主题：Ctrl+C 即时反馈。

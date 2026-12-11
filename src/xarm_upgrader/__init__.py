@@ -1,11 +1,11 @@
-"""Public package exports."""
+"""Public package exports.
 
-import sys
+作为 SDK 被其它项目导入时，本包不得修改解释器全局设置。禁止写字节码的
+逻辑只放在源码树入口 ``upgrade.py`` / ``python -m xarm_upgrader``，不放在
+包初始化里。
+"""
 
-# 本项目是本地工具：导入包后禁止继续写字节码，避免源码树出现大量 __pycache__。
-sys.dont_write_bytecode = True
-
-from xarm_upgrader._version import __version__  # noqa: E402
-from xarm_upgrader.api import run_upgrade  # noqa: E402
+from xarm_upgrader._version import __version__
+from xarm_upgrader.api import run_upgrade
 
 __all__ = ["__version__", "run_upgrade"]
