@@ -1,5 +1,38 @@
 # CHANGELOG
 
+## v2.10 — 2026-12-11
+
+主题：hardware 脚本的 probe 记录、错误映射、会话关闭与 boot_id 读取收敛到单一 module。
+
+### 变更
+
+- 新增 `probes/runner.py`：`Step` / `run_step` / `skipped_step` /
+  `error_details` / `close_session` / `read_boot_id` / `ForwardingSession`。
+- 20 个诊断脚本删除各自的 `Step`、`_error`、`_close_session`、
+  `_read_boot_id`、`_step` 副本，改为从 `probes.runner` 导入；只保留
+  报告结构、退出码与探测流程。
+- 只覆盖个别方法的会话包装改为继承 `ForwardingSession`，不再重复
+  `__init__` 与 `__getattr__`。
+- 关闭失败的 `close` 步骤统一为 `required=False`；
+  `hardware_post_reboot_verify` 保留成功关闭步骤 `required=False` 的原语义。
+
+### 兼容性
+
+- 诊断脚本 JSON 的 step 形状统一为
+  `name / ok / required / skipped / duration_s / detail / error`。原先缺少
+  这些键的脚本会新增键（纯增量）；退出码判定不变。
+- `run_step` 比部分脚本原来的 `_step` 多记录 `duration_s`；`serialize`
+  抛异常时返回 `SERIALIZATION_ERROR` 步骤，而不是向上抛出。
+
+### 验证
+
+```text
+ruff check src tests           通过
+ruff check scripts             仅 2 处既有 E501
+mypy src                       通过
+pytest                         通过（1184 项）
+```
+
 ## v2.09 — 2026-12-11
 
 主题：版本读取的范围与严格策略收敛到单一 module。

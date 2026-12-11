@@ -36,7 +36,6 @@ import argparse
 import contextlib
 import sys
 from dataclasses import replace
-from typing import Any
 
 from xarm_upgrader.api import run_upgrade
 from xarm_upgrader.application.models import BatchRequest
@@ -53,9 +52,10 @@ from xarm_upgrader.domain.models.version import Version
 from xarm_upgrader.domain.ports import DeviceSession
 from xarm_upgrader.exit_codes import ExitCode
 from xarm_upgrader.infrastructure.logging import logging_run
+from xarm_upgrader.probes.runner import ForwardingSession
 
 
-class AssumedVersionSession:
+class AssumedVersionSession(ForwardingSession):
     """把版本读取替换为操作员给定值的会话代理；其余操作全部委托。"""
 
     def __init__(
@@ -66,14 +66,11 @@ class AssumedVersionSession:
         current_version: Version,
         assume_motors_disabled: bool,
     ) -> None:
-        self._inner = inner
+        super().__init__(inner)
         self._module = module
         self._current_version = current_version
         self._assume_motors_disabled = assume_motors_disabled
         self._identity: DeviceInfo | None = None
-
-    def __getattr__(self, name: str) -> Any:
-        return getattr(self._inner, name)
 
     def read_identity(self) -> DeviceInfo:
         """缓存身份，供假设版本构造逐轴 servo 版本。"""

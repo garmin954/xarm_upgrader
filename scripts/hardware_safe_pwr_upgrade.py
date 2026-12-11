@@ -44,7 +44,7 @@ import argparse
 import json
 import sys
 from collections.abc import Callable
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from typing import Any, Protocol
 
 from xarm_upgrader.api import run_upgrade
@@ -70,6 +70,9 @@ from xarm_upgrader.domain.models.upgrade import UpgradeItem, UpgradePlan
 from xarm_upgrader.domain.models.version import Version
 from xarm_upgrader.domain.ports import DeviceSession
 from xarm_upgrader.exit_codes import ExitCode, exit_code_for_batch, exit_code_for_error
+from xarm_upgrader.probes.runner import Step
+from xarm_upgrader.probes.runner import close_session as _close_session
+from xarm_upgrader.probes.runner import error_details as _error
 from xarm_upgrader.upgrades.drivers.pwr.upgrader import PWR_BOARD_ID
 from xarm_upgrader.upgrades.drivers.safe.upgrader import SAFE_BOARD_ID
 
@@ -105,26 +108,6 @@ class PlanBuilder(Protocol):
 
 #: 生产 ``run_upgrade()`` 的可注入替身；关键字参数与生产签名保持一致。
 Runner = Callable[..., BatchResult]
-
-
-@dataclass(frozen=True, slots=True)
-class Step:
-    """一个联调步骤的结果；``required=False`` 的失败不影响退出码。"""
-
-    name: str
-    ok: bool
-    required: bool = True
-    detail: Any = None
-    error: dict[str, str] | None = None
-
-    def as_dict(self) -> dict[str, Any]:
-        return {
-            "name": self.name,
-            "ok": self.ok,
-            "required": self.required,
-            "detail": self.detail,
-            "error": self.error,
-        }
 
 
 def item_only_config(config: AppConfig, item: UpgradeItemType) -> AppConfig:
@@ -299,16 +282,6 @@ def _open_session(
         steps.append(_failed("open", exc))
         codes.append(int(ExitCode.FAILURE))
     return None
-
-
-def _close_session(session: DeviceSession, steps: list[Step]) -> None:
-    """关闭会话；关闭失败只记录，不影响已完成的结果。"""
-    try:
-        session.close()
-    except Exception as exc:  # 诊断脚本：关闭异常不掩盖读取结果
-        steps.append(Step("close", False, required=False, error=_error(exc)))
-    else:
-        steps.append(Step("close", True))
 
 
 def _preview(
@@ -621,13 +594,6 @@ def _version_text(version: Version | None) -> str | None:
 
 def _failed(name: str, exc: BaseException) -> Step:
     return Step(name, False, error=_error(exc))
-
-
-def _error(exc: BaseException) -> dict[str, str]:
-    """把异常转成稳定的机器可读错误。"""
-    code = getattr(exc, "code", None)
-    value = getattr(code, "value", type(exc).__name__)
-    return {"code": str(value), "message": str(exc)}
 
 
 def _print_human(report: dict[str, Any]) -> None:

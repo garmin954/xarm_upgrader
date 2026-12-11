@@ -19,6 +19,7 @@ from xarm_upgrader.domain.enums.device import Architecture
 from xarm_upgrader.domain.exceptions import ConnectionError as DeviceConnectionError
 from xarm_upgrader.domain.exceptions import DeviceReadError, RemoteCommandError
 from xarm_upgrader.domain.models.commands import RemoteCommandResult
+from xarm_upgrader.probes.runner import BOOT_ID_COMMAND
 
 _SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "hardware_reboot_wait_interrupt.py"
 
@@ -90,7 +91,7 @@ class FakeSession:
     ) -> RemoteCommandResult:
         del timeout_s
         self.commands.append((command, sudo))
-        if command == h28.BOOT_ID_COMMAND:
+        if command == BOOT_ID_COMMAND:
             return RemoteCommandResult(exit_status=0, stdout=self.boot_id + "\n", stderr="")
         if "journalctl" in command:
             lines = "\n".join(f" 0 {boot_id} Wed 2026-12-07" for boot_id in self.boot_ids)

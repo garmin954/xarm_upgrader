@@ -53,6 +53,7 @@ from xarm_upgrader.domain.models.device import DeviceVersions
 from xarm_upgrader.domain.models.upgrade import UpgradeContext
 from xarm_upgrader.domain.models.version import Version
 from xarm_upgrader.exit_codes import ExitCode
+from xarm_upgrader.probes.runner import error_details as _error
 from xarm_upgrader.upgrades.drivers.flash_tool import BoardRequest, ControllerFlashTool
 from xarm_upgrader.upgrades.drivers.safe.upgrader import SAFE_BOARD_ID
 from xarm_upgrader.upgrades.package_validation import PackageValidator
@@ -92,12 +93,6 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--preview-only", action="store_true", help="只读预览，不烧写、不重启")
     parser.add_argument("--json", action="store_true", help="以 JSON 输出")
     return parser
-
-
-def _error(exc: BaseException) -> dict[str, str]:
-    code = getattr(exc, "code", None)
-    value = getattr(code, "value", type(exc).__name__)
-    return {"code": str(value), "message": str(exc)}
 
 
 def _report(

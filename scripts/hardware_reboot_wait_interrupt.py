@@ -41,19 +41,22 @@ import re
 import sys
 import time
 from collections.abc import Callable
-from dataclasses import asdict, dataclass, is_dataclass
+from dataclasses import asdict, is_dataclass
 from typing import Any
 
 from xarm_upgrader.application.reboot_service import RebootService
 from xarm_upgrader.config.loader import DEFAULT_CONFIG_PATH, load_config
 from xarm_upgrader.config.models import AppConfig
 from xarm_upgrader.devices.device_factory import XArmControllerFactory
-from xarm_upgrader.devices.xarm_controller.session import BOOT_ID_COMMAND
 from xarm_upgrader.domain.enums.device import Architecture
 from xarm_upgrader.domain.exceptions import ConnectionError as DeviceConnectionError
 from xarm_upgrader.domain.exceptions import DeviceReadError, UpgradeError
 from xarm_upgrader.exit_codes import ExitCode
 from xarm_upgrader.infrastructure.network.reconnect import tcp_port_open
+from xarm_upgrader.probes.runner import ForwardingSession, Step
+from xarm_upgrader.probes.runner import error_details as _error
+from xarm_upgrader.probes.runner import read_boot_id as _read_boot_id
+from xarm_upgrader.probes.runner import run_step as _step
 
 DEFAULT_IP = "192.168.1.76"
 #: 重启命令发出后多久注入客户端网络中断。
@@ -83,25 +86,7 @@ AUTH_LOG_REBOOT_COUNT_COMMAND = (
 _BOOT_ID_RE = re.compile(r"^[0-9a-f]{32}$")
 
 
-@dataclass(frozen=True, slots=True)
-class Step:
-    """一项探针检查的结果。"""
-
-    name: str
-    ok: bool
-    detail: Any = None
-    error: dict[str, str] | None = None
-
-    def as_dict(self) -> dict[str, Any]:
-        return {
-            "name": self.name,
-            "ok": self.ok,
-            "detail": self.detail,
-            "error": self.error,
-        }
-
-
-class RebootWaitInterruptingSession:
+class RebootWaitInterruptingSession(ForwardingSession):
     """包装真实会话；重启后等待阶段注入客户端网络中断。
 
     ``reboot()`` 原样转发，保证设备收到真实的 ``sudo reboot``；只有
@@ -116,14 +101,11 @@ class RebootWaitInterruptingSession:
         drop_after_s: float = INJECTED_DROP_AFTER_S,
         sleep: Callable[[float], None] = time.sleep,
     ) -> None:
-        self._inner = inner
+        super().__init__(inner)
         self._drop_after_s = drop_after_s
         self._sleep = sleep
         self.reboot_calls = 0
         self.wait_calls: list[float] = []
-
-    def __getattr__(self, name: str) -> Any:
-        return getattr(self._inner, name)
 
     def reboot(self) -> None:
         """只计数并转发；真实重启异常照常向上抛。"""
@@ -206,33 +188,11 @@ def evaluate_result(
     return checks
 
 
-def _step(name: str, action: Callable[[], Any]) -> Step:
-    try:
-        return Step(name, True, detail=action())
-    except Exception as exc:
-        return Step(name, False, error=_error(exc))
-
-
-def _error(exc: BaseException) -> dict[str, str]:
-    code = getattr(exc, "code", None)
-    value = getattr(code, "value", type(exc).__name__)
-    return {"code": str(value), "message": str(exc)}
-
-
 def _serialize(value: Any) -> Any:
     """把 DeviceInfo 等 dataclass 转成可 JSON 序列化的结构。"""
     if is_dataclass(value) and not isinstance(value, type):
         return asdict(value)
     return value
-
-
-def _read_boot_id(session: Any, timeout_s: float) -> str | None:
-    """读取内核 ``boot_id``；失败返回 ``None``。"""
-    result = session.execute_command(BOOT_ID_COMMAND, timeout_s=timeout_s)
-    if not result.succeeded:
-        return None
-    value = result.stdout.strip()
-    return value or None
 
 
 def _list_boot_ids(session: Any, timeout_s: float) -> list[str] | None:

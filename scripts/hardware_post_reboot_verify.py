@@ -57,7 +57,6 @@ import json
 import sys
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
 from typing import Any, Protocol
 
 from xarm_upgrader.api import run_upgrade
@@ -83,6 +82,9 @@ from xarm_upgrader.domain.models.version import Version
 from xarm_upgrader.domain.ports import DeviceSession
 from xarm_upgrader.exit_codes import ExitCode, exit_code_for_batch, exit_code_for_error
 from xarm_upgrader.infrastructure.logging import logging_run
+from xarm_upgrader.probes.runner import ForwardingSession, Step
+from xarm_upgrader.probes.runner import close_session as _close_session
+from xarm_upgrader.probes.runner import read_boot_id as _read_boot_id
 
 #: 测试台便利默认值；实际连接后仍执行完整身份、机型与包校验。
 DEFAULT_IP = "192.168.1.76"
@@ -95,7 +97,6 @@ CO_INDEX = 0
 CO_FUNCTION_GENERAL_OUTPUT = 0
 CO_READBACK_TIMEOUT_S = 10.0
 CO_READBACK_POLL_S = 0.5
-BOOT_ID_COMMAND = "cat /proc/sys/kernel/random/boot_id"
 
 
 class PlanBuilder(Protocol):
@@ -127,26 +128,6 @@ class Runner(Protocol):
         cancellation: CancellationCheck | None = None,
         factory: DeviceFactory | None = None,
     ) -> BatchResult: ...
-
-
-@dataclass(frozen=True, slots=True)
-class Step:
-    """一个联调步骤的结果；``required`` 决定是否影响退出码。"""
-
-    name: str
-    ok: bool
-    required: bool = True
-    detail: Any = None
-    error: dict[str, str] | None = None
-
-    def as_dict(self) -> dict[str, Any]:
-        return {
-            "name": self.name,
-            "ok": self.ok,
-            "required": self.required,
-            "detail": self.detail,
-            "error": self.error,
-        }
 
 
 class XArmCo0Controller:
@@ -321,7 +302,7 @@ class XArmCo0Controller:
         return self._api
 
 
-class Co0TogglingSession:
+class Co0TogglingSession(ForwardingSession):
     """在身份读取后重新打开 CO0 读版本窗口的会话包装。
 
     真机结论：CO0 由 0 变 1 后约 1 秒内 servo 状态为 0、版本可读；读取
@@ -341,16 +322,13 @@ class Co0TogglingSession:
         clock: Callable[[], float] = time.monotonic,
         sleep: Callable[[float], None] = time.sleep,
     ) -> None:
-        self._inner = inner
+        super().__init__(inner)
         self._toggle = toggle
         self._window_timeout_s = window_timeout_s
         self._poll_s = poll_s
         self._clock = clock
         self._sleep = sleep
         self._window_deadline: float | None = None
-
-    def __getattr__(self, name: str) -> Any:
-        return getattr(self._inner, name)
 
     def read_identity(self) -> DeviceInfo:
         device = self._inner.read_identity()
@@ -720,7 +698,7 @@ def _build_plan(
         codes.append(int(ExitCode.FAILURE))
         return None, []
     finally:
-        _close_session(session, steps)
+        _close_session(session, steps, required_on_success=False)
 
     problems = _plan_problems(plan, config)
     steps.append(
@@ -823,7 +801,7 @@ def _post_observe(
         )
         return {"boot_id": boot_id, "motor_states": motor_states}
     finally:
-        _close_session(session, steps)
+        _close_session(session, steps, required_on_success=False)
 
 
 def _observe_co0(
@@ -1073,14 +1051,6 @@ def _validate_motors(states: tuple[bool, ...] | None) -> list[str]:
     return []
 
 
-def _read_boot_id(session: DeviceSession, timeout_s: float) -> str | None:
-    result = session.execute_command(BOOT_ID_COMMAND, timeout_s=timeout_s)
-    if not result.succeeded:
-        return None
-    value = result.stdout.strip()
-    return value or None
-
-
 def _open_session(
     factory: DeviceFactory,
     ip: str,
@@ -1099,15 +1069,6 @@ def _open_session(
     return None
 
 
-def _close_session(session: DeviceSession, steps: list[Step]) -> None:
-    try:
-        session.close()
-    except Exception as exc:
-        steps.append(Step("close", False, required=False, error=_error(exc)))
-    else:
-        steps.append(Step("close", True, required=False))
-
-
 def _failed(name: str, exc: BaseException) -> Step:
     code = getattr(exc, "code", None)
     return Step(
@@ -1118,10 +1079,6 @@ def _failed(name: str, exc: BaseException) -> Step:
             "message": str(exc),
         },
     )
-
-
-def _error(exc: BaseException) -> dict[str, str]:
-    return {"code": type(exc).__name__, "message": str(exc)}
 
 
 def _identity_dict(device: DeviceInfo) -> dict[str, Any]:

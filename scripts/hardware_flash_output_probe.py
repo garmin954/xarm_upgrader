@@ -38,7 +38,6 @@ import argparse
 import json
 import shlex
 import sys
-from dataclasses import dataclass
 from typing import Any
 
 from xarm_upgrader.config.loader import DEFAULT_CONFIG_PATH, load_config
@@ -49,6 +48,8 @@ from xarm_upgrader.domain.exceptions import UpgradeError
 from xarm_upgrader.domain.models.commands import RemoteCommandResult
 from xarm_upgrader.exit_codes import ExitCode
 from xarm_upgrader.infrastructure.logging.redaction import redact_text
+from xarm_upgrader.probes.runner import Step
+from xarm_upgrader.probes.runner import error_details as _error
 from xarm_upgrader.upgrades.drivers.flash_tool import (
     REMOTE_FLASH_SCRIPT,
     REMOTE_TOOL_DIR,
@@ -58,24 +59,6 @@ from xarm_upgrader.upgrades.drivers.flash_tool import (
 
 #: 缺省测试台；与其它 H 项脚本一致。
 DEFAULT_IP = "192.168.1.76"
-
-
-@dataclass(frozen=True, slots=True)
-class Step:
-    """一项探针检查的结果。"""
-
-    name: str
-    ok: bool
-    detail: Any = None
-    error: dict[str, str] | None = None
-
-    def as_dict(self) -> dict[str, Any]:
-        return {
-            "name": self.name,
-            "ok": self.ok,
-            "detail": self.detail,
-            "error": self.error,
-        }
 
 
 def build_probe_command(axis_count: int) -> str:
@@ -248,13 +231,6 @@ def _identity_dict(identity: Any) -> dict[str, Any]:
 def _enum_value(value: Any) -> Any:
     """枚举取 ``value``，其余原样返回。"""
     return getattr(value, "value", value)
-
-
-def _error(exc: BaseException) -> dict[str, str]:
-    """把异常转成稳定的机器可读错误。"""
-    code = getattr(exc, "code", None)
-    value = getattr(code, "value", type(exc).__name__)
-    return {"code": str(value), "message": str(exc)}
 
 
 def _report(

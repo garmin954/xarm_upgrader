@@ -29,7 +29,6 @@ import argparse
 import json
 import sys
 import tempfile
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -45,6 +44,8 @@ from xarm_upgrader.domain.models.packages import Package
 from xarm_upgrader.domain.models.upgrade import UpgradeContext
 from xarm_upgrader.domain.models.version import Version
 from xarm_upgrader.exit_codes import ExitCode
+from xarm_upgrader.probes.runner import ForwardingSession, Step
+from xarm_upgrader.probes.runner import error_details as _error
 from xarm_upgrader.upgrades.drivers.flash_tool import (
     BoardRequest,
     ControllerFlashTool,
@@ -58,35 +59,14 @@ OUT_OF_SCOPE_BOARD_IDS = (8, 12)
 IN_SCOPE_BOARD_ID = 1
 
 
-@dataclass(frozen=True, slots=True)
-class Step:
-    """一项探针检查的结果。"""
-
-    name: str
-    ok: bool
-    detail: Any = None
-    error: dict[str, str] | None = None
-
-    def as_dict(self) -> dict[str, Any]:
-        return {
-            "name": self.name,
-            "ok": self.ok,
-            "detail": self.detail,
-            "error": self.error,
-        }
-
-
-class NoIoSession:
+class NoIoSession(ForwardingSession):
     """阻断所有远端 I/O；用于证明拒绝发生在任何命令/上传之前。"""
 
     def __init__(self, inner: Any) -> None:
-        self._inner = inner
+        super().__init__(inner)
         self.commands: list[str] = []
         self.uploads: list[tuple[str, str]] = []
         self.motor_reads = 0
-
-    def __getattr__(self, name: str) -> Any:
-        return getattr(self._inner, name)
 
     def execute_command(
         self,
@@ -292,12 +272,6 @@ def _identity_dict(identity: DeviceInfo) -> dict[str, Any]:
 
 def _enum_value(value: Any) -> Any:
     return getattr(value, "value", value)
-
-
-def _error(exc: BaseException) -> dict[str, str]:
-    code = getattr(exc, "code", None)
-    value = getattr(code, "value", type(exc).__name__)
-    return {"code": str(value), "message": str(exc)}
 
 
 def _report(

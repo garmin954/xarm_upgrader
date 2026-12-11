@@ -36,7 +36,6 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -52,6 +51,9 @@ from xarm_upgrader.domain.models.packages import Package
 from xarm_upgrader.domain.models.upgrade import UpgradeContext
 from xarm_upgrader.domain.models.version import Version
 from xarm_upgrader.exit_codes import ExitCode
+from xarm_upgrader.probes.runner import ForwardingSession, Step
+from xarm_upgrader.probes.runner import error_details as _error
+from xarm_upgrader.probes.runner import run_step as _step
 from xarm_upgrader.upgrades.firmware import installer as installer_module
 from xarm_upgrader.upgrades.firmware.installer import FirmwareInstaller
 
@@ -68,25 +70,7 @@ PRODUCTION_LOG_PATH = "/home/uf/install_firmware.log"
 LOCK_PATH = "/run/xarm_upgrade.lock"
 
 
-@dataclass(frozen=True, slots=True)
-class Step:
-    """一项探针检查的结果。"""
-
-    name: str
-    ok: bool
-    detail: Any = None
-    error: dict[str, str] | None = None
-
-    def as_dict(self) -> dict[str, Any]:
-        return {
-            "name": self.name,
-            "ok": self.ok,
-            "detail": self.detail,
-            "error": self.error,
-        }
-
-
-class RecordingSession:
+class RecordingSession(ForwardingSession):
     """转发设备会话，记录安装器实际执行的上传与命令。
 
     只允许安装器的清理命令；即使 ENOSPC 没有按预期发生，也绝不允许
@@ -94,13 +78,10 @@ class RecordingSession:
     """
 
     def __init__(self, inner: Any) -> None:
-        self._inner = inner
+        super().__init__(inner)
         self.commands: list[str] = []
         self.uploads: list[str] = []
         self.blocked: list[str] = []
-
-    def __getattr__(self, name: str) -> Any:
-        return getattr(self._inner, name)
 
     def execute_command(
         self,
@@ -170,19 +151,6 @@ def evaluate_result(
     }
     checks["succeeded"] = all(checks.values())
     return checks
-
-
-def _step(name: str, action: Any) -> Step:
-    try:
-        return Step(name, True, detail=action())
-    except Exception as exc:
-        return Step(name, False, error=_error(exc))
-
-
-def _error(exc: BaseException) -> dict[str, str]:
-    code = getattr(exc, "code", None)
-    value = getattr(code, "value", type(exc).__name__)
-    return {"code": str(value), "message": str(exc)}
 
 
 def _run(session: Any, command: str, timeout_s: float, *, sudo: bool = False) -> Any:

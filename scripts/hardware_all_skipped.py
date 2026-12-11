@@ -79,15 +79,18 @@ from xarm_upgrader.domain.models.upgrade import UpgradeItem, UpgradePlan
 from xarm_upgrader.domain.models.version import Version
 from xarm_upgrader.domain.ports import DeviceSession
 from xarm_upgrader.exit_codes import ExitCode, exit_code_for_error
+from xarm_upgrader.probes.runner import Step
+from xarm_upgrader.probes.runner import close_session as _close_session
+from xarm_upgrader.probes.runner import error_details as _error
+from xarm_upgrader.probes.runner import read_boot_id as _read_boot_id
 from xarm_upgrader.upgrades.registry import create_upgraders
 
 #: H12 测试台的便利默认值；实际连接后仍会执行完整身份与升级门禁。
 DEFAULT_H12_IP = "192.168.1.76"
 DEFAULT_H12_CONFIG_PATH = "configs/.h12_config.ini"
 
-#: 设备锁与内核启动标识；两者都不修改，只读取。
+#: 设备锁；只读取，不修改。
 LOCK_PATH = DEFAULT_LOCK_PATH
-BOOT_ID_COMMAND = "cat /proc/sys/kernel/random/boot_id"
 
 
 class _MutableGuard:
@@ -110,26 +113,6 @@ class BatchOutcome:
 
     batch: BatchResult
     guard: GuardRecord
-
-
-@dataclass(frozen=True, slots=True)
-class Step:
-    """一个联调步骤的结果；``required=False`` 的失败不影响退出码。"""
-
-    name: str
-    ok: bool
-    required: bool = True
-    detail: Any = None
-    error: dict[str, str] | None = None
-
-    def as_dict(self) -> dict[str, Any]:
-        return {
-            "name": self.name,
-            "ok": self.ok,
-            "required": self.required,
-            "detail": self.detail,
-            "error": self.error,
-        }
 
 
 class ReadOnlySession:
@@ -324,16 +307,6 @@ def _open_session(
     return None
 
 
-def _close_session(session: DeviceSession, steps: list[Step]) -> None:
-    """关闭会话；关闭失败只记录，不影响已完成的结果。"""
-    try:
-        session.close()
-    except Exception as exc:  # 诊断脚本：关闭异常不掩盖读取结果
-        steps.append(Step("close", False, required=False, error=_error(exc)))
-    else:
-        steps.append(Step("close", True))
-
-
 def _preview(
     session: DeviceSession,
     ip: str,
@@ -416,15 +389,6 @@ def _capture_environment_in_new_session(
         return _capture_environment(session, config, steps, codes, label="after")
     finally:
         _close_session(session, steps)
-
-
-def _read_boot_id(session: DeviceSession, timeout_s: float) -> str | None:
-    """读取内核 ``boot_id``；失败返回 ``None``。"""
-    result = session.execute_command(BOOT_ID_COMMAND, timeout_s=timeout_s)
-    if not result.succeeded:
-        return None
-    value = result.stdout.strip()
-    return value or None
 
 
 def _lock_present(session: DeviceSession, timeout_s: float) -> bool | None:
@@ -849,13 +813,6 @@ def _version_text(version: Version | None) -> str | None:
 
 def _failed(name: str, exc: BaseException) -> Step:
     return Step(name, False, error=_error(exc))
-
-
-def _error(exc: BaseException) -> dict[str, str]:
-    """把异常转成稳定的机器可读错误。"""
-    code = getattr(exc, "code", None)
-    value = getattr(code, "value", type(exc).__name__)
-    return {"code": str(value), "message": str(exc)}
 
 
 def _print_human(report: dict[str, Any]) -> None:

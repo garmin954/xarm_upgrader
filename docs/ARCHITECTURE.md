@@ -162,6 +162,10 @@ UPGRADE_ORDER = (
   复检模式下把任何 warning 升级为 `DeviceReadError`。会话的
   `read_versions()` / `read_strict_versions()` 只是两个委托，不再各自实现
   严格判定；同一读取失败不会因入口不同而映射成不同错误码。
+- 实机诊断脚本共用 `probes/runner.py`：`Step` / `run_step` /
+  `close_session` / `read_boot_id` 只维护一份，脚本保留自己的报告结构、
+  退出码与探测流程。需要只覆盖个别方法的会话包装继承
+  `ForwardingSession`，不再重复转发样板代码。
 - Infrastructure 实现接口，不决定业务升级顺序。
 - 进度日志通过 `application/progress.py` 的 `ProgressReporter` 端口注入：
   Application / Device / Upgrade 层只调用 `for_device(ip, module)`，不直接

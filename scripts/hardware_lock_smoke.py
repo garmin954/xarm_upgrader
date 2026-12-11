@@ -52,6 +52,8 @@ from xarm_upgrader.devices.lock import (
     parse_lock,
 )
 from xarm_upgrader.domain.exceptions import DeviceBusyError, UpgradeError
+from xarm_upgrader.probes.runner import Step
+from xarm_upgrader.probes.runner import error_details as _error
 
 #: 伪造 STALE 时使用的 PID；真实设备上不会存在这个进程。
 _DEAD_PID = 999_999
@@ -87,24 +89,6 @@ class SessionLike(Protocol):
         *,
         timeout_s: float,
     ) -> None: ...
-
-
-@dataclass(frozen=True, slots=True)
-class Step:
-    """一项锁检查的结果。"""
-
-    name: str
-    ok: bool
-    detail: str | None = None
-    error: dict[str, str] | None = None
-
-    def as_dict(self) -> dict[str, Any]:
-        return {
-            "name": self.name,
-            "ok": self.ok,
-            "detail": self.detail,
-            "error": self.error,
-        }
 
 
 @dataclass(frozen=True, slots=True)
@@ -509,13 +493,6 @@ def exit_code(report: dict[str, Any]) -> int:
         if error is not None and error["code"] in {"ModuleNotFoundError", "ImportError"}:
             return 2
     return 0 if all(step["ok"] for step in report["steps"]) else 1
-
-
-def _error(exc: BaseException) -> dict[str, str]:
-    """把异常转成稳定的机器可读错误。"""
-    code = getattr(exc, "code", None)
-    value = getattr(code, "value", type(exc).__name__)
-    return {"code": str(value), "message": str(exc)}
 
 
 def _default_is_pid_alive(pid: int) -> bool:

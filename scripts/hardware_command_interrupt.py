@@ -35,7 +35,6 @@ import json
 import sys
 import threading
 import time
-from dataclasses import dataclass
 from typing import Any
 
 from xarm_upgrader.config.loader import DEFAULT_CONFIG_PATH, load_config
@@ -46,6 +45,9 @@ from xarm_upgrader.domain.enums.errors import ErrorCode
 from xarm_upgrader.domain.exceptions import RemoteCommandError, UpgradeError
 from xarm_upgrader.exit_codes import ExitCode
 from xarm_upgrader.infrastructure.ssh.paramiko_transport import ParamikoSshTransport
+from xarm_upgrader.probes.runner import Step
+from xarm_upgrader.probes.runner import error_details as _error
+from xarm_upgrader.probes.runner import run_step as _step
 
 DEFAULT_IP = "192.168.1.76"
 #: 无输出、长于两个用例超时的命令；关闭通道后残留进程自行退出。
@@ -54,24 +56,6 @@ PROBE_COMMAND = "sleep 30"
 TIMEOUT_CASE_S = 1.0
 DROP_CASE_TIMEOUT_S = 5.0
 DROP_AFTER_S = 0.5
-
-
-@dataclass(frozen=True, slots=True)
-class Step:
-    """一项探针检查的结果。"""
-
-    name: str
-    ok: bool
-    detail: Any = None
-    error: dict[str, str] | None = None
-
-    def as_dict(self) -> dict[str, Any]:
-        return {
-            "name": self.name,
-            "ok": self.ok,
-            "detail": self.detail,
-            "error": self.error,
-        }
 
 
 class CommandInterruptingTransport:
@@ -285,19 +269,6 @@ def _check_reachable(ip: str, config: AppConfig, factory: Any) -> dict[str, Any]
         except Exception as exc:
             outcome["close_error"] = _error(exc)
     return outcome
-
-
-def _step(name: str, action: Any) -> Step:
-    try:
-        return Step(name, True, detail=action())
-    except Exception as exc:
-        return Step(name, False, error=_error(exc))
-
-
-def _error(exc: BaseException) -> dict[str, str]:
-    code = getattr(exc, "code", None)
-    value = getattr(code, "value", type(exc).__name__)
-    return {"code": str(value), "message": str(exc)}
 
 
 def _report(

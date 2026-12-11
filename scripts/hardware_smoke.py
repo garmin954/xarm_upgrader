@@ -24,9 +24,8 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-import time
 from collections.abc import Callable
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from typing import Any, Protocol
 
 from xarm_upgrader.application.models import BatchRequest
@@ -43,6 +42,9 @@ from xarm_upgrader.domain.models.device import DeviceInfo, DeviceVersions
 from xarm_upgrader.domain.models.upgrade import UpgradePlan
 from xarm_upgrader.domain.models.version import Version
 from xarm_upgrader.domain.ports import DeviceSession
+from xarm_upgrader.probes.runner import Step
+from xarm_upgrader.probes.runner import run_step as _run_step
+from xarm_upgrader.probes.runner import skipped_step as _skipped
 
 
 class SessionFactory(Protocol):
@@ -50,30 +52,6 @@ class SessionFactory(Protocol):
 
 
 PlanBuilder = Callable[[DeviceSession, BatchRequest], UpgradePlan]
-
-
-@dataclass(frozen=True, slots=True)
-class Step:
-    """一个联调步骤的结果。``required`` 决定它是否影响退出码。"""
-
-    name: str
-    ok: bool
-    required: bool = True
-    detail: Any = None
-    error: dict[str, str] | None = None
-    duration_s: float = 0.0
-    skipped: bool = False
-
-    def as_dict(self) -> dict[str, Any]:
-        return {
-            "name": self.name,
-            "ok": self.ok,
-            "required": self.required,
-            "skipped": self.skipped,
-            "duration_s": round(self.duration_s, 3),
-            "detail": self.detail,
-            "error": self.error,
-        }
 
 
 def probe(
@@ -181,61 +159,6 @@ def exit_code(report: dict[str, Any], *, require_strict: bool = False) -> int:
 
 def _default_plan_builder(session: DeviceSession, request: BatchRequest) -> UpgradePlan:
     return PreflightService().build_plan(session, request)
-
-
-def _run_step(
-    name: str,
-    action: Callable[[], Any],
-    *,
-    serialize: Callable[[Any], Any] | None = None,
-    required: bool = True,
-) -> Step:
-    started = time.monotonic()
-    try:
-        value = action()
-    except UpgradeError as exc:
-        return Step(
-            name=name,
-            ok=False,
-            required=required,
-            error={"code": exc.code.value, "message": str(exc)},
-            duration_s=time.monotonic() - started,
-        )
-    except Exception as exc:  # 诊断脚本：未知异常也要记录，否则后续步骤全被吞掉
-        return Step(
-            name=name,
-            ok=False,
-            required=required,
-            error={"code": type(exc).__name__, "message": str(exc)},
-            duration_s=time.monotonic() - started,
-        )
-    try:
-        detail = serialize(value) if serialize is not None else value
-    except Exception as exc:  # 序列化失败不能掩盖"读取本身成功"
-        return Step(
-            name=name,
-            ok=False,
-            required=required,
-            error={"code": "SERIALIZATION_ERROR", "message": str(exc)},
-            duration_s=time.monotonic() - started,
-        )
-    return Step(
-        name=name,
-        ok=True,
-        required=required,
-        detail=detail,
-        duration_s=time.monotonic() - started,
-    )
-
-
-def _skipped(name: str, *, reason: str, required: bool = True) -> Step:
-    return Step(
-        name=name,
-        ok=False,
-        required=required,
-        skipped=True,
-        error={"code": "SKIPPED", "message": f"not attempted: {reason}"},
-    )
 
 
 def _report(

@@ -41,7 +41,6 @@ import subprocess
 import sys
 import tarfile
 import tempfile
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
@@ -58,6 +57,7 @@ from xarm_upgrader.domain.exceptions import UpgradeError
 from xarm_upgrader.domain.models.device import DeviceInfo, DeviceVersions
 from xarm_upgrader.domain.models.version import Version
 from xarm_upgrader.exit_codes import ExitCode
+from xarm_upgrader.probes.runner import error_details as _error
 from xarm_upgrader.upgrades.package_validation import PackageValidator
 
 DEFAULT_IP = "192.168.1.76"
@@ -68,24 +68,6 @@ DEFAULT_DEVICE_TYPE = 6
 
 #: 截断后保留的字节数；gzip 头之后必然不可读。
 TRUNCATED_BYTES = 64
-
-
-@dataclass(frozen=True, slots=True)
-class Step:
-    """一项探针检查的结果。"""
-
-    name: str
-    ok: bool
-    detail: Any = None
-    error: dict[str, str] | None = None
-
-    def as_dict(self) -> dict[str, Any]:
-        return {
-            "name": self.name,
-            "ok": self.ok,
-            "detail": self.detail,
-            "error": self.error,
-        }
 
 
 def sha256_of(path: Path) -> str:
@@ -175,12 +157,6 @@ class SpyFactory:
             "connection blocked by the H30 probe",
             stage="probe",
         )
-
-
-def _error(exc: BaseException) -> dict[str, str]:
-    code = getattr(exc, "code", None)
-    value = getattr(code, "value", type(exc).__name__)
-    return {"code": str(value), "message": str(exc)}
 
 
 def local_validation(config: Any) -> dict[str, Any]:
