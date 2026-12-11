@@ -12,9 +12,10 @@ from pathlib import Path
 import pytest
 
 from tests.support import BASE_CONFIG, FIRMWARE_PACKAGE, write_firmware_package
-from xarm_upgrader.api import run_upgrade
+from xarm_upgrader.api import reboot_controllers, run_upgrade
 from xarm_upgrader.application.cancellation_service import CancellationToken
 from xarm_upgrader.application.models import BatchRequest
+from xarm_upgrader.application.reboot_command import RebootCommandResult
 from xarm_upgrader.config.models import AppConfig
 from xarm_upgrader.domain.enums.errors import ErrorCode
 from xarm_upgrader.domain.exceptions import ConfigurationError, ResourceValidationError
@@ -131,6 +132,49 @@ def test_api_forwards_the_injected_factory(
     run_upgrade("192.168.1.50", config=app_config, factory=marker)  # type: ignore[arg-type]
 
     assert manager.factories == [marker]
+
+
+def test_reboot_api_passes_targets_to_the_command(
+    app_config: AppConfig,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """主动重启复用同一套目标解析，但走独立的命令实现。"""
+    recorded: dict[str, object] = {}
+
+    class Command:
+        def __init__(self, factory=None, *, reporter=None):
+            del reporter
+            recorded["factory"] = factory
+
+        def run(self, ips, config, *, cancellation=None):
+            del cancellation
+            recorded["ips"] = ips
+            recorded["config"] = config
+            return RebootCommandResult(devices=())
+
+    monkeypatch.setattr("xarm_upgrader.api.RebootCommand", Command)
+
+    result = reboot_controllers("192.168.1.50", config=app_config)
+
+    assert result.devices == ()
+    assert recorded["ips"] == ("192.168.1.50",)
+    assert recorded["config"] is app_config
+
+
+def test_reboot_api_requires_explicit_targets(app_config: AppConfig) -> None:
+    with pytest.raises(ConfigurationError):
+        reboot_controllers(config=app_config)
+
+
+def test_reboot_api_rejects_an_empty_target_list(
+    app_config: AppConfig,
+    tmp_path: Path,
+) -> None:
+    empty = tmp_path / "empty-ips.txt"
+    empty.write_text("# no addresses\n", encoding="utf-8")
+
+    with pytest.raises(ConfigurationError):
+        reboot_controllers(ip_file=empty, config=app_config)
 
 
 def test_corrupt_package_blocks_the_batch_before_any_device(

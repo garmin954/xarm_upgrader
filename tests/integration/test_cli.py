@@ -114,6 +114,83 @@ def test_removed_override_flags_are_rejected(
     assert caught.value.code == 2
 
 
+def test_reboot_requires_explicit_targets(config_file: Path) -> None:
+    """只写 --reboot 不得隐式重启默认 IP 文件。"""
+    assert main(["--config", str(config_file), "--reboot"]) == 2
+
+
+def test_reboot_and_check_are_mutually_exclusive(config_file: Path) -> None:
+    with pytest.raises(SystemExit) as caught:
+        main(["--config", str(config_file), "--reboot", "--check"])
+    assert caught.value.code == 2
+
+
+def test_reboot_calls_the_api_and_reports_ready(
+    config_file: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from xarm_upgrader.application.reboot_command import (
+        DeviceRebootResult,
+        RebootCommandResult,
+    )
+
+    seen: list[dict[str, object]] = []
+
+    def fake_reboot(**kwargs: object) -> RebootCommandResult:
+        seen.append(kwargs)
+        return RebootCommandResult(
+            devices=(
+                DeviceRebootResult(
+                    ip="192.168.1.101",
+                    attempted=True,
+                    ready=True,
+                    waited_s=12.5,
+                ),
+            )
+        )
+
+    monkeypatch.setattr("xarm_upgrader.cli.reboot_controllers", fake_reboot)
+    code = main(["--config", str(config_file), "--ip", "192.168.1.101", "--reboot"])
+
+    assert code == 0
+    output = capsys.readouterr().out
+    assert "Reboot result: 1/1 controller(s) reachable" in output
+    assert "192.168.1.101: READY (12.5s)" in output
+    assert seen[0]["ips"] == ["192.168.1.101"]
+
+
+def test_reboot_returns_one_when_not_ready(
+    config_file: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from xarm_upgrader.application.reboot_command import (
+        DeviceRebootResult,
+        RebootCommandResult,
+    )
+
+    monkeypatch.setattr(
+        "xarm_upgrader.cli.reboot_controllers",
+        lambda **_: RebootCommandResult(
+            devices=(
+                DeviceRebootResult(
+                    ip="192.168.1.101",
+                    attempted=True,
+                    ready=False,
+                    waited_s=30.0,
+                    message="device did not become reachable",
+                ),
+            )
+        ),
+    )
+
+    assert main(["--config", str(config_file), "--ip", "192.168.1.101", "--reboot"]) == 1
+    output = capsys.readouterr().out
+    assert "192.168.1.101: NOT READY (30.0s)" in output
+    assert "device did not become reachable" in output
+
+
 def test_run_reports_the_batch_result_and_exit_code(
     config_file: Path,
     resource_tree: Path,

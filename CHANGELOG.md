@@ -1,5 +1,36 @@
 # CHANGELOG
 
+## v2.16 — 2026-12-11
+
+主题：新增用户主动重启控制器的 `--reboot` 命令。
+
+### 变更
+
+- 新增 CLI `--reboot`：逐台连接、校验架构/身份/SN/机型/控制器/版本，
+  获取设备锁后下发唯一一次 `sudo reboot`，并在 `reboot_wait_s` 内等待
+  SSH / Studio / SDK 重新可达。
+- `--reboot` 与 `--check` 互斥；必须显式提供 `--ip` 或 `--ip-file`，
+  不会隐式重启默认 IP 文件。
+- 新增 `api.reboot_controllers()` 与 `application/reboot_command.py`；
+  结果模型为 `DeviceRebootResult` / `RebootCommandResult`。单台失败不阻止
+  后续设备；取消按安全边界处理。
+- 不解析或校验升级包：本命令不安装任何内容；除包校验外，其余设备门禁与
+  升级预检一致。
+- CLI 输出逐台 `READY` / `NOT READY` 与等待耗时；退出码：全部可达 `0`，
+  任一失败/未就绪/取消 `1`，参数或配置错误 `2`。
+
+### 兼容性
+
+- 新增 CLI 参数与 API；现有升级路径、配置格式和退出码语义不变。
+- `--reboot` 不读取本地包，因此可在包目录不完整的机器上使用。
+
+### 验证
+
+```text
+ruff / ruff format / mypy                     通过
+pytest（全量，1184 项）                       通过
+```
+
 ## v2.15 — 2026-12-11
 
 主题：移除两个安全例外的 CLI 临时开关。

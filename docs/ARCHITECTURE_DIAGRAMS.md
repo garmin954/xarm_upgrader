@@ -268,6 +268,9 @@ flowchart TD
 
 约束：
 
+- `api.reboot_controllers()` 是主动重启的独立组合入口：
+  `RebootCommand` + `DeviceSnapshotReader` + `RebootService` +
+  `XArmControllerFactory`；不与升级批次共用 `BatchManager`。
 - 实机诊断脚本复用同一份装配，只替换 `factory`（例如包一层只读代理），
   不复制 `PreflightService` / `DeviceUpgradeRunner` 的组合。
 - `reporter` 由组合根选择一个落点后贯穿全部协作者；测试注入收集器或

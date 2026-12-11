@@ -36,11 +36,13 @@ flowchart TB
         BM["BatchManager<br/>逐台串行 / 失败隔离"]
         OR["UpgradeOrchestrator<br/>单设备流程与状态转换"]
         PS["PreflightService<br/>身份 / 版本 / 包校验"]
+        DSR["DeviceSnapshotReader<br/>连接 / 身份 / 版本快照"]
         RUN["DeviceUpgradeRunner<br/>固定顺序执行模块"]
         REB["RebootService<br/>唯一一次整机重启"]
         VER["VerificationService<br/>重启后六类复检"]
         RES["ResultService<br/>设备/批次结果"]
         CAN["CancellationService<br/>Ctrl+C 安全边界"]
+        RC["RebootCommand<br/>用户主动重启"]
     end
 
     subgraph DOMAIN["领域层 Domain（不依赖第三方 I/O）"]
@@ -76,6 +78,9 @@ flowchart TB
     CLI --> CFG
     API --> CFG
     API --> BM
+    API --> RC
+    RC --> DSR
+    RC --> REB
     BM --> OR
     BM --> RES
     BM --> FACTORY
@@ -85,7 +90,9 @@ flowchart TB
     OR --> VER
     OR --> RES
     OR --> CAN
+    PS --> DSR
     PS --> SESSION
+    DSR --> SESSION
     RUN --> UPG
     UPG --> SESSION
     UPG --> SDK

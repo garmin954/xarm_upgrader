@@ -8,14 +8,15 @@ import textwrap
 from collections.abc import Sequence
 
 from xarm_upgrader._version import __version__
-from xarm_upgrader.api import run_upgrade
+from xarm_upgrader.api import reboot_controllers, run_upgrade
 from xarm_upgrader.application.cancellation_service import CancellationService
 from xarm_upgrader.application.preflight_service import PreflightService
+from xarm_upgrader.application.reboot_command import RebootCommandResult
 from xarm_upgrader.config.ips import normalize_ip, parse_ip_file
 from xarm_upgrader.config.loader import DEFAULT_CONFIG_PATH, load_config
 from xarm_upgrader.config.models import AppConfig
 from xarm_upgrader.domain.enums.states import DeviceState, ModuleState
-from xarm_upgrader.domain.exceptions import UpgradeAbort
+from xarm_upgrader.domain.exceptions import ConfigurationError, UpgradeAbort
 from xarm_upgrader.domain.models.results import (
     BatchResult,
     DeviceUpgradeResult,
@@ -48,15 +49,24 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="PATH",
         help=f"configuration file (default: {DEFAULT_CONFIG_PATH})",
     )
-    parser.add_argument(
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
         "--check",
         action="store_true",
         help="validate configuration and local resources without connecting to a device",
     )
+    mode.add_argument(
+        "--reboot",
+        action="store_true",
+        help=(
+            "reboot the controller(s) and wait until they are reachable again; "
+            "requires --ip or --ip-file"
+        ),
+    )
     parser.add_argument(
         "--ip",
         metavar="IP",
-        help="upgrade one controller; overrides --ip-file",
+        help="controller IP to upgrade or reboot; overrides --ip-file",
     )
     parser.add_argument(
         "--ip-file",
@@ -74,6 +84,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         # 机型例外与预检 CO0 只能通过配置文件显式开启，不提供 CLI 临时开关：
         # 安全例外必须落在可审计的配置里，而不是一次性的命令行参数。
         config = load_config(args.config)
+        if args.reboot:
+            return _run_reboot(config, args.ip, args.ip_file)
         if args.check:
             return _run_check(config, args.ip, args.ip_file)
         # handler 的生命周期与本次运行绑定；退出 with 时关闭并移除，
@@ -117,6 +129,66 @@ def _run_check(config: AppConfig, ip: str | None, ip_file: str | None) -> int:
     _print_warnings(warnings)
     print("No device connection was attempted.")
     return int(ExitCode.SUCCESS)
+
+
+def _run_reboot(config: AppConfig, ip: str | None, ip_file: str | None) -> int:
+    """用户主动重启：只做设备校验与唯一一次 reboot，不执行升级。
+
+    要求显式目标，避免只写了 ``--reboot`` 就重启默认 IP 文件里的全部设备。
+    """
+    if ip is None and ip_file is None:
+        raise ConfigurationError(
+            "--reboot requires --ip or --ip-file; refusing to reboot the default "
+            "IP file implicitly",
+            stage="targets",
+        )
+    with logging_run(config.common.log_dir) as run:
+        cancellation = CancellationService(log=run.log_signal)
+        with cancellation.install_sigint_handler() as token:
+            result = reboot_controllers(
+                ips=[ip] if ip is not None else None,
+                ip_file=ip_file,
+                config=config,
+                cancellation=token,
+                reporter=run.reporter,
+            )
+    _print_reboot_result(result)
+    return 0 if result.succeeded else 1
+
+
+def _print_reboot_result(result: RebootCommandResult) -> None:
+    """打印主动重启的逐台结果。"""
+    total = len(result.devices)
+    ready = len(result.ready_devices)
+    separator = "=" * 72
+
+    print(separator)
+    print(f"Reboot result: {ready}/{total} controller(s) reachable")
+    if result.cancelled:
+        print(
+            "  the reboot command was cancelled by the operator; remaining devices were not started"
+        )
+    print(separator)
+
+    if not result.devices:
+        print("\n  no controllers were processed")
+    for device in result.devices:
+        state = "READY" if device.succeeded else "NOT READY"
+        duration = f" ({device.waited_s:.1f}s)" if device.waited_s else ""
+        print(f"  {device.ip}: {state}{duration}")
+        if device.message:
+            print(
+                textwrap.fill(
+                    device.message,
+                    width=88,
+                    initial_indent="    reason: ",
+                    subsequent_indent=" " * 12,
+                )
+            )
+    if result.warnings:
+        print("\nWarnings:")
+        for warning in result.warnings:
+            print(f"  - {warning}")
 
 
 def _check_targets(

@@ -240,6 +240,9 @@ UPGRADE_ORDER = (
 - Studio 备份目录 `/home/uf/.UFACTORY/xarm/software-bak` 只在 `VERIFYING` 通过后清理。
   安装前检测到上一轮遗留的备份时只记 WARNING，不阻断，也不删除或改名；
   成功路径仍由复检后清理统一删除。
+- 用户主动重启是独立命令 `--reboot`：先完成与预检相同的架构/身份/版本校验，
+  再获取设备锁并下发唯一一次 `sudo reboot`，不重试、不自动再来一次；不解析
+  升级包（本命令不安装任何内容）。实现见 `application/reboot_command.py`。
 
 ## 10. 与 xarm_new_product_tool 的关系（v1.1 新增）
 

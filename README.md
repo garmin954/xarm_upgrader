@@ -32,11 +32,34 @@ python -m pip install -e .
 python upgrade.py --check
 python upgrade.py --ip 192.168.1.101
 python upgrade.py --ip-file ips.txt
+python upgrade.py --ip 192.168.1.101 --reboot
 ```
 
 `--ip` 与 `--ip-file` 同时提供时，以 `--ip` 为准。默认 IP 文件为 `ips.txt`。
 
 真实固件/Studio/驱动包放在 `packages/`，生产烧写工具归档放在 `tools/`；两者不纳入版本库（体积大且为厂商制品），请按 [配置规范](docs/CONFIGURATION.md) 在本地放置；`--check` 会报告缺失路径。
+
+## 主动重启控制器
+
+需要让控制器重新启动（例如现场恢复）时，使用独立的 `--reboot` 命令：
+
+```bash
+python upgrade.py --ip 192.168.1.101 --reboot
+python upgrade.py --ip-file ips.txt --reboot
+```
+
+行为：
+
+- 必须显式提供 `--ip` 或 `--ip-file`，不会隐式重启默认 IP 文件；
+- 与升级预检共用设备门禁：连接 → 架构 → 身份/SN/机型/控制器 → 版本；
+  不解析升级包，因为本命令不安装任何内容；
+- 校验通过后获取设备锁，只下发一次 `sudo reboot`，并在 `reboot_wait_s`
+  内等待 SSH / Studio / SDK 重新可达；
+- 单台失败不阻止后续 IP；`--reboot` 与 `--check` 互斥；
+- 退出码：全部重新可达为 `0`，任一失败/未就绪/取消为 `1`，参数或配置
+  错误为 `2`；
+- Ctrl+C 仍只设置取消标志：重启命令下发前会停止；等待恢复期间取消会停止
+  等待，已下发的重启可能已经生效，需要现场确认控制器状态。
 
 ## 作为 Python SDK 使用
 
@@ -92,6 +115,8 @@ raise SystemExit(int(exit_code_for_batch(result)))
   `logging_run(...).log_signal` 就是 SDK 提供的实现。
 - 导入 `xarm_upgrader` 不会修改宿主的解释器全局设置，也不会自动安装信号
   处理器或配置全局日志。
+- 主动重启：`from xarm_upgrader import reboot_controllers`，返回
+  `RebootCommandResult`；门禁、锁与等待语义与 CLI `--reboot` 一致。
 - 完整可运行示例见 [`examples/library_usage.py`](examples/library_usage.py)。
 
 ## 只读诊断

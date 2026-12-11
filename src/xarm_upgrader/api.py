@@ -1,9 +1,7 @@
-"""Public Python API.
+"""对外 Python API。
 
-Library callers receive a structured result and must handle typed
-``UpgradeError`` / ``UpgradeCancelled`` exceptions (both derive from
-``UpgradeAbort``). The API does not configure global logging; the CLI does
-that.
+库调用方拿到结构化结果；错误以 ``UpgradeAbort`` 派生的类型异常抛出。
+本模块不配置全局日志，日志由 CLI 或调用方负责。
 """
 
 from __future__ import annotations
@@ -16,6 +14,7 @@ from xarm_upgrader.application.device_upgrade_runner import DeviceUpgradeRunner
 from xarm_upgrader.application.models import BatchRequest
 from xarm_upgrader.application.ports import DeviceFactory
 from xarm_upgrader.application.preflight_service import PreflightService
+from xarm_upgrader.application.reboot_command import RebootCommand, RebootCommandResult
 from xarm_upgrader.application.reboot_service import RebootService
 from xarm_upgrader.application.result_service import ResultService
 from xarm_upgrader.application.upgrade_orchestrator import UpgradeOrchestrator
@@ -44,38 +43,17 @@ def run_upgrade(
     factory: DeviceFactory | None = None,
     reporter: ProgressReporter | None = None,
 ) -> BatchResult:
-    """Run the configured serial upgrade batch.
+    """串行执行升级批次。
 
-    ``ips`` takes precedence over ``ip_file``. When neither is supplied, the
-    IP file from configuration is used. All configuration and target validation
-    happens before the batch manager is invoked.
-
-    ``cancellation`` is an optional read-only cancel view. Library callers may
-    pass their own token; the CLI installs a SIGINT handler and passes the
-    token here. Cancelling never kills an in-flight remote flash — it is only
-    observed at the safe boundaries defined by the application layer.
-
-    ``factory`` 默认是真实 ``XArmControllerFactory``。它只用于测试台注入
-    会话包装（例如 H11 在预检身份读取后重新打开 CO0 读版本窗口），不改变
-    任何身份、版本、包或写操作门禁。
-
-    ``reporter`` 允许库调用方接管进度日志；缺省使用包 logger。CLI 会传入
-    ``logging_run()`` 句柄的 reporter，使日志 handler 的生命周期与本次运行
-    绑定。
+    - ``ips`` 优先于 ``ip_file``；两者都为空时使用配置里的默认 IP 文件。
+    - 目标解析与本地包预检都在连接设备之前完成。
+    - ``cancellation`` 是只读取消视图，只在应用层安全边界生效，
+      不会中断正在进行的远端烧写。
+    - ``factory`` 仅供测试台替换会话；`
+    - `reporter`` 用于接管进度输出。
     """
     app_config = config or load_config(config_path, project_root=project_root)
-    explicit_ips: Sequence[str] | None = (ips,) if isinstance(ips, str) else ips
-    target_file = (
-        resolve_input_path(app_config.root, ip_file)
-        if ip_file is not None
-        else app_config.common.ip_file
-    )
-    targets = select_target_ips(explicit_ips, target_file)
-    if not targets:
-        raise ConfigurationError(
-            f"no target IP addresses were found in {target_file}",
-            stage="targets",
-        )
+    targets = _resolve_targets(app_config, ips, ip_file)
     request = BatchRequest(ips=targets, config=app_config)
     # 本地预检必须在任何设备连接之前完成：缺包、坏包或包自述版本不一致
     # 不应通过连接设备才发现（docs/CONFIGURATION.md §7）。
@@ -83,16 +61,47 @@ def run_upgrade(
     return build_batch_manager(factory, reporter=reporter).run(request, cancellation=cancellation)
 
 
+def reboot_controllers(
+    ips: Sequence[str] | str | None = None,
+    *,
+    ip_file: str | Path | None = None,
+    config_path: str | Path = DEFAULT_CONFIG_PATH,
+    project_root: str | Path | None = None,
+    config: AppConfig | None = None,
+    cancellation: CancellationCheck | None = None,
+    factory: DeviceFactory | None = None,
+    reporter: ProgressReporter | None = None,
+) -> RebootCommandResult:
+    """逐台重启控制器，并等待其重新可达。
+
+    - 复用升级的架构、身份、SN/机型/控制器和版本校验，但不解析升级包。
+    - 校验通过后获取设备锁，每台只下发一次 ``sudo reboot``，不重试。
+    - ``ips`` 和 ``ip_file`` 必须显式提供，不会隐式重启默认 IP 文件。
+    """
+    if ips is None and ip_file is None:
+        raise ConfigurationError(
+            "reboot_controllers requires explicit ips or ip_file; refusing to "
+            "reboot the default IP file implicitly",
+            stage="targets",
+        )
+    app_config = config or load_config(config_path, project_root=project_root)
+    targets = _resolve_targets(app_config, ips, ip_file)
+    reporter = reporter or LoggingProgressReporter()
+    command = RebootCommand(
+        factory or XArmControllerFactory(reporter=reporter),
+        reporter=reporter,
+    )
+    return command.run(targets, app_config, cancellation=cancellation)
+
+
 def build_batch_manager(
     factory: DeviceFactory | None = None,
     *,
     reporter: ProgressReporter | None = None,
 ) -> BatchManager:
-    """按生产组合装配批次管理器。
+    """按生产依赖装配批次管理器。
 
-    公开为 ``build_batch_manager`` 是为了让实机诊断脚本复用同一份装配，
-    而不是各自复制一份 ``PreflightService`` / ``DeviceUpgradeRunner`` 组合。
-    诊断脚本只会替换 ``factory``（例如包一层只读代理），不改变任何门禁。
+    实机诊断脚本可复用这份装配，只替换 ``factory``，不改变任何安全门禁。
     """
     # 组合根统一选择一个日志落点，再注入所有协作者；Application/Device/
     # Upgrade 层不再各自导入 infrastructure.logging。
@@ -112,3 +121,24 @@ def build_batch_manager(
         results=results,
         reporter=reporter,
     )
+
+
+def _resolve_targets(
+    app_config: AppConfig,
+    ips: Sequence[str] | str | None,
+    ip_file: str | Path | None,
+) -> tuple[str, ...]:
+    """解析显式 IP / IP 文件 / 默认文件，返回串行目标列表。"""
+    explicit_ips: Sequence[str] | None = (ips,) if isinstance(ips, str) else ips
+    target_file = (
+        resolve_input_path(app_config.root, ip_file)
+        if ip_file is not None
+        else app_config.common.ip_file
+    )
+    targets = select_target_ips(explicit_ips, target_file)
+    if not targets:
+        raise ConfigurationError(
+            f"no target IP addresses were found in {target_file}",
+            stage="targets",
+        )
+    return targets

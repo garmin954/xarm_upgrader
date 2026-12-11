@@ -153,6 +153,7 @@ Studio 中断使能、保持 state 0，不要按急停（急停 state 4 会让
 | H38 | [ ] | 烧写报成功但版本未变 | 复检 `FAILED`，不报告成功 |
 | H43 | [x] | CO0 置高 + 复检 | `scripts/hardware_co0_enable_probe.py`、`VerificationService` CO0 路径；2026-12-07 真机：置高 CO0 后 servo `5.0.19` ×6 与 end_io `3.1.7` 均可读，无需使能；生产 `VerificationService` 首次读取失败后自动置高 CO0、重试成功并恢复 CO0=0（§3.35） |
 | H44 | [x] | 受控生产预检 CO0 | `common.preflight_co0`、`scripts/hardware_preflight_co0.py`（CLI 临时开关 `--allow-preflight-co0` 已于 v2.15 移除）；2026-12-07 真机：显式开启后生产 `build_plan()` 在 `error_code=2`、未使能状态下读取 servo/end_io 并生成完整计划，CO0 恢复 0（§3.38） |
+| H46 | [ ] | 用户主动重启 `--reboot` | 校验架构/身份/版本 → 获取设备锁 → 唯一一次 `sudo reboot` → 在 `reboot_wait_s` 内等待 SSH/Studio/SDK 重新可达；单台失败不影响后续 IP；**尚未实机验证** |
 
 ---
 
