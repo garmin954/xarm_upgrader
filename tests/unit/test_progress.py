@@ -12,7 +12,10 @@ from xarm_upgrader.application.progress import (
     TextProgressRenderer,
     render_progress_event,
 )
-from xarm_upgrader.infrastructure.logging import LoggingProgressReporter
+from xarm_upgrader.infrastructure.logging import (
+    LoggingProgressLogger,
+    LoggingProgressReporter,
+)
 
 
 def test_null_reporter_accepts_every_level() -> None:
@@ -146,6 +149,13 @@ def test_default_reporter_delegates_to_the_infrastructure_logger(
         ("device", "192.168.1.76", "servo"),
         ("info", "board %d", (4,)),
     ]
+
+
+def test_default_reporter_uses_the_single_infrastructure_adapter() -> None:
+    """默认 reporter 复用基础设施适配器，Application 不再维护第二份实现。"""
+    logger = DEFAULT_PROGRESS_REPORTER.for_device("192.168.1.76", "servo")
+
+    assert isinstance(logger, LoggingProgressLogger)
 
 
 def test_logging_reporter_adapts_the_device_logger(monkeypatch) -> None:

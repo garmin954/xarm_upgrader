@@ -9,16 +9,18 @@ logging、测试收集器还是直接丢弃，由注入的 ``ProgressReporter`` 
 ``ProgressRenderer`` 决定文本格式。测试可以直接断言字段，而不是英文散文。
 installer 内部的自由文本仍可用 ``info`` / ``warning`` / ``error`` 输出。
 
-``DEFAULT_PROGRESS_REPORTER`` 保持既有输出行为，但基础设施适配器在首次
-使用时才延迟导入，因此导入本模块不会把 Infrastructure 依赖带进来。需要
-独立控制日志落点时，在构造服务时显式传入另一个 ``ProgressReporter``。
+``DEFAULT_PROGRESS_REPORTER`` 保持既有输出行为：它直接复用
+Infrastructure 的 ``LoggingProgressReporter`` / ``LoggingProgressLogger``，
+不维护第二份适配器实现；基础设施只在首次调用 ``for_device`` 时延迟导入，
+因此导入本模块不会把 Infrastructure 依赖带进来。需要独立控制日志落点时，
+在构造服务时显式传入另一个 ``ProgressReporter``。
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Literal, Protocol, cast
+from typing import Literal, Protocol
 
 ProgressLevel = Literal["debug", "info", "warning", "error"]
 
@@ -362,61 +364,21 @@ _NULL_LOGGER = NullProgressLogger()
 NULL_PROGRESS_REPORTER: ProgressReporter = NullProgressReporter()
 
 
-class _LoggingProgressLogger:
-    """默认适配器：保持原有 ``[时间][级别][IP][模块]`` 输出行为。
-
-    基础设施日志在第一次使用时才导入；导入 ``application.progress`` 本身
-    不会依赖 ``infrastructure.logging``。
-    """
-
-    __slots__ = ("_ip", "_logger", "_upgrade_module")
-
-    def __init__(self, ip: str, upgrade_module: str) -> None:
-        self._ip = ip
-        self._upgrade_module = upgrade_module
-        self._logger: ProgressLogger | None = None
-
-    def _target(self) -> ProgressLogger:
-        if self._logger is None:
-            from xarm_upgrader.infrastructure.logging import progress_logger
-
-            # LoggerAdapter 的 *args/**kwargs 签名与窄协议在 mypy 下不做
-            # 结构匹配；运行时行为一致，这里显式收窄到 ProgressLogger。
-            self._logger = cast(ProgressLogger, progress_logger(self._ip, self._upgrade_module))
-        return self._logger
-
-    def emit(self, event: ProgressEvent) -> None:
-        text = _TEXT_RENDERER.render(event)
-        target = self._target()
-        if event.level == "debug":
-            target.debug(text)
-        elif event.level == "warning":
-            target.warning(text)
-        elif event.level == "error":
-            target.error(text)
-        else:
-            target.info(text)
-
-    def debug(self, message: str, *args: object) -> None:
-        self._target().debug(message, *args)
-
-    def info(self, message: str, *args: object) -> None:
-        self._target().info(message, *args)
-
-    def warning(self, message: str, *args: object) -> None:
-        self._target().warning(message, *args)
-
-    def error(self, message: str, *args: object) -> None:
-        self._target().error(message, *args)
-
-
 class _DefaultProgressReporter:
-    """默认实现：每台设备/模块一个延迟初始化的 logging 适配器。"""
+    """默认实现：把设备/模块上下文交给 infrastructure 的单一日志适配器。
+
+    基础设施只在第一次 ``for_device`` 时导入，因此导入本模块不会把
+    Infrastructure 依赖带进来。这只是组合默认值，不是 Application 对
+    Infrastructure 的硬依赖；需要独立控制日志落点时，显式注入另一个
+    ``ProgressReporter``。
+    """
 
     __slots__ = ()
 
     def for_device(self, ip: str, upgrade_module: str = "-") -> ProgressLogger:
-        return _LoggingProgressLogger(ip, upgrade_module)
+        from xarm_upgrader.infrastructure.logging import LoggingProgressReporter
+
+        return LoggingProgressReporter().for_device(ip, upgrade_module)
 
 
 DEFAULT_PROGRESS_REPORTER: ProgressReporter = _DefaultProgressReporter()

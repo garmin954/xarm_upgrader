@@ -22,11 +22,18 @@ PENDING -> PREFLIGHT -> READY -> UPGRADING -> REBOOTING -> VERIFYING -> SUCCESS
 * 失败路径不恢复驱动、不启动服务、不重启控制器（AGENTS.md 规则 7）。
 * 复检必须使用重启后重新建立的会话；``session`` 在 ``reboot()`` 后由
   ``wait_until_ready()`` 重连。
+
+实现上，每个阶段的 abort → 设备状态 → 模块结果投影都走同一个
+``_phase`` / ``_fail`` 路径；阶段体只做本阶段的设备操作，不再各自拼
+``failure_device`` 调用。
 """
 
 from __future__ import annotations
 
-from dataclasses import replace
+from collections.abc import Callable
+from dataclasses import dataclass, replace
+from datetime import datetime
+from typing import NoReturn, TypeVar
 
 from xarm_upgrader.application.device_upgrade_runner import DeviceUpgradeRunner
 from xarm_upgrader.application.failure_policy import FailurePhase, is_cancellation
@@ -54,6 +61,31 @@ from xarm_upgrader.domain.exceptions import (
 from xarm_upgrader.domain.models.results import DeviceUpgradeResult, ModuleResult
 from xarm_upgrader.domain.models.upgrade import UpgradeItem, UpgradePlan
 from xarm_upgrader.domain.ports import DeviceSession
+
+T = TypeVar("T")
+
+
+@dataclass(slots=True)
+class _DeviceRun:
+    """一次设备运行的内部状态；只在单个 ``upgrade_device`` 调用内复用。"""
+
+    session: DeviceSession
+    request: BatchRequest
+    cancellation: CancellationCheck
+    ip: str
+    started: datetime
+    log: ProgressLogger
+    plan: UpgradePlan | None = None
+    run: DeviceUpgradeRun | None = None
+    modules: tuple[ModuleResult, ...] = ()
+
+
+class _PhaseFailed(Exception):
+    """阶段中止已经转成设备结果；只在 lifecycle 内部向上传播一次。"""
+
+    def __init__(self, result: DeviceUpgradeResult) -> None:
+        super().__init__(result.message or "device run failed")
+        self.result = result
 
 
 class UpgradeOrchestrator:
@@ -84,127 +116,104 @@ class UpgradeOrchestrator:
         cancellation: CancellationCheck,
     ) -> DeviceUpgradeResult:
         """执行一台设备的完整流程；所有预期错误都转成结果，不向外抛。"""
-        started = utcnow()
-        ip = session.ip
-        device_log = self._reporter.for_device(ip)
-
+        state = _DeviceRun(
+            session=session,
+            request=request,
+            cancellation=cancellation,
+            ip=session.ip,
+            started=utcnow(),
+            log=self._reporter.for_device(session.ip),
+        )
         try:
-            device_log.emit(
-                ProgressEvent(
-                    name="stage.start",
-                    stage="preflight",
-                    detail="connecting and reading identity/versions",
-                )
+            return self._run(state)
+        except _PhaseFailed as failed:
+            return failed.result
+
+    def _run(self, state: _DeviceRun) -> DeviceUpgradeResult:
+        """按固定阶段顺序运行；阶段内部只做设备操作。"""
+        state.log.emit(
+            ProgressEvent(
+                name="stage.start",
+                stage="preflight",
+                detail="connecting and reading identity/versions",
             )
-            plan = self._preflight.build_plan(session, request)
-        except UpgradeAbort as exc:
-            _log_abort(device_log, "preflight", exc)
-            modules = self._results.unplanned_modules(
-                request.config,
+        )
+        plan = self._phase(
+            state,
+            "preflight",
+            FailurePhase.PREFLIGHT,
+            lambda: self._preflight.build_plan(state.session, state.request),
+            lambda error: self._results.unplanned_modules(
+                state.request.config,
                 message=(
                     "not planned: preflight cancelled"
-                    if is_cancellation(exc)
+                    if is_cancellation(error)
                     else "not planned: preflight failed"
                 ),
-            )
-            return self._results.failure_device(
-                ip,
-                exc,
-                phase=FailurePhase.PREFLIGHT,
-                modules=modules,
-                started_at=started,
-            )
-
-        _log_plan(device_log, plan)
+            ),
+        )
+        state.plan = plan
+        _log_plan(state.log, plan)
         if not plan.requires_reboot:
             # 全部模块都在目标版本上：不获取锁、不重启、不复检。
-            device_log.info("nothing to upgrade; no lock, no reboot, no verification")
-            return self._results.no_upgrade_device(ip, _planned_modules(plan), started_at=started)
-
-        try:
-            # 获取设备锁是进入写阶段的第一个动作；取消若发生在预检期间，
-            # 必须在这里停下，不能先写锁文件再等模块边界。
-            cancellation.raise_if_cancelled("lock")
-        except UpgradeCancelled as exc:
-            device_log.emit(
-                ProgressEvent(
-                    name="stage.cancelled",
-                    level="warning",
-                    stage="lock",
-                    detail="cancellation requested before the device lock; no write performed",
-                )
-            )
-            return self._results.failure_device(
-                ip,
-                exc,
-                phase=FailurePhase.LOCK,
-                modules=_not_started_modules(plan),
-                started_at=started,
+            state.log.info("nothing to upgrade; no lock, no reboot, no verification")
+            return self._results.no_upgrade_device(
+                state.ip, _planned_modules(plan), started_at=state.started
             )
 
-        try:
-            device_log.emit(ProgressEvent(name="lock.acquiring", stage="lock"))
-            session.acquire_upgrade_lock()
-        except UpgradeAbort as exc:
-            _log_abort(device_log, "lock", exc)
-            return self._results.failure_device(
-                ip,
-                exc,
-                phase=FailurePhase.LOCK,
-                modules=_not_started_modules(plan),
-                started_at=started,
-            )
-        device_log.emit(ProgressEvent(name="lock.acquired", stage="lock"))
+        # 获取设备锁是进入写阶段的第一个动作；取消若发生在预检期间，
+        # 必须在这里停下，不能先写锁文件再等模块边界。
+        self._cancel_before_lock(state, plan)
 
-        try:
-            run = self._runner.run(session, request, plan, cancellation=cancellation)
-        except UpgradeAbort as exc:
-            _log_abort(device_log, "modules", exc)
-            return self._results.failure_device(
-                ip,
-                exc,
-                phase=FailurePhase.MODULES,
-                modules=_not_started_modules(plan),
-                started_at=started,
-            )
+        state.log.emit(ProgressEvent(name="lock.acquiring", stage="lock"))
+        self._phase(
+            state,
+            "lock",
+            FailurePhase.LOCK,
+            lambda: state.session.acquire_upgrade_lock(),
+            lambda _error: _not_started_modules(plan),
+        )
+        state.log.emit(ProgressEvent(name="lock.acquired", stage="lock"))
 
-        modules = _run_modules(plan, run)
+        run = self._phase(
+            state,
+            "modules",
+            FailurePhase.MODULES,
+            lambda: self._runner.run(
+                state.session,
+                state.request,
+                plan,
+                cancellation=state.cancellation,
+            ),
+            lambda _error: _not_started_modules(plan),
+        )
+        state.run = run
+        state.modules = _run_modules(plan, run)
         if run.failure is not None:
-            _log_abort(device_log, "modules", run.failure)
-            return self._results.failure_device(
-                ip,
-                run.failure,
-                phase=FailurePhase.MODULES,
-                modules=modules,
-                started_at=started,
-            )
+            self._fail(state, "modules", run.failure, FailurePhase.MODULES, state.modules)
 
-        try:
-            device_log.emit(
-                ProgressEvent(
-                    name="reboot.sending",
-                    stage="reboot",
-                    fields=(("timeout_s", str(request.config.common.reboot_wait_s)),),
-                )
+        state.log.emit(
+            ProgressEvent(
+                name="reboot.sending",
+                stage="reboot",
+                fields=(("timeout_s", str(state.request.config.common.reboot_wait_s)),),
             )
-            outcome = self._reboot.reboot_once_and_wait(
-                session,
-                timeout_s=request.config.common.reboot_wait_s,
-                cancellation=cancellation,
-            )
-        except UpgradeAbort as exc:
-            _log_abort(device_log, "reboot", exc)
-            return self._results.failure_device(
-                ip,
-                exc,
-                phase=FailurePhase.REBOOT,
-                modules=modules,
-                started_at=started,
-            )
+        )
+        outcome = self._phase(
+            state,
+            "reboot",
+            FailurePhase.REBOOT,
+            lambda: self._reboot.reboot_once_and_wait(
+                state.session,
+                timeout_s=state.request.config.common.reboot_wait_s,
+                cancellation=state.cancellation,
+            ),
+            lambda _error: state.modules,
+        )
         if not outcome.succeeded:
             # 阶段失败用 WARNING；默认级别下唯一的 ERROR 由批次层按最终
             # 设备结果输出，避免同一次失败在控制台出现多条 ERROR。
-            device_log.emit(
+            state.log.emit(
                 ProgressEvent(
                     name="reboot.failed",
                     level="warning",
@@ -213,17 +222,16 @@ class UpgradeOrchestrator:
                     detail=outcome.reason,
                 )
             )
-            return self._results.failure_device(
-                ip,
+            self._raise_result(
+                state,
                 DeviceConnectionError(
                     outcome.reason or "the controller did not become reachable after reboot",
                     stage="reboot",
                 ),
-                phase=FailurePhase.REBOOT,
-                modules=modules,
-                started_at=started,
+                FailurePhase.REBOOT,
+                state.modules,
             )
-        device_log.emit(
+        state.log.emit(
             ProgressEvent(
                 name="reboot.ready",
                 stage="reboot",
@@ -231,41 +239,33 @@ class UpgradeOrchestrator:
             )
         )
 
-        try:
-            device_log.emit(
-                ProgressEvent(
-                    name="stage.start",
-                    stage="verification",
-                    detail="re-reading all module versions",
-                )
+        state.log.emit(
+            ProgressEvent(
+                name="stage.start",
+                stage="verification",
+                detail="re-reading all module versions",
             )
-            # 具体会话可提供 CO0 临时输出控制：重启后未使能时，置高 CO0 即可
-            # 读取 servo/end_io，无需使能电机。协议要求返回 None 表示不支持。
-            output_control = session.verification_output
-            verified = self._verification.verify(
-                session,
+        )
+        # 具体会话可提供 CO0 临时输出控制：重启后未使能时，置高 CO0 即可
+        # 读取 servo/end_io，无需使能电机。协议要求返回 None 表示不支持。
+        verified = self._phase(
+            state,
+            "verification",
+            FailurePhase.VERIFICATION,
+            lambda: self._verification.verify(
+                state.session,
                 plan,
-                output_control=output_control,
-            )
-        except UpgradeAbort as exc:
-            # 复检失败（或复检期间取消）时仍要保留已执行的模块结果；否则
-            # 报告里只剩一个设备级错误，无法判断烧写是否已经完成
-            # （2026-12-04 H18 实际踩坑）。
-            _log_abort(device_log, "verification", exc)
-            return self._results.failure_device(
-                ip,
-                exc,
-                phase=FailurePhase.VERIFICATION,
-                modules=modules,
-                started_at=started,
-            )
+                output_control=state.session.verification_output,
+            ),
+            lambda _error: state.modules,
+        )
 
         # 复检会重建 ModuleResult；把安装阶段保留下来的设备输出并回去，
         # 否则成功设备的 output_tail 会在最终报告里丢失。
-        verified = _with_output_tails(verified, modules)
+        verified = _with_output_tails(verified, state.modules)
         mismatched = [module for module in verified if module.state is ModuleState.FAILED]
         if mismatched:
-            device_log.emit(
+            state.log.emit(
                 ProgressEvent(
                     name="verification.failed",
                     level="warning",
@@ -274,18 +274,23 @@ class UpgradeOrchestrator:
                     fields=(("mismatched", str(len(mismatched))),),
                 )
             )
-            return self._results.failure_device(
-                ip,
+            self._raise_result(
+                state,
                 VerificationError(_verification_message(mismatched), stage="verification"),
-                phase=FailurePhase.VERIFICATION,
-                modules=verified,
-                started_at=started,
+                FailurePhase.VERIFICATION,
+                verified,
             )
-        device_log.emit(ProgressEvent(name="verification.ok", stage="verification"))
+        state.log.emit(ProgressEvent(name="verification.ok", stage="verification"))
 
-        warnings = self._cleanup(session, request, plan, run, cancellation)
+        warnings = self._cleanup(
+            state.session,
+            state.request,
+            plan,
+            run,
+            state.cancellation,
+        )
         for warning in warnings:
-            device_log.emit(
+            state.log.emit(
                 ProgressEvent(
                     name="cleanup.warning",
                     level="warning",
@@ -294,13 +299,72 @@ class UpgradeOrchestrator:
                 )
             )
         if not warnings:
-            device_log.emit(ProgressEvent(name="cleanup.done", stage="cleanup"))
+            state.log.emit(ProgressEvent(name="cleanup.done", stage="cleanup"))
         return self._results.success_device(
-            ip,
+            state.ip,
             verified,
-            started_at=started,
+            started_at=state.started,
             message="; ".join(warnings) if warnings else None,
         )
+
+    def _phase(
+        self,
+        state: _DeviceRun,
+        stage: str,
+        phase: FailurePhase,
+        work: Callable[[], T],
+        modules: Callable[[UpgradeAbort], tuple[ModuleResult, ...]],
+    ) -> T:
+        """运行一个阶段；``UpgradeAbort`` 统一转成设备结果并停止 lifecycle。"""
+        try:
+            return work()
+        except UpgradeAbort as error:
+            self._fail(state, stage, error, phase, modules(error))
+
+    def _fail(
+        self,
+        state: _DeviceRun,
+        stage: str,
+        error: UpgradeAbort,
+        phase: FailurePhase,
+        modules: tuple[ModuleResult, ...],
+    ) -> NoReturn:
+        """记录阶段 WARNING，再把中止映射成设备结果。"""
+        _log_abort(state.log, stage, error)
+        self._raise_result(state, error, phase, modules)
+
+    def _raise_result(
+        self,
+        state: _DeviceRun,
+        error: UpgradeAbort,
+        phase: FailurePhase,
+        modules: tuple[ModuleResult, ...],
+    ) -> NoReturn:
+        """构造设备失败结果并终止当前 lifecycle。"""
+        raise _PhaseFailed(
+            self._results.failure_device(
+                state.ip,
+                error,
+                phase=phase,
+                modules=modules,
+                started_at=state.started,
+            )
+        )
+
+    def _cancel_before_lock(self, state: _DeviceRun, plan: UpgradePlan) -> None:
+        """写阶段入口的取消检查；取消时不得先创建设备锁。"""
+        try:
+            state.cancellation.raise_if_cancelled("lock")
+        except UpgradeCancelled as error:
+            state.log.emit(
+                ProgressEvent(
+                    name="stage.cancelled",
+                    level="warning",
+                    stage="lock",
+                    detail="cancellation requested before the device lock; no write performed",
+                )
+            )
+            self._raise_result(state, error, FailurePhase.LOCK, _not_started_modules(plan))
 
     def _cleanup(
         self,

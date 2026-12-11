@@ -1,5 +1,68 @@
 # CHANGELOG
 
+## v2.07 — 2026-12-11
+
+主题：单设备生命周期收敛阶段边界与 abort 映射。
+
+### 变更
+
+- `UpgradeOrchestrator` 内部新增 `_DeviceRun` 状态与 `_phase` / `_fail` /
+  `_raise_result` 单一路径：每个阶段的 `UpgradeAbort` 都在同一处记录
+  WARNING、选择模块结果投影并构建设备失败结果；阶段体只做本阶段操作。
+- 预检、加锁、模块、重启、复检五个阶段的 `failure_device` 调用不再各自
+  重复；未计划 / 未开始 / 已运行 / 已复检四种模块投影由调用方传入的
+  projection 决定。
+- 预检取消（写锁前）仍保留独立的 `stage.cancelled` 事件，不创建设备锁。
+- 新增两个测试：加锁阶段取消、模块执行器直接抛取消，均验证 `STOPPED`、
+  不重启、模块保持 `PENDING`。
+
+### 兼容性
+
+- 设备状态、错误码、退出码、`InstallReport` / `DeviceUpgradeResult` 字段与
+  既有日志事件均未改变。
+- 这是 `UpgradeOrchestrator` 的内部重构，`upgrade_device()` 接口不变。
+
+### 验证
+
+```text
+ruff check / format --check   通过
+mypy src                      通过
+pytest                        通过（Git Bash 环境）
+```
+
+## v2.06 — 2026-12-11
+
+主题：progress 边界收敛，删除 Application / Infrastructure 的重复日志适配器。
+
+### 变更
+
+- 删除 `application/progress.py` 中的 `_LoggingProgressLogger`。默认
+  `DEFAULT_PROGRESS_REPORTER` 现在延迟导入并复用 Infrastructure 的
+  `LoggingProgressReporter` / `LoggingProgressLogger`，不再维护第二份
+  `emit` / `debug` / `info` / `warning` / `error` 实现。
+- 可观测行为不变：默认 reporter 仍通过 `progress_logger(ip, module)` 写入
+  `[时间][级别][IP][模块]`；文本 renderer、级别策略、脱敏规则与日志落点
+  均未改变。
+- 新增测试：默认 reporter 返回 Infrastructure 的单一适配器；
+  `test_default_reporter_delegates_to_the_infrastructure_logger` 继续固定
+  IP/模块上下文与参数透传。
+
+### 兼容性
+
+- `ProgressEvent`、`ProgressLogger`、`ProgressReporter`、
+  `TextProgressRenderer` 的位置与签名未变；`_LoggingProgressLogger` 是
+  私有实现，删除不影响外部。
+- 默认 reporter 仍是惰性导入 Infrastructure；导入
+  `application.progress` 本身不会带上 Infrastructure 依赖。
+
+### 验证
+
+```text
+ruff check / format --check   通过
+mypy src                      通过
+pytest                        通过（Git Bash 环境）
+```
+
 ## v2.05 — 2026-12-11
 
 主题：Studio 安装收拢为单一 transaction module（纯结构收敛，不改远端行为）。

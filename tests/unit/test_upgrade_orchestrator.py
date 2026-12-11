@@ -448,6 +448,39 @@ def test_busy_lock_blocks(config_file: Path) -> None:
     assert runner.run_calls == []
 
 
+def test_cancellation_during_lock_stops_before_modules(config_file: Path) -> None:
+    """加锁阶段收到取消：STOPPED，模块全部记为未开始。"""
+    cancelled = UpgradeCancelled("operator pressed Ctrl+C", stage="lock")
+    orchestrator, _, runner, reboot, verification = _orchestrator()
+
+    result = orchestrator.upgrade_device(
+        FakeSession(lock_error=cancelled),
+        _request(config_file),
+        cancellation=RecordingCancellation(),
+    )
+
+    assert result.state is DeviceState.STOPPED
+    assert runner.run_calls == []
+    assert reboot.calls == []
+    assert verification.calls == 0
+    assert [module.state for module in result.modules] == [ModuleState.PENDING] * 2
+
+
+def test_cancellation_raised_by_runner_stops_without_reboot(config_file: Path) -> None:
+    """模块执行器直接抛取消：STOPPED，不重启、不复检。"""
+    cancelled = UpgradeCancelled("operator pressed Ctrl+C", stage="firmware")
+    orchestrator, _, _, reboot, verification = _orchestrator(runner=FakeRunner(error=cancelled))
+
+    result = orchestrator.upgrade_device(
+        FakeSession(), _request(config_file), cancellation=RecordingCancellation()
+    )
+
+    assert result.state is DeviceState.STOPPED
+    assert reboot.calls == []
+    assert verification.calls == 0
+    assert [module.state for module in result.modules] == [ModuleState.PENDING] * 2
+
+
 def test_module_failure_prevents_reboot(config_file: Path) -> None:
     failure = FlashProtocolError("ALL_SUCCEED_FLAG:F reported", stage="flash")
     orchestrator, _, _, reboot, verification = _orchestrator(

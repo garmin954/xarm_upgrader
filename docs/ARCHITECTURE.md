@@ -148,12 +148,17 @@ UPGRADE_ORDER = (
   状态。取消优先，任何阶段都映射为 `STOPPED`；调用方不按 `except` 顺序
   判断结果。日志级别同样集中：阶段/模块失败记 WARNING，默认级别下唯一的
   ERROR 是批次层输出的设备级最终失败结果。
+- 单设备阶段的 abort 统一经过 `UpgradeOrchestrator._phase()` →
+  `_fail()` → `_raise_result()`；阶段体只做设备操作，未计划 / 未开始 /
+  已运行 / 已复检四种模块结果投影由阶段传入，不再各自调用
+  `failure_device()`。
 - Infrastructure 实现接口，不决定业务升级顺序。
 - 进度日志通过 `application/progress.py` 的 `ProgressReporter` 端口注入：
   Application / Device / Upgrade 层只调用 `for_device(ip, module)`，不直接
   导入 `infrastructure.logging`。生产组合根 `api.py` 注入
   `LoggingProgressReporter`；测试可注入收集器或
-  `NULL_PROGRESS_REPORTER`。
+  `NULL_PROGRESS_REPORTER`。默认 `DEFAULT_PROGRESS_REPORTER` 只保留一个
+  惰性委托，日志适配器实现只在 Infrastructure 维护一份。
 - 主链路（批次、设备、阶段、模块、复检）以 `ProgressEvent` 表达结构化
   字段，文本由 `ProgressRenderer` 统一生成；测试断言事件字段而不是日志
   散文。未来 JSON 审计只需替换 renderer，不改调用点。
