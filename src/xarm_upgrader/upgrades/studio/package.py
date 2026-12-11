@@ -20,18 +20,10 @@ from pathlib import Path
 from typing import IO
 
 from xarm_upgrader.domain.exceptions import ResourceValidationError
+from xarm_upgrader.upgrades.studio.layout import INNER_PREFIX, KEY_FILES
 
 OUTER_VERSION_MEMBER = "linux/version.txt"
 OUTER_INNER_MEMBER = "linux/xarm.tar.gz"
-INNER_PREFIX = "xarm/software/"
-
-#: 关键文件：逻辑名 -> (远端相对路径, 包内成员名)。顺序固定，便于复检与日志对齐。
-KEY_FILES: dict[str, tuple[str, str]] = {
-    "python": ("python/bin/python", "xarm/software/python/bin/python"),
-    "xarmcore": ("xarmcore/xarmcore", "xarm/software/xarmcore/xarmcore"),
-    "xarmdaemon": ("xarmdaemon/xarmdaemon", "xarm/software/xarmdaemon/xarmdaemon"),
-    "xarmjedi": ("xarmjedi/xarm_jedi.py", "xarm/software/xarmjedi/xarm_jedi.py"),
-}
 
 _MAX_VERSION_BYTES = 64
 _MAX_MEMBERS = 100_000

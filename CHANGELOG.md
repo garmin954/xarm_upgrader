@@ -1,5 +1,39 @@
 # CHANGELOG
 
+## v2.05 — 2026-12-11
+
+主题：Studio 安装收拢为单一 transaction module（纯结构收敛，不改远端行为）。
+
+### 变更
+
+- 新增 `upgrades/studio/layout.py`，集中 Studio 远端布局与关键文件清单：
+  `REMOTE_*` 路径、内层前缀、四个 `KEY_FILES`。`package.py` 与
+  `installer.py` 都从它取，避免两处维护。
+- `StudioInstaller` 的复检后清理接口从公开的 `cleanup_backup()` 收拢为
+  `after_verification() -> tuple[InstallStep, ...]`；`StudioUpgrader` 只做
+  转交。步骤名仍为 `cleanup_backup`，报告与日志文本不变。
+- `upgrades/studio/__init__.py` 只暴露 `StudioUpgrader`、
+  `StudioPackageInfo`、`read_package_info`；`StudioInstaller` 与
+  `INSTALL_SCRIPT` 改为 module 内部实现。
+- 新增 `tests/unit/test_studio_layout.py`，固定 `KEY_FILES` 与逐字安装脚本
+  中的关键文件路径 / 日志路径一致；`test_studio_upgrader.py` 增加 cleanup
+  转交测试。
+
+### 兼容性
+
+- 远端命令、安装 / 回滚 / 备份顺序、`InstallReport` 步骤名、日志文本与
+  退出码均未改变。
+- `StudioInstaller.cleanup_backup()` 是内部接口，已更名为
+  `after_verification()`；仓库内调用点与测试已同步。
+
+### 验证
+
+```text
+ruff check / format --check   通过
+mypy src                      通过
+pytest                        通过（Git Bash 环境）
+```
+
 ## v2.04 — 2026-12-10
 
 主题：Studio 检测到残留 `software-bak` 时不再阻断安装。

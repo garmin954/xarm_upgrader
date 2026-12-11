@@ -482,16 +482,17 @@ def test_cleanup_removes_script_and_package_on_success(tmp_path: Path) -> None:
     assert any(c.startswith("rm -f /home/uf/.UFACTORY/xarmstudio") for c in commands)
 
 
-def test_cleanup_backup_is_an_explicit_separate_call(tmp_path: Path) -> None:
-    """备份清理不在 install() 内，只能显式调用。"""
+def test_after_verification_is_an_explicit_separate_call(tmp_path: Path) -> None:
+    """备份清理不在 install() 内，只能显式调用 after_verification()。"""
     device = FakeDevice()
     installer = StudioInstaller()
     installer.install(device, _context(tmp_path), _package(tmp_path))
     before = len(device.commands)
 
-    step = installer.cleanup_backup(device, _context(tmp_path))
+    steps = installer.after_verification(device, _context(tmp_path))
 
-    assert step.succeeded is True
+    assert len(steps) == 1
+    assert steps[0].succeeded is True
     assert len(device.commands) == before + 1
     assert device.commands[-1][0] == f"rm -rf {REMOTE_BACKUP_DIR}"
     assert device.commands[-1][1] is True

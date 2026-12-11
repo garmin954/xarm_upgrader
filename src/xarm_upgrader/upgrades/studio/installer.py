@@ -10,7 +10,7 @@
 2. **备份返回值未检查**：``chown`` / ``rm`` / ``mv`` 任一失败立即中止。
 3. **大小比对被注释**：恢复"远端大小 == 包内大小"的校验。
 4. **备份清理时机**：成功后保留 ``software-bak``，由编排层在重启复检通过后
-   调用 ``cleanup_backup()``；失败立即回滚。
+   调用 ``after_verification()``；失败立即回滚。
 5. **``echo '<脚本>' > file``**：改为脚本经 SFTP 上传。
 6. ``json.loads(data, encoding=...)`` 在 Python 3.9+ 报错，改用 ``json.loads``。
 
@@ -50,20 +50,26 @@ from xarm_upgrader.domain.models.upgrade import InstallReport, InstallStep, Upgr
 from xarm_upgrader.domain.ports import DeviceSession
 from xarm_upgrader.infrastructure.ssh.output import OUTPUT_TAIL_LINES, collect_output_tail
 from xarm_upgrader.upgrades.base import BaseUpgrader
-from xarm_upgrader.upgrades.studio.package import KEY_FILES, StudioPackageInfo, read_package_info
+from xarm_upgrader.upgrades.studio.layout import (
+    KEY_FILES,
+    REMOTE_BACKUP_DIR,
+    REMOTE_LOG_PATH,
+    REMOTE_RELEASE_CONFIG,
+    REMOTE_ROOT,
+    REMOTE_SCRIPT_PATH,
+    REMOTE_SOFTWARE_DIR,
+    REMOTE_UPLOAD_DIR,
+)
+from xarm_upgrader.upgrades.studio.package import StudioPackageInfo, read_package_info
 from xarm_upgrader.upgrades.studio.script import INSTALL_SCRIPT
-
-REMOTE_ROOT = "/home/uf/.UFACTORY/xarm"
-REMOTE_SOFTWARE_DIR = f"{REMOTE_ROOT}/software"
-REMOTE_BACKUP_DIR = f"{REMOTE_ROOT}/software-bak"
-REMOTE_UPLOAD_DIR = "/home/uf/.UFACTORY"
-REMOTE_SCRIPT_PATH = "/home/uf/install_studio.sh"
-REMOTE_LOG_PATH = "/home/uf/install_studio.log"
-REMOTE_RELEASE_CONFIG = f"{REMOTE_ROOT}/config/release_config.json"
 
 
 class StudioInstaller:
-    """在控制器上安装 Studio 离线包；不负责重启，也不清理备份。"""
+    """在控制器上安装 Studio 离线包；不负责重启，安装阶段也不清理备份。
+
+    对外只有两个事务边界：``install()`` 与复检后的 ``after_verification()``。
+    其余远端布局与关键文件清单由 ``studio.layout`` 统一提供。
+    """
 
     def __init__(
         self,
@@ -253,21 +259,31 @@ class StudioInstaller:
             output_tail=output_tail,
         )
 
-    def cleanup_backup(self, device: DeviceSession, context: UpgradeContext) -> InstallStep:
-        """删除 ``software-bak``；只应在重启复检通过后调用。"""
+    def after_verification(
+        self,
+        device: DeviceSession,
+        context: UpgradeContext,
+    ) -> tuple[InstallStep, ...]:
+        """复检通过后删除 ``software-bak``；这是安装事务的收尾步骤。
+
+        只应在重启复检确认新版本真的启动成功后调用。安装阶段不触碰备份，
+        否则失败时失去唯一回滚点。
+        """
         result = device.execute_command(
             f"rm -rf {REMOTE_BACKUP_DIR}",
             timeout_s=context.command_timeout_s,
             sudo=True,
         )
         if not result.succeeded:
-            return InstallStep(
-                name="cleanup_backup",
-                exit_status=result.exit_status,
-                succeeded=False,
-                message=_preview(result),
+            return (
+                InstallStep(
+                    name="cleanup_backup",
+                    exit_status=result.exit_status,
+                    succeeded=False,
+                    message=_preview(result),
+                ),
             )
-        return InstallStep(name="cleanup_backup", exit_status=result.exit_status)
+        return (InstallStep(name="cleanup_backup", exit_status=result.exit_status),)
 
     def _ensure_no_stale_backup(
         self,
@@ -659,8 +675,9 @@ class StudioUpgrader(BaseUpgrader):
     """安装 xArm Studio 离线包。
 
     外观层，把会话转交给 ``StudioInstaller``。安装器负责备份、回滚与关键
-    文件校验；升级器与安装器都不重启控制器，也不清理 ``software-bak``——
-    备份必须在重启复检通过后由编排层调用 ``StudioInstaller.cleanup_backup()``
+    文件校验；升级器与安装器都不重启控制器，也不在安装阶段清理
+    ``software-bak``——备份必须在重启复检通过后由编排层通过
+    ``cleanup_after_verification()`` 调用安装器的 ``after_verification()``
     清理。
     """
 
@@ -693,7 +710,7 @@ class StudioUpgrader(BaseUpgrader):
         真的启动成功。若清理失败，备份会残留，下一次 Studio 安装不再阻断，
         而是保留提示后继续；本次复检通过后仍会统一删除 ``software-bak``。
         """
-        return (self._installer.cleanup_backup(device, context),)
+        return self._installer.after_verification(device, context)
 
 
 __all__ = [

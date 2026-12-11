@@ -120,8 +120,31 @@ def test_no_cleanup_is_called_during_install(tmp_path: Path) -> None:
     """``software-bak`` 只能在重启复检通过后清理；安装阶段不得触碰。"""
 
     class CleanupForbidden(FakeInstaller):
-        def cleanup_backup(self, device: Any, context: Any) -> Any:
+        def after_verification(self, device: Any, context: Any) -> Any:
             raise AssertionError("install must not clean up the backup")
 
     upgrader = StudioUpgrader(installer=CleanupForbidden())
     upgrader.install(object(), _context(tmp_path), _package(tmp_path))
+
+
+def test_cleanup_delegates_to_after_verification(tmp_path: Path) -> None:
+    """外观层只负责把复检后清理转交给安装器的 after_verification()。"""
+
+    class CleanupInstaller(FakeInstaller):
+        def __init__(self) -> None:
+            super().__init__()
+            self.cleanup_calls: list[tuple[Any, Any]] = []
+
+        def after_verification(self, device: Any, context: Any) -> tuple[InstallStep, ...]:
+            self.cleanup_calls.append((device, context))
+            return (InstallStep(name="cleanup_backup"),)
+
+    installer = CleanupInstaller()
+    upgrader = StudioUpgrader(installer=installer)
+    device = object()
+    context = _context(tmp_path)
+
+    steps = upgrader.cleanup_after_verification(device, context)
+
+    assert installer.cleanup_calls == [(device, context)]
+    assert [step.name for step in steps] == ["cleanup_backup"]

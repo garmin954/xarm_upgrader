@@ -157,6 +157,10 @@ UPGRADE_ORDER = (
 - 主链路（批次、设备、阶段、模块、复检）以 `ProgressEvent` 表达结构化
   字段，文本由 `ProgressRenderer` 统一生成；测试断言事件字段而不是日志
   散文。未来 JSON 审计只需替换 renderer，不改调用点。
+- Studio 的远端布局与关键文件清单集中在 `upgrades/studio/layout.py`；
+  安装器只暴露 `install()` 与复检后的 `after_verification()` 两个事务边界，
+  `StudioUpgrader` 只负责转交。逐字安装脚本与清单的一致性由
+  `tests/unit/test_studio_layout.py` 固定。
 - 日志 handler 的生命周期由 `logging_run()` 返回的 `LoggingRun` 句柄持有：
   只附加/移除本次运行的 handler，不替换其它 handler，也不修改
   `propagate`。CLI 把句柄的 reporter 传给 `run_upgrade()`；库调用方也可
