@@ -135,11 +135,7 @@ def test_unlock_and_reboot_are_mutually_exclusive(config_file: Path) -> None:
     assert caught.value.code == 2
 
 
-def test_yes_requires_unlock(config_file: Path) -> None:
-    assert main(["--config", str(config_file), "--yes", "--ip", "192.168.1.5"]) == 2
-
-
-def test_unlock_calls_api_and_prints_removed_state(
+def test_unlock_prompts_and_removes_only_after_remove(
     config_file: Path,
     capsys: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
@@ -155,30 +151,42 @@ def test_unlock_calls_api_and_prints_removed_state(
 
     def fake_unlock(**kwargs: object) -> UnlockCommandResult:
         seen.append(kwargs)
+        confirm = kwargs["confirm"]
+        assert callable(confirm)
+        removed = bool(confirm(record))
         return UnlockCommandResult(
             devices=(
                 DeviceUnlockResult(
                     ip="192.168.1.101",
                     lock_state=LockState.STALE,
                     record=record,
-                    removed=True,
-                    message="removed stale device lock",
+                    removed=removed,
+                    requires_confirmation=not removed,
+                    message=(
+                        "removed stale device lock" if removed else "removal was not confirmed"
+                    ),
                 ),
             )
         )
 
+    def fake_input(prompt: str) -> str:
+        print(prompt, end="")
+        return "remove"
+
     monkeypatch.setattr("xarm_upgrader.cli.unlock_controllers", fake_unlock)
-    code = main(["--config", str(config_file), "--ip", "192.168.1.101", "--unlock", "--yes"])
+    monkeypatch.setattr("builtins.input", fake_input)
+    code = main(["--config", str(config_file), "--ip", "192.168.1.101", "--unlock"])
 
     assert code == 0
     output = capsys.readouterr().out
+    assert "Type 'remove' to delete this stale lock" in output
     assert "Unlock result: 1/1 controller(s) clear" in output
     assert "192.168.1.101: REMOVED" in output
     assert seen[0]["ips"] == ["192.168.1.101"]
-    assert seen[0]["confirm"] is True
+    assert callable(seen[0]["confirm"])
 
 
-def test_unlock_without_yes_returns_one_when_confirmation_needed(
+def test_unlock_declined_confirmation_returns_one(
     config_file: Path,
     capsys: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
@@ -199,16 +207,17 @@ def test_unlock_without_yes_returns_one_when_confirmation_needed(
                     lock_state=LockState.STALE,
                     record=record,
                     requires_confirmation=True,
-                    message="stale device lock found; re-run with --yes",
+                    message="removal was not confirmed",
                 ),
             )
         ),
     )
+    monkeypatch.setattr("builtins.input", lambda _prompt: "")
 
     assert main(["--config", str(config_file), "--ip", "192.168.1.101", "--unlock"]) == 1
     output = capsys.readouterr().out
     assert "192.168.1.101: STALE" in output
-    assert "re-run with --yes" in output
+    assert "removal was not confirmed" in output
 
 
 def test_reboot_calls_the_api_and_reports_ready(

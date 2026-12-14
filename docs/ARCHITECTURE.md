@@ -226,7 +226,7 @@ UPGRADE_ORDER = (
 
 重启前释放锁失败会在日志和设备结果中记录 WARNING；会话保留待释放记录，设备重连成功后自动重试删除。仍无法删除时锁可能留在设备上，需人工检查后处理。
 
-`--unlock` / `unlock_controllers()` 用于检查设备锁；只有显式确认（CLI `--yes`、API `confirm=True`）且锁为同一客户端的 `STALE` 记录、检查后内容未变化时才会删除，`HELD`、`FOREIGN`、`UNREADABLE` 一律拒绝。删除前同样执行架构、身份和版本校验，不解析升级包。
+`--unlock` / `unlock_controllers()` 用于检查设备锁；CLI 发现 `STALE` 锁时要求操作员输入 `remove`，API 通过 `confirm(record) -> bool` 回调确认。只有确认且锁为同一客户端的 `STALE` 记录、检查后内容未变化时才会删除，`HELD`、`FOREIGN`、`UNREADABLE` 一律拒绝。删除前同样执行架构、身份和版本校验，不解析升级包。
 
 该锁只能约束遵守同一锁协议的工具，不能保证阻止第三方程序或人工直接访问串口。应同时在 README 和运行日志中明确“升级期间禁止其他工具操作”。
 

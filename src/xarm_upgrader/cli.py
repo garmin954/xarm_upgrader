@@ -18,7 +18,7 @@ from xarm_upgrader.config.loader import DEFAULT_CONFIG_PATH, load_config
 from xarm_upgrader.config.models import AppConfig
 from xarm_upgrader.domain.enums.states import DeviceState, ModuleState
 from xarm_upgrader.domain.exceptions import ConfigurationError, UpgradeAbort
-from xarm_upgrader.domain.models.lock import LockState
+from xarm_upgrader.domain.models.lock import LockRecord, LockState
 from xarm_upgrader.domain.models.results import (
     BatchResult,
     DeviceUpgradeResult,
@@ -69,14 +69,9 @@ def build_parser() -> argparse.ArgumentParser:
         "--unlock",
         action="store_true",
         help=(
-            "inspect the device lock; with --yes, remove a stale lock left by this "
-            "client after validating the device; requires --ip or --ip-file"
+            "inspect the device lock and interactively confirm removal of a stale "
+            "lock left by this client; requires --ip or --ip-file"
         ),
-    )
-    parser.add_argument(
-        "--yes",
-        action="store_true",
-        help="confirm removing a stale device lock (only valid with --unlock)",
     )
     parser.add_argument(
         "--ip",
@@ -97,10 +92,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         config = load_config(args.config)
-        if args.yes and not args.unlock:
-            raise ConfigurationError("--yes is only valid with --unlock", stage="targets")
         if args.unlock:
-            return _run_unlock(config, args.ip, args.ip_file, confirm=args.yes)
+            return _run_unlock(config, args.ip, args.ip_file)
         if args.reboot:
             return _run_reboot(config, args.ip, args.ip_file)
         if args.check:
@@ -173,10 +166,8 @@ def _run_unlock(
     config: AppConfig,
     ip: str | None,
     ip_file: str | None,
-    *,
-    confirm: bool,
 ) -> int:
-    """设备锁检查/删除：必须显式给出目标，默认只检查，``--yes`` 才删除。"""
+    """设备锁检查/删除：必须显式给出目标，删除前交互输入 ``remove`` 确认。"""
     if ip is None and ip_file is None:
         raise ConfigurationError(
             "--unlock requires --ip or --ip-file; refusing to inspect or remove "
@@ -190,12 +181,29 @@ def _run_unlock(
                 ips=[ip] if ip is not None else None,
                 ip_file=ip_file,
                 config=config,
-                confirm=confirm,
+                confirm=_confirm_stale_lock_removal,
                 cancellation=token,
                 reporter=run.reporter,
             )
     _print_unlock_result(result)
     return 0 if result.succeeded else 1
+
+
+def _confirm_stale_lock_removal(record: LockRecord) -> bool:
+    """打印锁记录并要求输入 ``remove``；默认回车或非交互环境一律拒绝。"""
+    print(
+        f"Stale device lock: pid={record.pid}, task={record.task_id}, "
+        f"client={record.client_id}, started_at={record.started_at}"
+    )
+    try:
+        answer = input("Type 'remove' to delete this stale lock: ")
+    except EOFError:
+        print("No input available; the lock was not removed.", file=sys.stderr)
+        return False
+    if answer.strip().lower() == "remove":
+        return True
+    print("Confirmation not provided; the lock was not removed.", file=sys.stderr)
+    return False
 
 
 def _print_unlock_result(result: UnlockCommandResult) -> None:

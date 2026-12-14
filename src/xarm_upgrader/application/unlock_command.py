@@ -7,7 +7,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
 from xarm_upgrader.application.cancellation_service import CancellationToken
@@ -20,6 +20,9 @@ from xarm_upgrader.domain.exceptions import UpgradeAbort, UpgradeCancelled
 from xarm_upgrader.domain.models.lock import LockRecord, LockState
 from xarm_upgrader.domain.ports import DeviceSession
 from xarm_upgrader.progress import DEFAULT_PROGRESS_REPORTER, ProgressLogger, ProgressReporter
+
+#: 删除 STALE 锁前的人工确认回调；返回 ``True`` 才允许删除。
+LockRemovalConfirmation = Callable[[LockRecord], bool]
 
 
 @dataclass(frozen=True, slots=True)
@@ -75,10 +78,10 @@ class UnlockCommand:
         ips: Sequence[str],
         config: AppConfig,
         *,
-        confirm: bool = False,
+        confirm: LockRemovalConfirmation | None = None,
         cancellation: CancellationCheck | None = None,
     ) -> UnlockCommandResult:
-        """按输入顺序逐台检查；没有 ``confirm`` 时不会删除任何锁。"""
+        """按输入顺序逐台检查；没有 ``confirm`` 回调时不会删除任何锁。"""
         token = cancellation or CancellationToken()
         devices: list[DeviceUnlockResult] = []
         warnings: list[str] = []
@@ -131,7 +134,7 @@ class UnlockCommand:
         session: DeviceSession,
         ip: str,
         *,
-        confirm: bool,
+        confirm: LockRemovalConfirmation | None,
         log: ProgressLogger,
     ) -> DeviceUnlockResult:
         """检查一台设备的锁，并按确认状态决定是否删除。"""
@@ -152,14 +155,16 @@ class UnlockCommand:
                     error_code=ErrorCode.DEVICE_BUSY,
                     message="stale lock recorded without a record; refusing to remove",
                 )
-            if not confirm:
+            confirmed = confirm(record) if confirm is not None else False
+            if not confirmed:
                 message = (
                     f"stale device lock found (pid={record.pid}, task={record.task_id}, "
                     f"client={record.client_id}, started_at={record.started_at}); "
-                    "inspect the device, then re-run with --yes to remove it"
+                    "removal was not confirmed; run --unlock in an interactive terminal "
+                    "and type 'remove' to delete it"
                 )
                 log.warning(
-                    "stale device lock left in place: confirmation required (pid=%s, task=%s)",
+                    "stale device lock left in place: removal not confirmed (pid=%s, task=%s)",
                     record.pid,
                     record.task_id,
                 )
@@ -200,4 +205,9 @@ class UnlockCommand:
         )
 
 
-__all__ = ["DeviceUnlockResult", "UnlockCommand", "UnlockCommandResult"]
+__all__ = [
+    "DeviceUnlockResult",
+    "LockRemovalConfirmation",
+    "UnlockCommand",
+    "UnlockCommandResult",
+]

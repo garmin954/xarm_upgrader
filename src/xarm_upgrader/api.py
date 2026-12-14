@@ -17,7 +17,11 @@ from xarm_upgrader.application.preflight_service import PreflightService
 from xarm_upgrader.application.reboot_command import RebootCommand, RebootCommandResult
 from xarm_upgrader.application.reboot_service import RebootService
 from xarm_upgrader.application.result_service import ResultService
-from xarm_upgrader.application.unlock_command import UnlockCommand, UnlockCommandResult
+from xarm_upgrader.application.unlock_command import (
+    LockRemovalConfirmation,
+    UnlockCommand,
+    UnlockCommandResult,
+)
 from xarm_upgrader.application.upgrade_orchestrator import UpgradeOrchestrator
 from xarm_upgrader.application.verification_service import VerificationService
 from xarm_upgrader.config.ips import select_target_ips
@@ -93,12 +97,12 @@ def unlock_controllers(
     config_path: str | Path = DEFAULT_CONFIG_PATH,
     project_root: str | Path | None = None,
     config: AppConfig | None = None,
-    confirm: bool = False,
+    confirm: LockRemovalConfirmation | None = None,
     cancellation: CancellationCheck | None = None,
     factory: DeviceFactory | None = None,
     reporter: ProgressReporter | None = None,
 ) -> UnlockCommandResult:
-    """逐台检查设备锁；``confirm=True`` 时仅删除本机残留的 ``STALE`` 锁。
+    """逐台检查设备锁；仅当 ``confirm(record)`` 返回真时删除本机 ``STALE`` 锁。
 
     ``HELD``、``FOREIGN``、``UNREADABLE`` 一律拒绝删除。与重启命令一样需要
     显式目标，且先完成架构、身份和版本校验。

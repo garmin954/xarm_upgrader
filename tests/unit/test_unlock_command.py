@@ -125,9 +125,10 @@ def test_stale_lock_requires_confirmation_before_deletion(config_file: Path) -> 
     assert device.lock_state is LockState.STALE
     assert device.requires_confirmation is True
     assert device.removed is False
-    assert "--yes" in (device.message or "")
+    assert "input" not in (device.message or "")  # CLI 的交互提示不在应用层文本里
+    assert "not confirmed" in (device.message or "")
     assert session.removed == []
-    assert any("confirmation required" in message for message in reporter.messages(level="warning"))
+    assert any("not confirmed" in message for message in reporter.messages(level="warning"))
 
 
 def test_stale_lock_is_removed_with_confirmation(config_file: Path) -> None:
@@ -135,13 +136,25 @@ def test_stale_lock_is_removed_with_confirmation(config_file: Path) -> None:
     session = FakeSession(evaluation=LockEvaluation(state=LockState.STALE, record=record))
     command, _, _ = _command(session)
 
-    result = command.run((IP,), load_config(config_file), confirm=True)
+    result = command.run((IP,), load_config(config_file), confirm=lambda _record: True)
 
     assert result.succeeded is True
     assert result.devices[0].removed is True
     assert result.devices[0].record == record
     assert session.removed == [record]
     assert "removed stale device lock" in (result.devices[0].message or "")
+
+
+def test_confirmation_callback_can_decline_removal(config_file: Path) -> None:
+    record = _record()
+    session = FakeSession(evaluation=LockEvaluation(state=LockState.STALE, record=record))
+    command, _, _ = _command(session)
+
+    result = command.run((IP,), load_config(config_file), confirm=lambda _record: False)
+
+    assert result.succeeded is False
+    assert result.devices[0].requires_confirmation is True
+    assert session.removed == []
 
 
 def test_held_lock_is_never_removed_even_with_confirmation(config_file: Path) -> None:
@@ -151,7 +164,7 @@ def test_held_lock_is_never_removed_even_with_confirmation(config_file: Path) ->
     )
     command, _, _ = _command(session)
 
-    result = command.run((IP,), load_config(config_file), confirm=True)
+    result = command.run((IP,), load_config(config_file), confirm=lambda _record: True)
 
     assert result.succeeded is False
     device = result.devices[0]
@@ -168,7 +181,7 @@ def test_foreign_and_unreadable_locks_are_never_removed(config_file: Path) -> No
     ):
         session = FakeSession(evaluation=evaluation)
         command, _, _ = _command(session)
-        result = command.run((IP,), load_config(config_file), confirm=True)
+        result = command.run((IP,), load_config(config_file), confirm=lambda _record: True)
         assert result.succeeded is False
         assert result.devices[0].error_code is ErrorCode.DEVICE_BUSY
         assert session.removed == []
@@ -179,7 +192,7 @@ def test_validation_failure_blocks_lock_inspection(config_file: Path) -> None:
     reader = FakeSnapshotReader(error=DeviceIdentityError("bad sn", stage="identity"))
     command, _, _ = _command(session, reader=reader)
 
-    result = command.run((IP,), load_config(config_file), confirm=True)
+    result = command.run((IP,), load_config(config_file), confirm=lambda _record: True)
 
     assert result.succeeded is False
     assert result.devices[0].error_code is ErrorCode.DEVICE_IDENTITY_INVALID
@@ -194,7 +207,7 @@ def test_remove_failure_is_reported_per_device(config_file: Path) -> None:
     )
     command, _, _ = _command(session)
 
-    result = command.run((IP,), load_config(config_file), confirm=True)
+    result = command.run((IP,), load_config(config_file), confirm=lambda _record: True)
 
     assert result.succeeded is False
     assert result.devices[0].error_code is ErrorCode.DEVICE_BUSY

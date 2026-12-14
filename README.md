@@ -60,25 +60,19 @@ python upgrade.py --ip-file ips.txt --reboot
 升级/重启会在设备上创建 `/run/xarm_upgrade.lock` 记录持有进程、客户端与任务
 ID。进程被强杀或连接中断可能留下 `STALE` 锁；工具不会自动删除，需要人工确认。
 
-只检查、不删除：
-
 ```bash
 python upgrade.py --ip 192.168.1.101 --unlock
-```
-
-确认设备状态无误后删除本机残留的 `STALE` 锁：
-
-```bash
-python upgrade.py --ip 192.168.1.101 --unlock --yes
-python upgrade.py --ip-file ips.txt --unlock --yes
+python upgrade.py --ip-file ips.txt --unlock
 ```
 
 行为：
 
 - 必须显式提供 `--ip` 或 `--ip-file`；与 `--check`、`--reboot` 互斥；
 - 先完成架构、身份/SN/机型/控制器、版本校验，再读取设备锁；
+- 发现 `STALE` 锁时打印 `pid/task_id/client_id/started_at`，并要求操作员输入
+  `remove` 才删除；直接回车、输入其他内容或非交互环境一律不删除；
 - 只允许删除同一 `client_id`、PID 已退出且记录内容在检查后未变化的 `STALE` 锁；
-- `HELD`、`FOREIGN`、`UNREADABLE` 一律拒绝删除；不带 `--yes` 时只报告不写入；
+- `HELD`、`FOREIGN`、`UNREADABLE` 一律拒绝删除；
 - 重启前放锁失败会在日志和设备结果中告警；设备重连成功后会用保留的记录自动重试释放一次。
 
 ## 作为 Python SDK 使用
@@ -138,7 +132,8 @@ raise SystemExit(int(exit_code_for_batch(result)))
 - 主动重启：`from xarm_upgrader import reboot_controllers`，返回
   `RebootCommandResult`；门禁、锁与等待语义与 CLI `--reboot` 一致。
 - 设备锁检查/删除：`from xarm_upgrader import unlock_controllers`，返回
-  `UnlockCommandResult`；默认只检查，`confirm=True` 才删除 `STALE` 锁。
+  `UnlockCommandResult`；传入 `confirm=callable(record) -> bool` 才允许删除
+  `STALE` 锁，不传则只检查。
 - 完整可运行示例见 [`examples/library_usage.py`](examples/library_usage.py)。
 
 ## 只读诊断
