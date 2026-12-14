@@ -1,4 +1,4 @@
-"""Result construction shared by batch and device failures."""
+"""批次与设备失败共用的结果构造。"""
 
 from __future__ import annotations
 
@@ -20,12 +20,12 @@ from xarm_upgrader.domain.models.results import (
 
 
 def utcnow() -> datetime:
-    """Timezone-aware clock used consistently in reports."""
+    """返回带时区的当前时间，报告统一使用。"""
     return datetime.now(timezone.utc)
 
 
 class ResultService:
-    """Build immutable result objects without performing device I/O."""
+    """构造不可变结果对象，不执行设备 I/O。"""
 
     def device(
         self,

@@ -14,6 +14,7 @@ from typing import Any
 
 import pytest
 
+from xarm_upgrader.config.loader import load_config
 from xarm_upgrader.domain.enums.device import Architecture, ArmModel, ControllerModel
 from xarm_upgrader.domain.enums.modules import UpgradeItemType
 from xarm_upgrader.domain.enums.states import ModuleState
@@ -286,6 +287,8 @@ def test_main_wires_the_script_without_touching_a_device(
 ) -> None:
     session = FakeSession()
     monkeypatch.setattr(script, "XArmControllerFactory", lambda: FakeFactory(session))
+    config = load_config(config_file)
+    monkeypatch.setattr(script, "_load_config", lambda: config)
 
-    assert script.main(["--ip", IP, "--config", str(config_file)]) == 0
+    assert script.main(["--ip", IP]) == 0
     assert session.calls[-1] == "close"

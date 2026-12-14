@@ -1,8 +1,6 @@
-"""Serial and boot-protocol infrastructure.
+"""串口与 Boot 协议基础设施。
 
-Boot-frame construction, Ymodem-1K transfer, and serial-device switching are
-not implemented: their verified source (``arm_tool.tar.gz`` / ``flash.py``) and
-hardware confirmation are Phase 0 items. Only the verified CRC helper exists.
+当前只提供 CRC 计算；Boot 帧构造、Ymodem-1K 传输和串口设备切换尚未实现。
 """
 
 from xarm_upgrader.infrastructure.serial.crc16 import crc_modbus

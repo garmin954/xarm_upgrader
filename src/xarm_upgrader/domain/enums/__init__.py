@@ -1,4 +1,4 @@
-"""Public enums for the domain layer."""
+"""领域层对外枚举。"""
 
 from xarm_upgrader.domain.enums.device import Architecture, ArmModel, ControllerModel
 from xarm_upgrader.domain.enums.errors import ErrorCode

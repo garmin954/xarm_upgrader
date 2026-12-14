@@ -1,9 +1,7 @@
 """Studio WebSocket 协议适配（18333 / ``get_studio_info``）。
 
-这里只负责“连上 Studio、发一次请求、解析响应”，不决定何时读版本、
-是否严格、读哪些模块——那些策略在 ``version_reader.py``。拆分后协议细节
-（握手、掩码、分片、ping/pong、缓冲读取）可以独立回放测试，版本读取策略
-也不再与帧解析混在同一个模块里。
+只负责连上 Studio、发一次请求、解析响应；何时读版本、是否严格、读哪些
+模块由 ``version_reader.py`` 决定。
 """
 
 from __future__ import annotations
@@ -47,9 +45,8 @@ def _send_text(sock: socket.socket, text: str) -> None:
 class _BufferedSocket:
     """带预读缓冲的 socket 读取器。
 
-    握手响应与第一个 WebSocket 帧可能在同一个 TCP 段里到达。若直接按固定
-    长度读握手，会把帧头一起吞掉，导致后续解析错位（实机表现为
-    ``0x81`` 出现在 payload 中间）。
+    握手响应与第一个 WebSocket 帧可能在同一 TCP 段到达；按固定长度读握手
+    会吞掉帧头，导致后续解析错位（``0x81`` 出现在 payload 中间）。
     """
 
     def __init__(self, sock: socket.socket) -> None:

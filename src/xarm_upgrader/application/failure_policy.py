@@ -1,17 +1,9 @@
 """把一次预期中止映射成设备状态。
 
-在这之前，``UpgradeOrchestrator`` 和 ``BatchManager`` 各自写
-``except UpgradeCancelled`` + ``except UpgradeError``，状态取决于两个
-``except`` 的先后顺序。本模块把这条规则收成一个纯函数：
-
-* 取消永远优先，任何阶段都映射为 ``STOPPED``；
-* 设备建立/预检阶段：连接失败为 ``FAILED``，其余为 ``BLOCKED``
-  （设备本身可能没问题，只是不满足升级条件）；
-* 加锁阶段：``DeviceBusyError`` 为 ``BLOCKED``，其余写阶段错误为
-  ``FAILED``；
-* 模块、重启、复检阶段：``FAILED``。
-
-调用方只需给出**阶段**和异常，不再自己判断异常类型与捕获顺序。
+取消永远优先，任何阶段都映射为 ``STOPPED``；设备建立/预检阶段连接失败记
+``FAILED``，其余记 ``BLOCKED``；加锁阶段 ``DeviceBusyError`` 记 ``BLOCKED``，
+其余写阶段错误记 ``FAILED``；模块、重启、复检阶段记 ``FAILED``。调用方只需
+给出阶段和异常，不必自行判断异常类型与捕获顺序。
 """
 
 from __future__ import annotations

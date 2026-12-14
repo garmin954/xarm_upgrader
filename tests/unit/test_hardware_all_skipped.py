@@ -15,6 +15,7 @@ from typing import Any
 
 import pytest
 
+from xarm_upgrader.config.loader import load_config
 from xarm_upgrader.domain.enums.device import Architecture, ArmModel, ControllerModel
 from xarm_upgrader.domain.enums.modules import UpgradeItemType
 from xarm_upgrader.domain.enums.states import DeviceState, ModuleState
@@ -498,7 +499,7 @@ def test_parser_defaults_point_at_the_h12_rig(script: ModuleType) -> None:
     args = script.build_parser().parse_args([])
 
     assert args.ip == "192.168.1.76"
-    assert args.config == "configs/.h12_config.ini"
+    assert not hasattr(args, "config")
     assert args.preview_only is False
 
 
@@ -514,8 +515,10 @@ def test_main_preview_only_does_not_pass_a_cancellation_token(
         return {"exit_code": 0}
 
     monkeypatch.setattr(script, "execute", fake_execute)
+    config = load_config(config_file)
+    monkeypatch.setattr(script, "_load_config", lambda: config)
 
-    code = script.main(["--ip", IP, "--config", str(config_file), "--preview-only", "--json"])
+    code = script.main(["--ip", IP, "--preview-only", "--json"])
 
     assert code == 0
     assert captured["preview_only"] is True
@@ -534,8 +537,10 @@ def test_main_run_passes_a_cancellation_token(
         return {"exit_code": 0}
 
     monkeypatch.setattr(script, "execute", fake_execute)
+    config = load_config(config_file)
+    monkeypatch.setattr(script, "_load_config", lambda: config)
 
-    code = script.main(["--ip", IP, "--config", str(config_file), "--json"])
+    code = script.main(["--ip", IP, "--json"])
 
     assert code == 0
     assert captured.get("preview_only") is not True

@@ -20,7 +20,7 @@
 * 预览只读，不获取锁、不上传、不烧写、不重启；
 * 失败即停，不重试、不自动恢复；由操作员按 H23 处理；
 * 不使能、不运动、不清理设备文件；
-* ``--confirm-version`` 必须等于配置中的 pwr 目标。
+* ``--confirm-version`` 必须等于内联配置中的 pwr 目标。
 
 用法::
 
@@ -41,11 +41,12 @@ import argparse
 import contextlib
 import json
 import sys
+from pathlib import Path
 from typing import Any
 
 from xarm_upgrader.application.cancellation_service import CancellationToken
 from xarm_upgrader.application.reboot_service import RebootService
-from xarm_upgrader.config.loader import load_config
+from xarm_upgrader.config.loader import load_config_text
 from xarm_upgrader.config.models import AppConfig
 from xarm_upgrader.devices.device_factory import XArmControllerFactory
 from xarm_upgrader.domain.enums.modules import UpgradeItemType
@@ -62,7 +63,45 @@ from xarm_upgrader.upgrades.package_validation import PackageValidator
 #: 应急恢复的默认目标与测试台。
 _ITEM = UpgradeItemType.PWR
 DEFAULT_IP = "192.168.1.76"
-DEFAULT_CONFIG_PATH = "configs/pwr_upgrade_config.ini"
+
+#: 脚本内置配置；修改目标版本或路径时直接改这里。
+INLINE_CONFIG = """
+[common]
+ip_file = ips.txt
+items = pwr
+allow_arm_models = XI1305
+reboot_wait_s = 180
+connect_timeout_s = 10
+command_timeout_s = 180
+retry = 1
+flash_retry = 0
+log_dir = log
+
+[Paths]
+package_root = packages
+flash_tool_dir = tools
+
+[Versions]
+firmware_xarm = 2.8.2
+studio_xarm = 2.8.0
+servo_1305 = 5.0.19
+end_io_1305 = 3.1.6
+safe_mini = 5.6.14
+pwr_mini = 5.6.11
+"""
+
+_SCRIPT_PATH = Path(__file__).resolve()
+_PROJECT_ROOT = _SCRIPT_PATH.parents[1]
+
+
+def _load_config() -> AppConfig:
+    """加载脚本内置配置。"""
+    return load_config_text(
+        INLINE_CONFIG,
+        source=_SCRIPT_PATH,
+        project_root=_PROJECT_ROOT,
+    )
+
 
 #: 本次故障前最后一次由生产批次确认的 PWR 版本；仅用于报告与 major 校验，
 #: 不是实时读取值（控制器当前读不到 pwr 版本）。
@@ -74,12 +113,7 @@ def build_parser() -> argparse.ArgumentParser:
         description="PWR（板号 11）应急恢复烧写；跳过整包版本预检，需显式双重授权。",
     )
     parser.add_argument("--ip", default=DEFAULT_IP, help=f"控制器 IP（默认 {DEFAULT_IP}）")
-    parser.add_argument(
-        "--config",
-        default=DEFAULT_CONFIG_PATH,
-        help=f"配置文件（默认 {DEFAULT_CONFIG_PATH}，pwr 目标 5.6.11）",
-    )
-    parser.add_argument("--confirm-version", help="实际烧写时必填；必须等于配置中的 pwr 目标")
+    parser.add_argument("--confirm-version", help="实际烧写时必填；必须等于内联配置中的 pwr 目标")
     parser.add_argument(
         "--allow-pwr-recovery-write",
         action="store_true",
@@ -446,7 +480,7 @@ def main(argv: list[str] | None = None) -> int:
             return int(ExitCode.CONFIGURATION_ERROR)
 
     try:
-        config = load_config(args.config)
+        config = _load_config()
     except UpgradeError as exc:
         print(f"error: [{exc.code.value}] {exc}", file=sys.stderr)
         return int(ExitCode.CONFIGURATION_ERROR)

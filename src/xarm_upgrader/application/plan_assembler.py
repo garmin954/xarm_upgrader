@@ -1,8 +1,7 @@
-"""把设备快照装配成完整的 ``UpgradePlan``。
+"""把设备快照装配成完整 ``UpgradePlan``。
 
-本模块不连接设备、不读版本、不获取锁；输入只有 ``DeviceSnapshot`` 和
-``AppConfig``，输出是可在写操作前审计的计划。包解析由注入的
-``PackageValidator`` 完成，测试可以替换成 fake。
+不连接设备、不读版本、不获取锁；输入 ``DeviceSnapshot`` 与 ``AppConfig``，
+输出可在写操作前审计的计划。包解析由注入的 ``PackageValidator`` 完成。
 """
 
 from __future__ import annotations
@@ -220,16 +219,10 @@ def _append_safe_pwr_minor_warning(
     versions: DeviceVersions,
     warnings: list[str],
 ) -> None:
-    """Safe 与 PWR 应保持同一 ``major.minor``，不一致时只写警告。
+    """Safe 与 PWR 应保持同一 ``major.minor``，不一致时只写警告、不阻断。
 
-    平台在 2026-12-07 指出两块电源管理板属于同一固件族，次版本差距过大
-    可能不兼容；H20 中 Safe 5.6.14 / PWR 5.5.4 的组合随后让控制器进入
-    not ready。当前证据还不足以硬阻断（根因待平台确认），因此只在本次运行
-    涉及 Safe/PWR 至少一项时，比较**升级后的生效版本**并写 ``warnings``。
-
-    生效版本：模块为 ``READY`` 时取配置目标，``SKIPPED`` 时取当前版本，
-    未启用的模块取设备当前版本——这样“只升一块、另一块留在旧次版本”的
-    组合也会被提示，而不是只看配置目标。
+    只比较升级后的生效版本：``READY`` 取配置目标，``SKIPPED`` 取当前版本，
+    未启用模块取设备当前版本，因此“只升一块、另一块留在旧次版本”也会提示。
     """
     planned = {item.item: item for item in items}
     if UpgradeItemType.SAFE not in planned and UpgradeItemType.PWR not in planned:

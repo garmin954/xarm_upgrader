@@ -1,4 +1,4 @@
-"""Configuration loading and target selection."""
+"""配置加载与目标选择。"""
 
 from xarm_upgrader.config.ips import (
     normalize_ip,

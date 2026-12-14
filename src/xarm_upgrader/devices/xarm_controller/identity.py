@@ -1,13 +1,10 @@
 """xArm 控制器身份读取与校验（机械臂 XF/XI/XS + DG1000 控制器）。
 
-本模块把 SDK 只读适配器的结果组装成 ``DeviceInfo``，再应用
-``domain/policies/identity.py`` 中的纯规则：
-
-* 机械臂 SN → 机型（XF1305/XI1305/XS1305）与期望轴数；
-* 运行时轴数以 SDK ``xarm.axis`` 为准，与 SN 映射交叉校验；
-* 控制盒 SN 按 ``DG``/``DL`` + ``100`` 判定为 Lite6 系列（含 DG1000）。
-
-只读：不使能、不运动、不写参数、不调用 ``clean_error()``。
+用 SDK 只读适配器的结果组装 ``DeviceInfo``，再套用
+``domain/policies/identity.py`` 的规则：机械臂 SN 映射机型与期望轴数，
+运行时轴数以 ``xarm.axis`` 为准并与 SN 交叉校验，控制盒 SN 按
+``DG``/``DL`` + ``100`` 判定为 Lite6 系列。只读：不使能、不运动、不写参数、
+不调用 ``clean_error()``。
 """
 
 from __future__ import annotations

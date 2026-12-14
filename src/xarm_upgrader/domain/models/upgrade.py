@@ -1,4 +1,4 @@
-"""Upgrade plans, items, and installation reports."""
+"""升级计划、计划项与安装报告。"""
 
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ from xarm_upgrader.domain.models.version import Version
 
 @dataclass(frozen=True, slots=True)
 class InstallStep:
-    """One auditable step of a module installation."""
+    """模块安装中一个可审计的步骤。"""
 
     name: str
     exit_status: int | None = None
@@ -28,7 +28,7 @@ class InstallStep:
 
 @dataclass(frozen=True, slots=True)
 class InstallReport:
-    """Result returned by every upgrader implementation."""
+    """每个升级器实现返回的结果。"""
 
     item: UpgradeItemType
     started_at: datetime
@@ -71,18 +71,16 @@ class UpgradeItem:
 
 @dataclass(frozen=True, slots=True)
 class UpgradePlan:
-    """A fully validated, immutable plan; no writes have happened when this exists.
+    """完全校验后的不可变计划；生成时尚未发生任何写操作。
 
     ``warnings`` 只放**异常但未阻断**的情况（例如设备返回了可用但可疑的
-    数据）。正常的校验结果写进 ``notes``：把"包里有 3 个成员"这类信息塞进
-    warnings，会让操作员学会忽略 warnings。
+    数据）；正常校验结果写进 ``notes``，避免操作员习惯性忽略 warnings。
 
     ``versions`` 是构建计划时读到的**版本快照**。安装阶段需要它（End IO
-    判定 Boot ID、报告记录安装前版本），但安装阶段**不得重新读设备**：
-    重读会产生第二个版本来源，计划与实际执行就可能对不上。计划里的判定
-    与安装时的上下文必须来自同一次读取。
+    判定 Boot ID、报告记录安装前版本），但**不得重新读设备**：重读会产生
+    第二个版本来源，计划与实际执行可能对不上。
 
-    计划与其 ``items`` 都是冻结的：执行结果由 ``ModuleRun`` /
+    计划与其 ``items`` 都是冻结的；执行结果由 ``ModuleRun`` /
     ``ModuleResult`` 另行记录，不回写计划。
     """
 
@@ -96,7 +94,7 @@ class UpgradePlan:
 
 @dataclass(frozen=True, slots=True)
 class UpgradeContext:
-    """Injected dependencies and immutable data for one module install."""
+    """单次模块安装注入的依赖与不可变数据。"""
 
     device: DeviceInfo
     versions: DeviceVersions
@@ -110,8 +108,7 @@ class UpgradeContext:
     dry_run: bool = False
 
     def __post_init__(self) -> None:
-        # AGENTS.md rule 9: automatic driver flash retries stay at zero until
-        # the hardware team confirms a new policy in writing.
+        # 自动驱动烧写重试保持为 0，直到硬件团队书面确认新策略。
         if self.flash_retry != 0:
             raise ConfigurationError(
                 "flash_retry must be 0 in the initial release",

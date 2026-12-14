@@ -29,12 +29,13 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from pathlib import Path
 from typing import Any, Protocol
 
 from xarm_upgrader.application.models import BatchRequest
 from xarm_upgrader.application.ports import DeviceFactory
 from xarm_upgrader.application.preflight_service import PreflightService
-from xarm_upgrader.config.loader import load_config
+from xarm_upgrader.config.loader import load_config_text
 from xarm_upgrader.config.models import AppConfig
 from xarm_upgrader.devices.device_factory import XArmControllerFactory
 from xarm_upgrader.domain.exceptions import ConfigurationError, UpgradeError
@@ -44,7 +45,45 @@ from xarm_upgrader.exit_codes import ExitCode, exit_code_for_error
 from xarm_upgrader.infrastructure.logging import logging_run
 
 DEFAULT_IP = "192.168.1.76"
-DEFAULT_CONFIG_PATH = "configs/.h44_preflight_co0.ini"
+
+#: 脚本内置配置；修改目标版本、路径或超时时直接改这里。
+INLINE_CONFIG = """
+[common]
+ip_file = ips.txt
+items = firmware,studio,servo,end_io,safe,pwr
+allow_arm_models = XI1305
+preflight_co0 = true
+reboot_wait_s = 180
+connect_timeout_s = 10
+command_timeout_s = 180
+retry = 1
+flash_retry = 0
+log_dir = log
+
+[Paths]
+package_root = packages
+flash_tool_dir = tools
+
+[Versions]
+firmware_xarm = 2.8.2
+studio_xarm = 2.8.0
+servo_1305 = 5.0.19
+end_io_1305 = 3.1.7
+safe_mini = 5.6.15
+pwr_mini = 5.6.11
+"""
+
+_SCRIPT_PATH = Path(__file__).resolve()
+_PROJECT_ROOT = _SCRIPT_PATH.parents[1]
+
+
+def _load_config() -> AppConfig:
+    """加载脚本内置配置。"""
+    return load_config_text(
+        INLINE_CONFIG,
+        source=_SCRIPT_PATH,
+        project_root=_PROJECT_ROOT,
+    )
 
 
 class PlanBuilder(Protocol):
@@ -135,11 +174,6 @@ def build_parser() -> argparse.ArgumentParser:
         description="H44 受控生产预检 CO0 真机探针（只读预检，不安装、不重启）。",
     )
     parser.add_argument("--ip", default=DEFAULT_IP, help=f"控制器 IP（默认 {DEFAULT_IP}）")
-    parser.add_argument(
-        "--config",
-        default=DEFAULT_CONFIG_PATH,
-        help=f"配置文件（默认 {DEFAULT_CONFIG_PATH}，必须含 preflight_co0 = true）",
-    )
     parser.add_argument("--json", action="store_true", help="以 JSON 输出")
     return parser
 
@@ -147,7 +181,7 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
-        config = load_config(args.config)
+        config = _load_config()
         with logging_run(config.common.log_dir):
             report = execute(args.ip, config)
     except UpgradeError as exc:

@@ -58,6 +58,7 @@ import sys
 import time
 from collections.abc import Callable
 from functools import partial
+from pathlib import Path
 from typing import Any, Protocol
 
 from xarm_upgrader.api import run_upgrade
@@ -65,7 +66,7 @@ from xarm_upgrader.application.cancellation_service import CancellationService
 from xarm_upgrader.application.models import BatchRequest
 from xarm_upgrader.application.ports import DeviceFactory
 from xarm_upgrader.application.preflight_service import PreflightService
-from xarm_upgrader.config.loader import load_config
+from xarm_upgrader.config.loader import load_config_text
 from xarm_upgrader.config.models import AppConfig
 from xarm_upgrader.devices.device_factory import XArmControllerFactory
 from xarm_upgrader.domain.cancellation import CancellationCheck
@@ -97,7 +98,45 @@ _identity_dict = partial(identity_dict, include_architecture=False)
 
 #: 测试台便利默认值；实际连接后仍执行完整身份、机型与包校验。
 DEFAULT_IP = "192.168.1.76"
-DEFAULT_CONFIG_PATH = "configs/.h11_config.ini"
+
+#: 脚本内置配置；修改目标版本、路径或超时时直接改这里。
+INLINE_CONFIG = """
+[common]
+ip_file = ips.txt
+items = firmware,studio,servo,end_io,safe,pwr
+allow_arm_models = XI1305
+reboot_wait_s = 180
+connect_timeout_s = 10
+command_timeout_s = 180
+retry = 1
+flash_retry = 0
+log_dir = log
+
+[Paths]
+package_root = packages
+flash_tool_dir = tools
+
+[Versions]
+firmware_xarm = 2.8.2
+studio_xarm = 2.8.0
+servo_1305 = 5.0.19
+end_io_1305 = 3.1.7
+safe_mini = 5.6.15
+pwr_mini = 5.6.11
+"""
+
+_SCRIPT_PATH = Path(__file__).resolve()
+_PROJECT_ROOT = _SCRIPT_PATH.parents[1]
+
+
+def _load_config() -> AppConfig:
+    """加载脚本内置配置。"""
+    return load_config_text(
+        INLINE_CONFIG,
+        source=_SCRIPT_PATH,
+        project_root=_PROJECT_ROOT,
+    )
+
 
 #: H11 计划必须覆盖全部六个模块，复检才会读取六类版本。
 _REQUIRED_ITEMS = frozenset(UpgradeItemType)
@@ -1175,11 +1214,6 @@ def build_parser() -> argparse.ArgumentParser:
         description="H11 生产 run_upgrade() 重启后六类复检真机联调。",
     )
     parser.add_argument("--ip", default=DEFAULT_IP, help=f"控制器 IP（默认 {DEFAULT_IP}）")
-    parser.add_argument(
-        "--config",
-        default=DEFAULT_CONFIG_PATH,
-        help=f"配置文件（默认 {DEFAULT_CONFIG_PATH}）",
-    )
     parser.add_argument("--confirm-version", help="实际执行时必填；必须等于 studio 目标版本")
     parser.add_argument(
         "--allow-write",
@@ -1212,7 +1246,7 @@ def main(argv: list[str] | None = None) -> int:
         return int(ExitCode.CONFIGURATION_ERROR)
 
     try:
-        config = load_config(args.config)
+        config = _load_config()
     except UpgradeError as exc:
         print(f"error: [{exc.code.value}] {exc}", file=sys.stderr)
         return int(exit_code_for_error(exc))

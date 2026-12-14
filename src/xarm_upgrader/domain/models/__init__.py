@@ -1,4 +1,4 @@
-"""Domain model exports."""
+"""领域模型导出。"""
 
 from xarm_upgrader.domain.models.commands import RemoteCommandResult
 from xarm_upgrader.domain.models.device import AxisVersion, DeviceInfo, DeviceVersions

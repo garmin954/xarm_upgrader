@@ -1,12 +1,8 @@
 # ruff: noqa: E501
-"""Studio 安装脚本（逐字移植，仅供 ``studio.installer`` 导入）。
+"""Studio 安装脚本，仅供 ``studio.installer`` 导入。
 
-脚本正文必须与 ``xarm_new_product_tool`` 的 ``remote_cmd.py:38-113`` 保持
-逐字一致，因此其中包含超长行；E501 在本文件内关闭，单元测试
-``test_install_script_is_verbatim_production_copy`` 会在内容被改动时失败。
-
-单独成文件的原因：放在 ``installer.py`` 里只能靠文件级 noqa 关掉整个模块的
-行宽检查，会把普通代码一并放宽。
+脚本正文含超长行，E501 在本文件内关闭；单独成文件以免放宽整个模块的行宽
+检查。脚本内容不应改动。
 """
 
 from __future__ import annotations

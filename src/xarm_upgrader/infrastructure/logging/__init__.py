@@ -1,4 +1,4 @@
-"""Logging configuration with redaction and device context."""
+"""日志配置：脱敏与设备上下文。"""
 
 from __future__ import annotations
 
@@ -36,12 +36,12 @@ LOG_DATE_FORMAT = "%Y-%m-%d %H:%M:%S"
 
 
 def build_formatter() -> logging.Formatter:
-    """Return the documented, redacting log-line formatter."""
+    """返回统一格式、带脱敏的日志行格式化器。"""
     return RedactingFormatter(LOG_FORMAT, datefmt=LOG_DATE_FORMAT)
 
 
 def get_logger() -> logging.Logger:
-    """Return the package logger without configuring handlers."""
+    """返回包 logger，不配置 handler。"""
     return logging.getLogger(LOGGER_NAME)
 
 
@@ -97,11 +97,10 @@ class LoggingProgressLogger:
 
 
 class LoggingProgressReporter:
-    """``ProgressReporter`` 的生产实现：写入一个已配置的 logger。
+    """把进度报告写入一个已配置的 logger。
 
-    ``logger`` 缺省为包 logger；``LoggingRun`` 会把同一次运行的 logger 传给
-    本类，库调用方也可以传入自己的 logger。``renderer`` 缺省为文本
-    renderer；将来需要 JSON 审计时，只需传入另一个 ``ProgressRenderer``。
+    ``logger`` 缺省为包 logger，库调用方也可传入自己的 logger；``renderer``
+    缺省为文本 renderer，传入其它 ``ProgressRenderer`` 即可切换渲染方式。
     """
 
     __slots__ = ("_logger", "_renderer")
@@ -171,10 +170,9 @@ class LoggingRun:
     def log_signal(self, message: str) -> None:
         """在信号处理器内把一条 WARNING 追加到日志文件。
 
-        SIGINT 可能正好打断一次日志写入；若在处理器里走 ``logging``，会再次
-        申请同一个 handler 锁而死锁。这里用独立的文件描述符追加，打开、
-        写入、关闭都很短，不长期持有 fd，因此不会阻止日志轮转。
-        处理器不能抛异常，所有文件错误都静默忽略。
+        处理器内不能走 ``logging``，否则可能再次申请同一个 handler 锁而死锁；
+        这里用独立文件描述符短时追加，不长期持有 fd，不影响日志轮转。所有
+        文件错误都静默忽略，处理器不能抛异常。
         """
         line = (
             f"[{datetime.now().strftime(LOG_DATE_FORMAT)}] [WARNING] [-] [-] [Ctrl+C] {message}\n"
@@ -215,7 +213,7 @@ def logging_run(
     level: int = logging.INFO,
     console: bool = True,
 ) -> LoggingRun:
-    """为一次运行创建 handler 并返回可关闭的句柄"""
+    """为一次运行创建 handler，返回可关闭的句柄。"""
     log_path = log_dir / LOG_FILENAME
     try:
         log_dir.mkdir(parents=True, exist_ok=True)

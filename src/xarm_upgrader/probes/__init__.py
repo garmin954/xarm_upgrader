@@ -1,4 +1,4 @@
-"""实机诊断脚本共用的 probe runner 与报告投影。"""
+"""诊断脚本共用的 probe runner 与报告投影。"""
 
 from xarm_upgrader.probes.report import (
     batch_summary,

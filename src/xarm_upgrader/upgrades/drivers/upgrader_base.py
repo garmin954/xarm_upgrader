@@ -1,21 +1,9 @@
 """驱动板升级器的共同部分。
 
-四个驱动模块（Servo / End IO / Safe / PWR）的安装流程完全一致：
-
-1. 把**本模块**的板号请求交给 ``ControllerFlashTool.flash()``；
-2. 把 ``FlashSession`` 转成统一的 ``InstallReport``。
-
-真正的差别只有两处：板号集合（Servo 是 1..N，其它各一块），以及
-``io_version`` 只有末端板需要。
-
-**为什么每个模块单独调用一次 ``flash()``**：`flash.py` 每次调用都会执行
-kill → `rmmod amba-pl011` → `insmod` → 烧写。若把四个模块合并成一次会话，
-所有板卡会在**同一次**驱动切换后连续烧写；一旦中途失败，现场停留在
-"驱动已切换、服务已停止"的状态，且无法区分是哪一块板造成的。按模块分开
-调用，失败边界与报告边界一致（``DRIVER_FLASH.md §8``：任一板失败立即停止）。
-
-代价是每个模块都要重新上传/解压一次工具归档。这是有意的：把"工具准备"
-与"烧写"绑定在同一个事务里，避免出现"工具是上一轮留下的旧版本"这种状态。
+四个驱动模块（Servo / End IO / Safe / PWR）都把本模块的板号请求交给
+``ControllerFlashTool.flash()``，再把 ``FlashSession`` 转成 ``InstallReport``。
+每个模块单独调用一次 ``flash()``：每次都会 kill 进程并切换串口驱动，失败
+边界因此与报告边界一致，任一板失败立即停止。
 """
 
 from __future__ import annotations

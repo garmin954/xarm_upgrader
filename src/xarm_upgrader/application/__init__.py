@@ -1,4 +1,4 @@
-"""Application services coordinating validated use cases."""
+"""应用层服务：编排已校验的升级用例。"""
 
 from xarm_upgrader.application.batch_manager import BatchManager
 from xarm_upgrader.application.cancellation_service import (

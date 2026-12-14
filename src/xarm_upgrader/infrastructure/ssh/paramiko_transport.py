@@ -1,14 +1,10 @@
 """基于 Paramiko 的 SSH/SFTP 传输实现。
 
-由旧项目 ``common/transport/ssh.py`` 的 ``SSHTransport`` 改造而来，已剥离框架耦合：
+连接、命令和传输全部带显式超时；sudo 密码经 stdin 写入，不进入命令字符串、
+结果对象或日志。上传进度通过可选回调传递，不内置控制器密码，也不删除或
+改写 ``known_hosts``。
 
-* 不使用 ``GLOBAL`` 单例，也不用 ``report_que``；上传进度通过可选回调传递；
-* 不内置控制器密码，也不删除 ``~/.ssh/known_hosts``；
-* 连接、命令和传输全部带显式超时；
-* sudo 密码经 stdin 写入，不会出现在命令字符串、结果对象或日志中。
-
-具体实现与 ``transport.py`` 分离，基础安装不会导入 paramiko；
-只有使用 ``device`` 可选依赖时才加载本模块。
+paramiko 延迟导入，基础安装不会加载本模块。
 """
 
 from __future__ import annotations
@@ -299,12 +295,9 @@ class ParamikoSshTransport:
     def _drain(self, channel: Any, timeout_s: float) -> tuple[str, str, int]:
         """读取通道直到 EOF，按墙钟 deadline 控制总时长。
 
-        直接用阻塞 ``recv()``：paramiko 在通道 EOF 时返回空 ``bytes``，
-        这是唯一可靠的结束信号。轮询 ``recv_ready()`` 会在跨 SSH 包时出现
-        假空窗，导致静默截断（实机 15337 字节曾被截到 13202）。
-
-        ``channel.settimeout()`` 已由调用方设置为本次超时，单次 ``recv``
-        阻塞不会超过它；这里再叠加墙钟 deadline 防止整体超时。
+        阻塞 ``recv()`` 在通道 EOF 时返回空 ``bytes``，这是可靠的结束信号；
+        轮询 ``recv_ready()`` 会因跨 SSH 包出现假空窗而静默截断。单次
+        ``recv`` 不超过调用方设置的超时，这里再叠加墙钟 deadline 防止整体超时。
         """
         paramiko = _import_paramiko()
         deadline = self._clock() + timeout_s

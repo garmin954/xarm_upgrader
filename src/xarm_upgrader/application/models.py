@@ -1,4 +1,4 @@
-"""Application-layer request/session models."""
+"""应用层请求与会话数据模型。"""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ from xarm_upgrader.domain.models.upgrade import InstallReport
 
 @dataclass(frozen=True, slots=True)
 class BatchRequest:
-    """A validated set of targets and the configuration for this run."""
+    """已校验的目标 IP 集合与本次运行配置。"""
 
     ips: tuple[str, ...]
     config: AppConfig
@@ -35,7 +35,7 @@ class DeviceSnapshot:
 
 @dataclass(frozen=True, slots=True)
 class ModuleRun:
-    """One module's execution outcome inside a device run.
+    """设备运行中单个模块的执行结果。
 
     ``state`` 只使用安装阶段的取值（``SKIPPED`` / ``INSTALLED`` / ``FAILED``）；
     重启复检通过后才由 ``VerificationService`` 提升为 ``VERIFIED``。

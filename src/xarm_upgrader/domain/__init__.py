@@ -1,4 +1,4 @@
-"""Domain layer: models, enums, policies, and exceptions."""
+"""领域层：模型、枚举、策略与异常。"""
 
 from xarm_upgrader.domain.enums import (
     Architecture,

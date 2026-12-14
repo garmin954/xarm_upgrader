@@ -1,4 +1,4 @@
-"""Path-containment and safe file iteration helpers."""
+"""路径包含校验与安全文件遍历辅助函数。"""
 
 from __future__ import annotations
 
@@ -10,10 +10,10 @@ from xarm_upgrader.domain.exceptions import ResourceValidationError
 
 
 def resolve_within(base: Path, value: str | Path) -> Path:
-    """Resolve ``value`` under ``base`` and reject traversal or escape.
+    """在 ``base`` 下解析 ``value``，拒绝穿越或逃逸。
 
-    Absolute paths inside ``base`` are accepted. Any path resolving outside
-    ``base`` (including via symlinks) raises ``ResourceValidationError``.
+    接受位于 ``base`` 内的绝对路径；任何解析到 ``base`` 之外（包括经符号
+    链接）的路径都抛 ``ResourceValidationError``。
     """
     base_resolved = base.resolve(strict=False)
     candidate = Path(value)
@@ -46,7 +46,7 @@ def resolve_within(base: Path, value: str | Path) -> Path:
 
 
 def resolve_input_path(base: Path, value: str | Path) -> Path:
-    """Resolve a user-supplied input path, allowing absolute locations."""
+    """解析用户提供的输入路径，允许使用绝对位置。"""
     candidate = Path(value)
     if candidate.is_absolute():
         return candidate.resolve(strict=False)
@@ -62,7 +62,7 @@ def _raise_walk_error(error: OSError) -> None:
 
 
 def iter_regular_files(root: Path) -> Iterator[Path]:
-    """Yield regular, non-symlink files below ``root`` without following links."""
+    """遍历 ``root`` 下的普通文件，不跟随符号链接并跳过符号链接文件。"""
     for directory, _dirnames, filenames in os.walk(
         root, onerror=_raise_walk_error, followlinks=False
     ):

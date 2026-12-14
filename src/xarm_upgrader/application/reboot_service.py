@@ -1,22 +1,8 @@
-"""控制器整机重启与重连等待。
+"""下发一次 ``sudo reboot`` 并等待设备重连恢复。
 
-对应 ``docs/ARCHITECTURE.md §9`` 与 ``docs/REUSE_MAP.md §10``：
-
-1. 下发 ``sudo reboot``。命令抛异常或连接中断都属正常：设备重启会主动断开
-   SSH，``sudo reboot`` 往往拿不到返回码，因此**不能用命令退出码判断重启
-   是否生效**。
-2. 在 ``timeout_s`` 内等待设备重新可用。探测顺序（TCP 22 → SSH ``true`` →
-   18333 → SDK ``connect()``）由 ``DeviceSession.wait_until_ready()`` 负责；
-   本层不直接开 socket，因为 Application 层不实现传输细节。
-3. 就绪与否**只由设备能否重新连上决定**。旧项目 ``firmware.py:428-447``
-   无论结果都置 ``reboot_result=True``，且完全没有等待；这里补上等待。
-4. 不重试重启。每次调用只下发一次；等待失败就是失败，交回编排层记录。
-
-**已知限制**：如果设备根本没重启（例如 ``sudo reboot`` 因权限或密码失败），
-而 ``wait_until_ready()`` 在同一个仍存活的会话上立即返回 ``True``，本服务无法
-区分"重启很快"与"从未重启"。真正的检测依赖 Phase 2 的会话实现：
-``reboot()`` 必须让会话失效，``wait_until_ready()`` 必须重新建立连接。
-这是 ``DeviceSession`` 的契约，本层不靠字符串匹配或日志猜测。
+重启会主动断开 SSH，命令退出码不可靠，就绪与否只由能否重新连上决定；
+探测顺序由 ``DeviceSession.wait_until_ready()`` 负责。每次调用只下发一次，
+等待失败即失败。``reboot()`` 使会话失效，避免把未重启误判为已恢复。
 """
 
 from __future__ import annotations
@@ -83,13 +69,11 @@ class RebootService:
         timeout_s: float,
         cancellation: CancellationCheck | None = None,
     ) -> RebootOutcome:
-        """下发一次重启并等待恢复。
+        """下发一次重启并等待恢复；``timeout_s`` 是等待重连的总时限，必须为正。
 
-        ``timeout_s`` 是**等待重连**的总时限，必须为正。
-
-        取消只在重启命令下发**之前**检查：命令一旦发出，中断客户端不会让
-        设备更快恢复，反而可能留下无法确认的状态。等待结束后由调用方决定
-        是否因取消而放弃后续模块（``UPGRADE_FLOW.md §4``）。
+        取消只在重启命令下发前检查：命令一旦发出，中断客户端不会让设备更快
+        恢复，反而可能留下无法确认的状态。等待结束后由调用方决定是否因取消
+        而放弃后续模块。
         """
         if timeout_s <= 0:
             raise ConfigurationError(

@@ -1,4 +1,4 @@
-"""Version value object that preserves the raw string read from a device."""
+"""保留设备原始字符串的版本值对象。"""
 
 from __future__ import annotations
 
@@ -13,12 +13,10 @@ _ABSENT_VERSION = "*.*.*"
 
 @dataclass(frozen=True, slots=True)
 class Version:
-    """A semantic version plus the exact text it came from.
+    """语义版本及产生它的原始文本。
 
-    ``triple`` is ``None`` when the raw value is not a plain
-    ``major.minor.patch`` string. Such a version must block an upgrade; it
-    must never be treated as compatible. ``raw`` is always preserved so
-    reports show exactly what the device returned.
+    原始值不是纯 ``major.minor.patch`` 时 ``triple`` 为 ``None``；此类版本
+    必须阻断升级，绝不能视为兼容。``raw`` 始终保留，报告可精确呈现设备返回值。
     """
 
     raw: str
@@ -26,7 +24,7 @@ class Version:
 
     @classmethod
     def try_parse(cls, raw: str) -> Version:
-        """Parse without raising; unparseable input keeps ``triple=None``."""
+        """解析但不抛异常；无法解析时保留 ``triple=None``。"""
         match = _VERSION_PATTERN.fullmatch(raw.strip())
         if match is None:
             return cls(raw=raw)
@@ -34,7 +32,7 @@ class Version:
 
     @classmethod
     def parse(cls, raw: str) -> Version:
-        """Parse strictly, raising ``VersionParseError`` on malformed input."""
+        """严格解析；格式错误时抛 ``VersionParseError``。"""
         version = cls.try_parse(raw)
         if version.triple is None:
             raise VersionParseError(f"cannot parse version: {raw!r}")
@@ -42,7 +40,7 @@ class Version:
 
     @classmethod
     def absent(cls) -> Version:
-        """Return the sentinel used by the SDK for a missing board."""
+        """返回 SDK 用于缺失板卡的哨兵版本。"""
         return cls(raw=_ABSENT_VERSION)
 
     @property
@@ -63,19 +61,19 @@ class Version:
 
     @property
     def normalized(self) -> str:
-        """Return ``major.minor.patch`` or the untouched raw value."""
+        """返回 ``major.minor.patch``，无法解析时返回原始值。"""
         if self.triple is None:
             return self.raw
         return ".".join(str(part) for part in self.triple)
 
     def require_triple(self) -> tuple[int, int, int]:
-        """Return the parsed triple or raise a typed parse error."""
+        """返回解析后的三元组，否则抛出带类型的解析错误。"""
         if self.triple is None:
             raise VersionParseError(f"cannot parse version: {self.raw!r}")
         return self.triple
 
     def same_as(self, other: Version) -> bool:
-        """Compare parsed numeric values; false when either side is invalid."""
+        """比较解析后的数值；任一方无效时返回 ``False``。"""
         return self.triple is not None and self.triple == other.triple
 
     def __str__(self) -> str:

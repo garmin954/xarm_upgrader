@@ -1,26 +1,8 @@
 """xArm Studio 离线安装、备份与回滚。
 
-移植自 ``xarm_new_product_tool`` 的 ``remote_cmd.py:38-113``（安装脚本）、
-``406-520``（``install_offline`` 主流程）与 ``358-403``（关键文件大小），
-并修复旧项目缺陷：
-
-1. **回滚命令缺逗号**：旧代码把三条 ``sudo ...`` 拼成一条字符串，实际执行
-   的是 ``sudo rm -rf <software> sudo mv ...``，新 ``software`` 与备份会被
-   一起删掉。这里逐条执行并逐步检查。
-2. **备份返回值未检查**：``chown`` / ``rm`` / ``mv`` 任一失败立即中止。
-3. **大小比对被注释**：恢复"远端大小 == 包内大小"的校验。
-4. **备份清理时机**：成功后保留 ``software-bak``，由编排层在重启复检通过后
-   调用 ``after_verification()``；失败立即回滚。
-5. **``echo '<脚本>' > file``**：改为脚本经 SFTP 上传。
-6. ``json.loads(data, encoding=...)`` 在 Python 3.9+ 报错，改用 ``json.loads``。
-
-另外一处**有意偏离生产工具**：进程清理改为按可执行文件路径前缀匹配，
-避免 ``pkill -f`` 匹配到自身。残留 ``software-bak`` 不阻断安装（生产
-工具安装前直接删除）；成功路径仍会在重启复检通过后统一清理。
-
-安装脚本逐字移植（``remote_cmd.py:38-113``）：外层解到 ``/tmp``，内层
-``/tmp/linux/xarm.tar.gz`` 解到 ``/tmp/linux``，再把 ``/tmp/linux/xarm/*``
-逐项移入 ``$2``；``config`` 目录按文件覆盖。
+外层包解到 ``/tmp``，内层 ``/tmp/linux/xarm.tar.gz`` 解到 ``/tmp/linux``，
+再把 ``/tmp/linux/xarm/*`` 移入目标目录；``config`` 按文件覆盖。安装成功
+保留 ``software-bak``，复检通过后清理；失败立即回滚。
 """
 
 from __future__ import annotations
@@ -149,8 +131,8 @@ class StudioInstaller:
                 error_code=exc.code,
             )
 
-        # install 脚本会把包内 config/* 覆盖到现场，其中 release_config.json 已知
-        # 语法损坏。先留存现场原文件，供写回时兜底。
+        # 安装脚本会用包内 config/* 覆盖现场；先留存现场 release_config.json，
+        # 供写回时兜底。
         previous_config = self._read_release_config(device, context)
 
         # 只有 backup_software 成功后 ``software`` 才被移走；在此之前失败绝不能
@@ -292,11 +274,9 @@ class StudioInstaller:
     ) -> InstallStep:
         """检测上一轮遗留的 ``software-bak``；只记录，不阻断安装。
 
-        生产工具（``remote_cmd.py:423``）安装前无条件 ``rm -rf`` 旧备份。
-        本工具保留旧目录并继续安装；成功路径仍会在重启复检通过后把整个
-        ``software-bak`` 删除。若旧备份已存在，随后 ``mv software
-        software-bak`` 会把本轮 ``software`` 移进旧备份目录；失败回滚时会
-        恢复旧备份本身，而不是本轮刚移走的目录。
+        旧备份保留原地，成功路径在复检通过后统一删除。若旧备份已存在，
+        ``mv software software-bak`` 会移入其子目录；失败回滚恢复的是旧备份
+        本身，而不是本轮刚移走的目录。
         """
         result = device.execute_command(
             f"test -e {REMOTE_BACKUP_DIR} && echo present || echo absent",
@@ -318,18 +298,10 @@ class StudioInstaller:
     def _stop_studio(self, device: DeviceSession, context: UpgradeContext) -> InstallStep:
         """停止 Studio 相关进程。
 
-        移植生产工具（``studio.py:84-96``）的 ``ps -aux | grep <名字> | kill -9``，
-        但修正两处会伤到自己的写法：
-
-        * 生产用 ``grep <名字>``，会把 ``grep`` 自身和**执行该命令的 shell**
-          （命令行里含名字）一起匹配进去；这里按 ``$11`` 字段做**可执行文件
-          名精确匹配**，并显式排除 ``sh``/``bash``/``awk``/``ps``/``grep``/
-          ``sudo``。
-        * 生产把多个 ``kill`` 串在同一通道里，误杀自身会截断后续命令；这里按
-          进程名逐个使用**独立命令**，单条失败不影响其余。
-
-        非零退出码不算失败：目标进程本来就不存在时 ``kill`` 返回非零属正常，
-        生产工具同样忽略该返回值；日志里只记录"未能确认"的进程名。
+        按 ``$11`` 字段做可执行文件名精确匹配，并排除 ``sh``/``bash``/
+        ``awk``/``ps``/``grep``/``sudo``；每个进程名独立执行，单条失败不
+        影响其余。目标进程本来就不存在时 ``kill`` 返回非零属正常，不计为
+        失败，只记录“未能确认”的进程名。
         """
         process_names = ("xarmdaemon", "xarmcore", "xarmparam", "xarm_jedi")
         not_confirmed: list[str] = []
@@ -390,7 +362,7 @@ class StudioInstaller:
         return InstallStep(name="backup_software", exit_status=exit_status)
 
     def _upload_script(self, device: DeviceSession, context: UpgradeContext) -> InstallStep:
-        """经 SFTP 上传安装脚本并赋执行权限（不用 ``echo``）。"""
+        """经 SFTP 上传安装脚本并赋予执行权限。"""
         with tempfile.TemporaryDirectory(prefix="xarm-studio-") as tmp_dir:
             local_script = Path(tmp_dir) / "install_studio.sh"
             local_script.write_text(INSTALL_SCRIPT, encoding="utf-8", newline="\n")
@@ -489,9 +461,8 @@ class StudioInstaller:
     ) -> dict[str, object] | None:
         """在安装前读取现场 ``release_config.json`` 作为写回基线。
 
-        安装脚本会用包内 ``config/*`` 覆盖现场，而包内该文件是 2023 年的下载
-        清单且 JSON 语法损坏（缺逗号）。若不先留存现场版本，安装后就再也读不到
-        可用的基线。
+        安装脚本会用包内 ``config/*`` 覆盖现场，而包内该文件可能 JSON 语法
+        损坏；不先留存现场版本，安装后就无从获得可用基线。
         """
         result = device.execute_command(
             f"cat {REMOTE_RELEASE_CONFIG}",
@@ -543,12 +514,7 @@ class StudioInstaller:
         return InstallStep(name="write_release_config", message=f"version={version}")
 
     def _rollback(self, device: DeviceSession, context: UpgradeContext) -> InstallStep:
-        """回滚到 ``software-bak``，逐条执行并检查退出码。
-
-        旧代码（``remote_cmd.py:493-497``）三条命令缺逗号，被拼成一条，实际是
-        ``sudo rm -rf <software> sudo mv ... sudo chown ...``，新 ``software``
-        与备份会一起被删。
-        """
+        """回滚到 ``software-bak``，逐条执行并检查退出码。"""
         commands = (
             f"rm -rf {REMOTE_SOFTWARE_DIR}",
             f"mv {REMOTE_BACKUP_DIR} {REMOTE_SOFTWARE_DIR}",
@@ -610,8 +576,8 @@ def _parse_sizes(stdout: str) -> dict[str, int]:
 def _package_info(package: Package, package_path: Path) -> StudioPackageInfo:
     """优先使用计划阶段已校验的元数据，避免安装时再次扫描归档。
 
-    直接构造 ``Package``（测试、脚本）时没有 ``inspection``，此时回退到
-    ``read_package_info``，保持安装器自己的最后一道结构校验。
+    没有 ``inspection`` 时回退到 ``read_package_info``，保留最后一道结构
+    校验。
     """
     inspection = package.inspection
     if inspection is not None and inspection.key_file_sizes:

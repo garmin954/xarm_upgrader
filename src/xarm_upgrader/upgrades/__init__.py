@@ -1,4 +1,4 @@
-"""Upgrade module implementations."""
+"""升级模块实现。"""
 
 from xarm_upgrader.domain.policies.ordering import UPGRADE_ORDER
 from xarm_upgrader.upgrades.base import BaseUpgrader

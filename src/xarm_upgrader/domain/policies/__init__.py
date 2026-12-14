@@ -1,4 +1,4 @@
-"""Domain policies."""
+"""领域策略。"""
 
 from xarm_upgrader.domain.policies.architecture import (
     UNAME_TO_ARCHITECTURE,

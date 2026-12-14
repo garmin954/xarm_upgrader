@@ -1,1 +1,1 @@
-"""Infrastructure adapters and cross-cutting utilities."""
+"""基础设施适配器与横切工具。"""

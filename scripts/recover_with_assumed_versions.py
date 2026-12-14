@@ -18,13 +18,11 @@
 
     python scripts/recover_with_assumed_versions.py \\
         --ip 192.168.1.76 \\
-        --config configs/.restore_servo_5.0.19.ini \\
         --module servo --current-version 5.0.18 \\
         --assume-motors-disabled --ack-recovery
 
     python scripts/recover_with_assumed_versions.py \\
         --ip 192.168.1.76 \\
-        --config configs/.restore_end_io_3.1.7.ini \\
         --module end_io --current-version 3.1.6 --ack-recovery
 
 退出码：模块 ``INSTALLED`` 为 0；未安装为 1；参数/依赖错误为 2。
@@ -36,11 +34,12 @@ import argparse
 import contextlib
 import sys
 from dataclasses import replace
+from pathlib import Path
 
 from xarm_upgrader.api import run_upgrade
 from xarm_upgrader.application.models import BatchRequest
 from xarm_upgrader.application.preflight_service import PreflightService
-from xarm_upgrader.config.loader import load_config
+from xarm_upgrader.config.loader import load_config_text
 from xarm_upgrader.config.models import AppConfig
 from xarm_upgrader.devices.device_factory import XArmControllerFactory
 from xarm_upgrader.domain.enums.modules import UpgradeItemType
@@ -53,6 +52,70 @@ from xarm_upgrader.domain.ports import DeviceSession
 from xarm_upgrader.exit_codes import ExitCode
 from xarm_upgrader.infrastructure.logging import logging_run
 from xarm_upgrader.probes.runner import ForwardingSession
+
+#: 模块 -> 脚本内置恢复配置；修改目标版本或路径时直接改这里。
+INLINE_CONFIG_BY_MODULE: dict[UpgradeItemType, str] = {
+    UpgradeItemType.SERVO: """
+[common]
+ip_file = ips.txt
+items = servo
+allow_arm_models = XF1305
+reboot_wait_s = 180
+connect_timeout_s = 10
+command_timeout_s = 180
+retry = 1
+flash_retry = 0
+log_dir = log
+
+[Paths]
+package_root = packages
+flash_tool_dir = tools
+
+[Versions]
+firmware_xarm = 2.8.2
+studio_xarm = 2.8.0
+servo_1305 = 5.0.16
+end_io_1305 = 3.1.7
+safe_mini = 5.5.4
+pwr_mini = 5.5.4
+""",
+    UpgradeItemType.END_IO: """
+[common]
+ip_file = ips.txt
+items = end_io
+allow_arm_models = XF1305
+reboot_wait_s = 180
+connect_timeout_s = 10
+command_timeout_s = 180
+retry = 1
+flash_retry = 0
+log_dir = log
+
+[Paths]
+package_root = packages
+flash_tool_dir = tools
+
+[Versions]
+firmware_xarm = 2.8.0
+studio_xarm = 2.8.0
+servo_1305 = 5.0.19
+end_io_1305 = 3.1.7
+safe_mini = 5.5.4
+pwr_mini = 5.5.4
+""",
+}
+
+_SCRIPT_PATH = Path(__file__).resolve()
+_PROJECT_ROOT = _SCRIPT_PATH.parents[1]
+
+
+def _load_config(module: UpgradeItemType) -> AppConfig:
+    """加载指定模块的内联配置。"""
+    return load_config_text(
+        INLINE_CONFIG_BY_MODULE[module],
+        source=_SCRIPT_PATH,
+        project_root=_PROJECT_ROOT,
+    )
 
 
 class AssumedVersionSession(ForwardingSession):
@@ -205,7 +268,6 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument("--ip", required=True, help="控制器 IP")
-    parser.add_argument("--config", required=True, help="只启用单个模块的恢复配置")
     parser.add_argument(
         "--module",
         required=True,
@@ -299,7 +361,7 @@ def main(argv: list[str] | None = None) -> int:
         return int(ExitCode.CONFIGURATION_ERROR)
 
     try:
-        config = load_config(args.config)
+        config = _load_config(module)
     except UpgradeError as exc:
         print(f"error: [{exc.code.value}] {exc}", file=sys.stderr)
         return int(ExitCode.CONFIGURATION_ERROR)

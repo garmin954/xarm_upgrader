@@ -1,4 +1,4 @@
-"""Device identity and version snapshots."""
+"""设备身份与版本快照。"""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from xarm_upgrader.domain.models.version import Version
 
 @dataclass(frozen=True, slots=True)
 class DeviceInfo:
-    """Identity data required before any write operation is allowed."""
+    """任何写操作前必须校验的身份数据。"""
 
     ip: str
     arm_sn: str
@@ -25,7 +25,7 @@ class DeviceInfo:
 
 @dataclass(frozen=True, slots=True)
 class AxisVersion:
-    """Version of one servo axis; missing axes are omitted."""
+    """单个伺服轴的版本；缺失的轴会被省略。"""
 
     axis: int
     version: Version
@@ -33,7 +33,7 @@ class AxisVersion:
 
 @dataclass(frozen=True, slots=True)
 class DeviceVersions:
-    """All module versions read from a device at one point in time."""
+    """某一时刻从设备读取的全部模块版本。"""
 
     firmware: Version | None = None
     studio: Version | None = None
@@ -43,9 +43,9 @@ class DeviceVersions:
     pwr: Version | None = None
 
     def single_item_version(self, item: UpgradeItemType) -> Version | None:
-        """Return the version for a single-valued module.
+        """返回单值模块的版本。
 
-        Servo is intentionally excluded because it is multi-axis.
+        Servo 为多轴模块，刻意排除；请改用 servo 元组。
         """
         if item is UpgradeItemType.SERVO:
             msg = "servo versions are multi-axis; use the servo tuple"

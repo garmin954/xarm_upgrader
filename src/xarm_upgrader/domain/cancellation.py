@@ -1,4 +1,4 @@
-"""Cancellation boundary contract shared by application and upgraders."""
+"""应用层与升级器共享的取消边界约定。"""
 
 from __future__ import annotations
 
@@ -6,10 +6,9 @@ from typing import Protocol
 
 
 class CancellationCheck(Protocol):
-    """Read-only cancellation view passed into I/O-capable components.
+    """传入可执行 I/O 组件的只读取消视图。
 
-    Implementations must only flip a flag here. They must raise
-    ``UpgradeCancelled`` solely at a caller-defined safe boundary.
+    实现只能在此翻转标志；只能在调用方定义的安全边界抛出 ``UpgradeCancelled``。
     """
 
     @property

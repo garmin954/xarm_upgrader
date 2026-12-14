@@ -1,4 +1,7 @@
-"""IP file parsing and target selection."""
+"""IP 文件解析与目标选择。
+
+任何格式错误的行都视为配置错误，不静默跳过。
+"""
 
 from __future__ import annotations
 
@@ -10,7 +13,7 @@ from xarm_upgrader.domain.exceptions import ConfigurationError
 
 
 def normalize_ip(value: str) -> str:
-    """Validate one IPv4 address and return its canonical text form."""
+    """校验单个 IPv4 地址并返回规范文本形式。"""
     try:
         return str(ipaddress.IPv4Address(value.strip()))
     except ValueError as exc:
@@ -22,7 +25,7 @@ def normalize_ip(value: str) -> str:
 
 
 def normalize_ips(values: Iterable[str]) -> tuple[str, ...]:
-    """Normalize and de-duplicate IPs while preserving first-seen order."""
+    """规范化 IP 并去重，保留首次出现的顺序。"""
     result: list[str] = []
     seen: set[str] = set()
     for value in values:
@@ -34,10 +37,9 @@ def normalize_ips(values: Iterable[str]) -> tuple[str, ...]:
 
 
 def parse_ip_file(path: Path) -> tuple[str, ...]:
-    """Read IPv4 targets from ``path``.
+    """读取 ``path`` 中的 IPv4 目标。
 
-    Blank lines and lines starting with ``#`` are ignored. Any malformed line
-    is a configuration error; IPs are never silently skipped.
+    忽略空行和以 ``#`` 开头的行；任何格式错误的行都报配置错误，绝不静默跳过 IP。
     """
     try:
         text = path.read_text(encoding="utf-8-sig")
@@ -70,7 +72,7 @@ def parse_ip_file(path: Path) -> tuple[str, ...]:
 
 
 def select_target_ips(explicit_ips: Sequence[str] | None, ip_file: Path) -> tuple[str, ...]:
-    """Apply the documented ``--ip`` over ``--ip-file`` precedence."""
+    """按 ``--ip`` 优先于 ``--ip-file`` 的规则选择目标。"""
     if explicit_ips is not None:
         normalized = normalize_ips(explicit_ips)
         if not normalized:

@@ -1,4 +1,4 @@
-"""Upgrader registry built in the fixed safety-critical order."""
+"""按固定安全顺序构建升级器注册表。"""
 
 from __future__ import annotations
 
@@ -20,10 +20,9 @@ from xarm_upgrader.upgrades.studio import StudioUpgrader
 def create_upgraders(
     reporter: ProgressReporter = DEFAULT_PROGRESS_REPORTER,
 ) -> tuple[BaseUpgrader, ...]:
-    """Instantiate every upgrader in the immutable fixed order.
+    """按不可变的固定顺序创建全部升级器。
 
-    ``reporter`` 由组合根注入。安装器与烧写工具共用同一个实现，避免同一次
-    运行里 firmware/studio/driver 各自写入不同的日志落点。
+    ``reporter`` 由组合根注入，安装器与烧写工具共用同一实例。
     """
     flash_tool = ControllerFlashTool(reporter=reporter)
     by_item: dict[UpgradeItemType, BaseUpgrader] = {

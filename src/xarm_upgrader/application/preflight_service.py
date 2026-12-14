@@ -1,4 +1,4 @@
-"""Preflight facade: local resource checks and device plan construction."""
+"""预检入口：本地资源校验与单台设备计划装配。"""
 
 from __future__ import annotations
 
@@ -23,11 +23,11 @@ from xarm_upgrader.upgrades.package_validation import (
 
 
 class PreflightService:
-    """Validate local resources, then build a per-device plan.
+    """校验本地资源，再构建设备升级计划。
 
-    这是兼容 facade：本地校验、设备快照读取和计划装配分别由
-    ``PackageValidator``、``DeviceSnapshotReader``、``PlanAssembler``
-    实现。保留两个公开方法是为了不改变 CLI/API/脚本的调用契约。
+    本地校验、快照读取与计划装配分别由 ``PackageValidator``、
+    ``DeviceSnapshotReader``、``PlanAssembler`` 实现；保留这两个公开方法以
+    维持 CLI/API/脚本的调用契约。
     """
 
     def __init__(
@@ -51,7 +51,7 @@ class PreflightService:
         self._plan_assembler = PlanAssembler(resolver=resolver, reporter=reporter)
 
     def validate_local_resources(self, config: AppConfig) -> LocalResourceReport:
-        """Check local config resources without opening any device connection."""
+        """检查本地配置资源，不打开任何设备连接。"""
         return self._local_validator.validate(
             package_root=config.paths.package_root,
             enabled_items=config.common.enabled_items,

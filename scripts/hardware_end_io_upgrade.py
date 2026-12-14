@@ -23,7 +23,7 @@ major 阻断。预览会显示本次将使用的 Boot ID；它不是配置项，
 
 用法::
 
-    # 只读预览：默认读取 configs/.h19_config.ini、默认 IP 192.168.1.76
+    # 只读预览：默认 IP 192.168.1.76，配置写在脚本顶部
     python scripts/hardware_end_io_upgrade.py --preview-only
 
     # 实际烧写：目标版本必须与配置中的 end_io 目标一致
@@ -46,6 +46,7 @@ import json
 import sys
 from collections.abc import Callable
 from dataclasses import replace
+from pathlib import Path
 from typing import Any, Protocol
 
 from xarm_upgrader.api import run_upgrade
@@ -59,7 +60,7 @@ from xarm_upgrader.application.preflight_service import (
     LocalResourceReport,
     PreflightService,
 )
-from xarm_upgrader.config.loader import load_config
+from xarm_upgrader.config.loader import load_config_text
 from xarm_upgrader.config.models import AppConfig
 from xarm_upgrader.devices.device_factory import XArmControllerFactory
 from xarm_upgrader.domain.cancellation import CancellationCheck
@@ -97,7 +98,44 @@ _END_IO = UpgradeItemType.END_IO
 
 #: H19 测试台的便利默认值；实际连接后仍会执行完整身份与升级门禁。
 DEFAULT_H19_IP = "192.168.1.76"
-DEFAULT_H19_CONFIG_PATH = "configs/.h19_config.ini"
+
+#: 脚本内置配置；修改目标版本、路径或超时时直接改这里。
+INLINE_CONFIG = """
+[common]
+ip_file = ips.txt
+items = end_io
+allow_arm_models = XI1305
+reboot_wait_s = 180
+connect_timeout_s = 10
+command_timeout_s = 180
+retry = 1
+flash_retry = 0
+log_dir = log
+
+[Paths]
+package_root = packages
+flash_tool_dir = tools
+
+[Versions]
+firmware_xarm = 2.8.2
+studio_xarm = 2.8.0
+servo_1305 = 5.0.19
+end_io_1305 = 3.1.6
+safe_mini = 5.6.15
+pwr_mini = 5.6.11
+"""
+
+_SCRIPT_PATH = Path(__file__).resolve()
+_PROJECT_ROOT = _SCRIPT_PATH.parents[1]
+
+
+def _load_config() -> AppConfig:
+    """加载脚本内置配置。"""
+    return load_config_text(
+        INLINE_CONFIG,
+        source=_SCRIPT_PATH,
+        project_root=_PROJECT_ROOT,
+    )
 
 
 class PlanBuilder(Protocol):
@@ -558,11 +596,6 @@ def build_parser() -> argparse.ArgumentParser:
         help=f"控制器 IP（默认 {DEFAULT_H19_IP}）",
     )
     parser.add_argument(
-        "--config",
-        default=DEFAULT_H19_CONFIG_PATH,
-        help=f"配置文件（默认 {DEFAULT_H19_CONFIG_PATH}，只启用 end_io）",
-    )
-    parser.add_argument(
         "--confirm-version",
         help="实际烧写时必填；必须等于配置中的 end_io 目标版本",
     )
@@ -621,7 +654,7 @@ def main(argv: list[str] | None = None) -> int:
             return int(ExitCode.CONFIGURATION_ERROR)
 
     try:
-        config = load_config(args.config)
+        config = _load_config()
     except UpgradeError as exc:
         print(f"error: [{exc.code.value}] {exc}", file=sys.stderr)
         return int(ExitCode.CONFIGURATION_ERROR)

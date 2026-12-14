@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from tests.support import BASE_CONFIG
-from xarm_upgrader.config.loader import load_config
+from xarm_upgrader.config.loader import load_config, load_config_text
 from xarm_upgrader.domain.enums.device import ArmModel
 from xarm_upgrader.domain.enums.modules import UpgradeItemType
 from xarm_upgrader.domain.exceptions import ConfigurationError
@@ -178,3 +178,28 @@ def test_default_section_rejected(tmp_path: Path) -> None:
     path = _write(tmp_path, text)
     with pytest.raises(ConfigurationError):
         load_config(path)
+
+
+def test_inline_text_config_resolves_paths_against_project_root(tmp_path: Path) -> None:
+    config = load_config_text(BASE_CONFIG, source=tmp_path / "script.py", project_root=tmp_path)
+
+    assert config.root == tmp_path.resolve()
+    assert config.config_path == tmp_path / "script.py"
+    assert config.common.ip_file == (tmp_path / "ips.txt").resolve()
+    assert config.paths.package_root == (tmp_path / "packages").resolve()
+
+
+def test_inline_text_config_rejects_missing_sections() -> None:
+    with pytest.raises(ConfigurationError, match="missing required configuration sections"):
+        load_config_text("[common]\nip_file = ips.txt\n")
+
+
+def test_inline_text_config_rejects_malformed_text() -> None:
+    with pytest.raises(ConfigurationError, match="cannot parse inline configuration"):
+        load_config_text("not an ini file")
+
+
+def test_inline_text_config_rejects_unknown_key() -> None:
+    text = BASE_CONFIG.replace("retry = 1", "retry = 1\nsurprise = yes")
+    with pytest.raises(ConfigurationError, match="unknown keys"):
+        load_config_text(text)

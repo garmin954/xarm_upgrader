@@ -1,15 +1,9 @@
 """Studio 离线包的结构校验与关键文件大小提取。
 
-Studio 包是**双层** tar：外层含 ``linux/version.txt`` 与 ``linux/xarm.tar.gz``，
-内层含 ``xarm/software/...`` 的实际文件。生产工具用 GNU ``tar -xhf`` 解两层，
-``tar`` 会自动识别压缩格式；本模块用同样的方式读取，不把整包读进内存。
-
-安全边界：
-
-* 只按固定名字读取成员，不解包、不写磁盘；
-* 只接受常规文件（目录、符号链接、硬链接一律视为损坏）；
-* 成员数量与单文件大小设上限，防止异常包耗光内存或时间；
-* 内外层版本必须与包文件名一致，否则拒绝，不使用"取最新"之类的猜测。
+Studio 包是双层 tar：外层含 ``linux/version.txt`` 与 ``linux/xarm.tar.gz``，
+内层含 ``xarm/software/...`` 的实际文件；用 ``tar`` 同样的方式流式读取。
+安全边界：只按固定名字读取，不解包、不写盘；只接受常规文件；成员数与
+单文件大小设上限；内外层版本必须与包文件名一致，不做“取最新”猜测。
 """
 
 from __future__ import annotations
@@ -104,8 +98,8 @@ def _read_version(outer: tarfile.TarFile, path: Path) -> str:
 def _read_key_file_sizes(inner: IO[bytes], path: Path) -> dict[str, int]:
     """流式扫描内层 tar，只记录关键文件的大小。
 
-    内层文件名是 ``xarm.tar.gz``，但生产包实际为**未压缩** tar；用
-    ``r|*`` 让 tarfile 自行识别，与 ``tar -xhf`` 的行为一致。
+    内层名虽为 ``xarm.tar.gz``，实际可能为未压缩 tar；用 ``r|*`` 让 tarfile
+    自行识别，与 ``tar -xhf`` 的行为一致。
     """
     wanted = {member: name for name, (_, member) in KEY_FILES.items()}
     sizes: dict[str, int] = {}

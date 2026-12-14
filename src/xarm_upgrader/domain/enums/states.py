@@ -1,4 +1,4 @@
-"""Device-level and module-level upgrade states."""
+"""设备级与模块级升级状态。"""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ from enum import Enum
 
 
 class DeviceState(str, Enum):
-    """Lifecycle of a single controller migration."""
+    """单台控制器迁移的生命周期。"""
 
     PENDING = "PENDING"
     PREFLIGHT = "PREFLIGHT"
@@ -22,7 +22,7 @@ class DeviceState(str, Enum):
 
 
 class ModuleState(str, Enum):
-    """Lifecycle of one module within a device plan."""
+    """设备计划中单个模块的生命周期。"""
 
     PENDING = "PENDING"
     CHECKING = "CHECKING"

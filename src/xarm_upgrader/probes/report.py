@@ -1,12 +1,8 @@
-"""实机诊断脚本共用的 JSON 报告投影。
+"""诊断脚本共用的 JSON 报告投影。
 
-``scripts/hardware_*.py`` 过去各自实现 ``_plan_summary`` / ``_batch_summary`` /
-``_versions_dict`` / ``_version_text``，同一语义一旦调整就要改十几个脚本，
-而且已经出现返回值漂移（例如缺失版本有的写 ``None``、有的写 ``"-"``）。
-本模块把这些投影收敛为纯函数：只读领域模型，不连接设备、不打印。
-
-脚本仍保留自己的报告外壳、人类可读输出和退出码；需要不同形状时用关键字
-参数表达，不复制第二份实现。
+提供把领域模型转成稳定 JSON 形状的纯函数：只读模型，不连接设备、不打印。
+脚本各自保留报告外壳、人类可读输出和退出码；需要不同形状时用关键字参数
+表达。
 """
 
 from __future__ import annotations
@@ -125,8 +121,8 @@ def batch_summary(
 ) -> dict[str, Any]:
     """批次结果的稳定 JSON 投影。
 
-    关键字参数只为保留各脚本既有报告形状；默认值就是生产升级脚本使用的
-    完整形状。``missing`` 控制缺失版本的文本（``None`` 或 ``"-"``）。
+    关键字参数用于选择是否包含 warnings、duration 和 versions；``missing``
+    控制缺失版本的文本（``None`` 或 ``"-"``）。
     """
     record: dict[str, Any] = {
         "succeeded": batch.succeeded,

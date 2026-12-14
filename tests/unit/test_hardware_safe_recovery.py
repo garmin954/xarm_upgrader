@@ -66,7 +66,7 @@ def test_parser_defaults(script: ModuleType) -> None:
     args = script.build_parser().parse_args([])
 
     assert args.ip == "192.168.1.76"
-    assert args.config == "configs/safe_recovery_config.ini"
+    assert not hasattr(args, "config")
     assert args.preview_only is False
     assert args.allow_safe_recovery_write is False
     assert args.ack_preflight_bypass is False
@@ -105,14 +105,14 @@ def test_main_refuses_write_without_confirm_version(
 def test_main_rejects_confirm_version_mismatch(
     script: ModuleType,
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    config_path = _write_config(tmp_path)
+    config = load_config(_write_config(tmp_path))
+    monkeypatch.setattr(script, "_load_config", lambda: config)
 
     code = script.main(
         [
-            "--config",
-            str(config_path),
             "--confirm-version",
             "5.6.14",
             "--allow-safe-recovery-write",

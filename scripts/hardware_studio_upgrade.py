@@ -36,14 +36,11 @@ Studio 与固件的差异：
 
 用法::
 
-    # 只读预览：默认读取 configs/.h8_config.ini、默认 IP 192.168.1.76
+    # 只读预览：默认 IP 192.168.1.76，配置写在脚本顶部
     python scripts/hardware_studio_upgrade.py --preview-only
 
     # 实际安装：目标版本必须与配置中的 studio 目标一致
     python scripts/hardware_studio_upgrade.py  --confirm-version 2.8.0 --allow-studio-write
-
-    # 也可以显式指定配置（默认 IP 保持不变）
-    python scripts/hardware_studio_upgrade.py --config configs/.h8_config.ini --preview-only
 
     # 机器可读输出
     python scripts/hardware_studio_upgrade.py --confirm-version 2.8.0 --allow-studio-write --json
@@ -59,6 +56,7 @@ import json
 import sys
 from collections.abc import Callable
 from dataclasses import replace
+from pathlib import Path
 from typing import Any, Protocol
 
 from xarm_upgrader.api import run_upgrade
@@ -66,7 +64,7 @@ from xarm_upgrader.application.cancellation_service import CancellationService
 from xarm_upgrader.application.models import BatchRequest
 from xarm_upgrader.application.ports import DeviceFactory as SessionFactory
 from xarm_upgrader.application.preflight_service import PreflightService
-from xarm_upgrader.config.loader import load_config
+from xarm_upgrader.config.loader import load_config_text
 from xarm_upgrader.config.models import AppConfig
 from xarm_upgrader.devices.device_factory import XArmControllerFactory
 from xarm_upgrader.domain.cancellation import CancellationCheck
@@ -101,7 +99,44 @@ _STUDIO = UpgradeItemType.STUDIO
 
 #: H8 测试台的便利默认值；实际连接后仍会执行完整身份与升级门禁。
 DEFAULT_H8_IP = "192.168.1.76"
-DEFAULT_H8_CONFIG_PATH = "configs/.h8_config.ini"
+
+#: 脚本内置配置；修改目标版本、路径或超时时直接改这里。
+INLINE_CONFIG = """
+[common]
+ip_file = ips.txt
+items = studio
+allow_arm_models = XI1305
+reboot_wait_s = 180
+connect_timeout_s = 10
+command_timeout_s = 180
+retry = 1
+flash_retry = 0
+log_dir = log
+
+[Paths]
+package_root = packages
+flash_tool_dir = tools
+
+[Versions]
+firmware_xarm = 2.8.2
+studio_xarm = 2.8.0
+servo_1305 = 5.0.19
+end_io_1305 = 3.1.7
+safe_mini = 5.6.15
+pwr_mini = 5.6.11
+"""
+
+_SCRIPT_PATH = Path(__file__).resolve()
+_PROJECT_ROOT = _SCRIPT_PATH.parents[1]
+
+
+def _load_config() -> AppConfig:
+    """加载脚本内置配置。"""
+    return load_config_text(
+        INLINE_CONFIG,
+        source=_SCRIPT_PATH,
+        project_root=_PROJECT_ROOT,
+    )
 
 
 class PlanBuilder(Protocol):
@@ -441,11 +476,6 @@ def build_parser() -> argparse.ArgumentParser:
         help=f"控制器 IP（默认 {DEFAULT_H8_IP}，H8 测试台）",
     )
     parser.add_argument(
-        "--config",
-        default=DEFAULT_H8_CONFIG_PATH,
-        help=f"配置文件（默认 {DEFAULT_H8_CONFIG_PATH}，只启用 studio）",
-    )
-    parser.add_argument(
         "--confirm-version",
         help="实际安装时必填；必须等于配置中的 studio 目标版本",
     )
@@ -482,7 +512,7 @@ def main(argv: list[str] | None = None) -> int:
         return int(ExitCode.CONFIGURATION_ERROR)
 
     try:
-        config = load_config(args.config)
+        config = _load_config()
     except UpgradeError as exc:
         print(f"error: [{exc.code.value}] {exc}", file=sys.stderr)
         return int(ExitCode.CONFIGURATION_ERROR)

@@ -1,7 +1,6 @@
-"""Exception hierarchy with stable error codes.
+"""带稳定错误码的异常体系。
 
-Messages are human-readable and may change; automation must inspect
-``UpgradeError.code`` rather than parsing strings.
+消息面向人类且可能变化；自动化必须检查 ``UpgradeError.code``，不得解析字符串。
 """
 
 from __future__ import annotations
@@ -12,18 +11,10 @@ from xarm_upgrader.domain.enums.errors import ErrorCode
 class UpgradeAbort(Exception):
     """一次预期中止：设备/环境失败，或操作员取消。
 
-    这里刻意把两类结果做成**兄弟**类，而不是让 ``UpgradeCancelled`` 继承
-    ``UpgradeError``：
-
-    * ``UpgradeError``：确实出了问题，设备或批次应记为失败；
-    * ``UpgradeCancelled``：操作员在安全边界要求停止，不是设备故障。
-
-    若取消属于 ``UpgradeError``，任何 ``except UpgradeError`` 都可能按捕获
-    顺序把 Ctrl+C 误判为设备失败。分开后，只有显式捕获
-    ``UpgradeCancelled``（或 ``UpgradeAbort``）的处理路径才会接收取消。
-
-    ``code`` 默认是类属性，但允许实例覆盖：``ModuleInstallError`` 需要保留
-    底层模块的真实错误码（见该类说明）。因此这里不声明为 ``ClassVar``。
+    ``UpgradeError`` 与 ``UpgradeCancelled`` 刻意做成兄弟类：取消不是设备
+    故障，若继承 ``UpgradeError``，``except UpgradeError`` 可能按捕获顺序把
+    Ctrl+C 误判为失败。``code`` 默认是类属性，但允许实例覆盖
+    （``ModuleInstallError`` 需保留底层错误码），因此不声明为 ``ClassVar``。
     """
 
     code: ErrorCode = ErrorCode.INTERNAL_ERROR
@@ -47,89 +38,89 @@ class UpgradeAbort(Exception):
 
 
 class UpgradeError(UpgradeAbort):
-    """Base class for every expected tool failure."""
+    """所有预期工具失败的基类。"""
 
 
 class ConfigurationError(UpgradeError):
-    """Invalid configuration file, option, or target input."""
+    """配置文件、选项或目标输入无效。"""
 
     code = ErrorCode.CONFIGURATION_INVALID
 
 
 class ResourceValidationError(UpgradeError):
-    """A required local resource is missing, unreadable, or unsafe."""
+    """必需的本地资源缺失、不可读或不安全。"""
 
     code = ErrorCode.RESOURCE_INVALID
 
 
 class ConnectionError(UpgradeError):
-    """A controller could not be reached or reconnected."""
+    """无法连接或重新连接控制器。"""
 
     code = ErrorCode.CONNECTION_FAILED
 
 
 class DeviceIdentityError(UpgradeError):
-    """SN, model, controller model, or axis information is invalid."""
+    """SN、机型、控制器型号或轴信息无效。"""
 
     code = ErrorCode.DEVICE_IDENTITY_INVALID
 
 
 class DeviceReadError(UpgradeError):
-    """A device-side value could not be read or was not understood."""
+    """设备端取值无法读取或无法理解。"""
 
     code = ErrorCode.DEVICE_READ_FAILED
 
 
 class ArchitectureMismatchError(DeviceIdentityError):
-    """SSH and SDK architecture probes disagree, or the package does not fit."""
+    """SSH 与 SDK 的架构探测结果不一致，或包与架构不匹配。"""
 
     code = ErrorCode.ARCHITECTURE_MISMATCH
 
 
 class DeviceBusyError(UpgradeError):
-    """Another upgrader holds the device lock."""
+    """另一个升级器持有设备锁。"""
 
     code = ErrorCode.DEVICE_BUSY
 
 
 class VersionPolicyError(UpgradeError):
-    """Installing this version would violate the version policy."""
+    """安装该版本会违反版本策略。"""
 
     code = ErrorCode.VERSION_POLICY_VIOLATION
 
 
 class VersionParseError(VersionPolicyError):
-    """A version string could not be normalised."""
+    """版本字符串无法规范化。"""
 
     code = ErrorCode.VERSION_PARSE_FAILED
 
 
 class PackageResolutionError(UpgradeError):
-    """No package, or more than one package, matches the request."""
+    """没有包或有多于一个包匹配请求。"""
 
     code = ErrorCode.PACKAGE_RESOLUTION_FAILED
 
 
 class RemoteCommandError(UpgradeError):
-    """A remote command failed or timed out."""
+    """远端命令失败或超时。"""
 
     code = ErrorCode.REMOTE_COMMAND_FAILED
 
 
 class TransferError(UpgradeError):
-    """A file transfer failed or was truncated."""
+    """文件传输失败或被截断。"""
 
     code = ErrorCode.TRANSFER_FAILED
 
 
 class FlashProtocolError(UpgradeError):
-    """A driver flash operation failed or its result was ambiguous."""
+    """驱动烧写操作失败或结果不明确。"""
 
     code = ErrorCode.FLASH_PROTOCOL_FAILED
 
 
 class ModuleInstallError(UpgradeError):
-    """A module install failed inside a device run.
+    """设备运行中某个模块安装失败。
 
     模块安装失败的**具体原因**由 ``InstallReport.error_code`` 携带（固件失败是
     ``FIRMWARE_INSTALL_FAILED``，烧写失败是 ``FLASH_PROTOCOL_FAILED``……）。
@@ -156,13 +147,13 @@ class ModuleInstallError(UpgradeError):
 
 
 class VerificationError(UpgradeError):
-    """Post-upgrade versions did not match the plan."""
+    """升级后版本与计划不一致。"""
 
     code = ErrorCode.VERIFICATION_FAILED
 
 
 class StateTransitionError(UpgradeError):
-    """An illegal device or module state transition was attempted."""
+    """尝试了非法的设备或模块状态转换。"""
 
     code = ErrorCode.STATE_TRANSITION_INVALID
 

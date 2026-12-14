@@ -1,31 +1,13 @@
-"""Per-device orchestration: preflight, lock, modules, one reboot, verify.
+"""单台设备编排：预检、加锁、模块、一次重启、复检。
 
-流程与状态（``docs/UPGRADE_FLOW.md §2``）：
+状态流：PENDING → PREFLIGHT → READY → UPGRADING → REBOOTING → VERIFYING
+→ SUCCESS。身份/版本/架构/包校验失败记 ``BLOCKED``，连接失败记 ``FAILED``；
+模块失败记 ``FAILED``、取消记 ``STOPPED``，两者都不重启；全部跳过记
+``NO_UPGRADE_REQUIRED``，不加锁、不重启、不复检。
 
-```text
-PENDING -> PREFLIGHT -> READY -> UPGRADING -> REBOOTING -> VERIFYING -> SUCCESS
-```
-
-异常分支：
-
-* 身份/版本/架构/包校验失败 → ``BLOCKED``（设备本身没有问题，只是不满足
-  升级条件）；
-* 连接失败 → ``FAILED``；
-* 任一模块失败 → ``FAILED``，**不重启**；
-* 取消 → ``STOPPED``，**不重启**；
-* 全部跳过 → ``NO_UPGRADE_REQUIRED``，不获取锁、不重启、不复检。
-
-安全约束：
-
-* 设备锁只在计划构建成功、**准备写设备之前**获取（读取阶段不占用）。
-* 整机重启最多一次，且只在全部启用模块安装成功后。
-* 失败路径不恢复驱动、不启动服务、不重启控制器（AGENTS.md 规则 7）。
-* 复检必须使用重启后重新建立的会话；``session`` 在 ``reboot()`` 后由
-  ``wait_until_ready()`` 重连。
-
-实现上，每个阶段的 abort → 设备状态 → 模块结果投影都走同一个
-``_phase`` / ``_fail`` 路径；阶段体只做本阶段的设备操作，不再各自拼
-``failure_device`` 调用。
+安全约束：设备锁只在计划构建成功、准备写设备前获取；整机最多重启一次，
+且只在全部启用模块成功后；失败路径不恢复驱动、不启动服务、不重启控制器；
+复检必须用 ``reboot()`` 后经 ``wait_until_ready()`` 重连的会话。
 """
 
 from __future__ import annotations
@@ -89,7 +71,7 @@ class _PhaseFailed(Exception):
 
 
 class UpgradeOrchestrator:
-    """Coordinates one device through preflight, modules, reboot, and verify."""
+    """编排单台设备的预检、模块、重启与复检。"""
 
     def __init__(
         self,
@@ -138,6 +120,7 @@ class UpgradeOrchestrator:
                 detail="connecting and reading identity/versions",
             )
         )
+        # 预检阶段：连接设备，读架构/身份/版本，完成全部校验后生成升级计划。
         plan = self._phase(
             state,
             "preflight",
@@ -166,6 +149,7 @@ class UpgradeOrchestrator:
         self._cancel_before_lock(state, plan)
 
         state.log.emit(ProgressEvent(name="lock.acquiring", stage="lock"))
+        # 获取设备锁；被占用、残留或跨客户端时抛 DeviceBusyError，设备记为 BLOCKED。
         self._phase(
             state,
             "lock",
@@ -175,6 +159,7 @@ class UpgradeOrchestrator:
         )
         state.log.emit(ProgressEvent(name="lock.acquired", stage="lock"))
 
+        # 模块执行：按计划顺序安装；失败经 run.failure 返回，由下方转为设备结果（不重启）。
         run = self._phase(
             state,
             "modules",
@@ -199,6 +184,7 @@ class UpgradeOrchestrator:
                 fields=(("timeout_s", str(state.request.config.common.reboot_wait_s)),),
             )
         )
+        # 唯一一次整机重启：全部模块成功后下发，并在 reboot_wait_s 内等待恢复。
         outcome = self._phase(
             state,
             "reboot",
@@ -246,8 +232,8 @@ class UpgradeOrchestrator:
                 detail="re-reading all module versions",
             )
         )
-        # 具体会话可提供 CO0 临时输出控制：重启后未使能时，置高 CO0 即可
-        # 读取 servo/end_io，无需使能电机。协议要求返回 None 表示不支持。
+
+        # 复检：重读六类版本；必要时临时置高 CO0，失败保留已安装模块结果。
         verified = self._phase(
             state,
             "verification",

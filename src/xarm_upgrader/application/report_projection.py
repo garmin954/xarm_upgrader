@@ -1,12 +1,8 @@
-"""把报告与计划中已计算的诊断信息投影成日志行。
+"""把报告与计划中的诊断信息投影成日志行。
 
-升级流程已经生成 ``InstallReport`` / ``UpgradePlan`` / ``Package``，但日志
-过去只消费其中极少字段。本模块集中决定“哪些字段值得记录、用什么文本”；
-调用方只负责在正确的模块上下文里输出。
-
-这里不决定日志级别，也不持有 logger：返回的每一行都由调用方用
-``ProgressReporter.for_device(ip, item)`` 输出。这样投影规则可以独立测试，
-调用方也不需要知道日志落点。
+升级流程已生成 ``InstallReport`` / ``UpgradePlan`` / ``Package``；本模块
+集中决定记录哪些字段、用什么文本，调用方负责在正确的模块上下文输出。
+不决定日志级别，也不持有 logger。
 """
 
 from __future__ import annotations

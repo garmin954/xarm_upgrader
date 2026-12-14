@@ -1,4 +1,4 @@
-"""Protocols that isolate the domain and application from concrete I/O."""
+"""将领域层与应用层同具体 I/O 隔离的协议。"""
 
 from __future__ import annotations
 
@@ -29,7 +29,7 @@ class VerificationOutputControl(Protocol):
     def reopen(self) -> None:
         """把 CO0 拉低再拉高，重新打开 servo/end_io 版本读取窗口。
 
-        真机读取身份后窗口会关闭；预检 CO0 辅助在身份读取后调用本方法。
+        读取身份后窗口会关闭；预检 CO0 辅助在身份读取后调用本方法。
         实现必须用回读确认两个电平，且不得改变 ``restore()`` 保存的原值。
         """
         ...
@@ -157,12 +157,10 @@ class DeviceSession(
     VerificationOutputProvider,
     Protocol,
 ):
-    """One connected controller.
+    """一台已连接的控制器。
 
-    Implementations live in ``devices`` and adapt SSH/SFTP/SDK details. The
-    application never touches a third-party device library directly. Callers
-    that only need one capability can depend on that narrow protocol instead
-    of the full session.
+    实现位于 ``devices``，负责适配 SSH/SFTP/SDK 细节；应用层不得直接接触
+    第三方设备库。只需单项能力的调用方可依赖窄协议，而不必使用完整会话。
     """
 
 

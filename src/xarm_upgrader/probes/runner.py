@@ -1,17 +1,10 @@
-"""实机诊断脚本共用的 probe runner。
+"""诊断脚本共用的 probe runner。
 
-``scripts/hardware_*.py`` 是实机诊断入口，不属于升级主链路。它们长期各自
-维护 Step 结构、异常到 error dict 的映射、会话关闭与 ``boot_id`` 读取；
-同一语义一旦修正，就要在十几个脚本里重复。本模块把这几件事收敛到一处：
+收敛诊断脚本里的通用逻辑：``Step`` / ``run_step`` / ``skipped_step`` 记录步骤，
+``error_details`` 映射稳定错误码，``close_session`` 在关闭失败时不覆盖已有结果，
+``read_boot_id`` 提供只读探针，``ForwardingSession`` 是只覆盖个别方法的包装基类。
 
-* ``Step`` / ``run_step`` / ``skipped_step``：统一的步骤记录；
-* ``error_details``：稳定的错误码映射；
-* ``close_session``：关闭失败不覆盖已有结果；
-* ``read_boot_id``：重启判定使用的只读探针；
-* ``ForwardingSession``：只覆盖个别方法的会话包装基类。
-
-脚本仍保留自己的报告结构、退出码和探测流程；本模块不决定某个 probe
-应该执行什么，也不碰真实设备。
+本模块不决定某个 probe 执行什么，也不碰真实设备。
 """
 
 from __future__ import annotations

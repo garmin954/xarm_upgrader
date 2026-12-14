@@ -1,4 +1,4 @@
-"""Remote command result returned by device adapters."""
+"""设备适配器返回的远端命令结果。"""
 
 from __future__ import annotations
 
@@ -7,10 +7,9 @@ from dataclasses import dataclass
 
 @dataclass(frozen=True, slots=True)
 class RemoteCommandResult:
-    """Sanitised output of one remote command.
+    """单条远端命令的已脱敏输出。
 
-    The raw command line is intentionally not stored: it may contain a
-    password or token that must never reach reports or logs.
+    刻意不保存原始命令行：其中可能含密码或 Token，绝不能进入报告或日志。
     """
 
     exit_status: int

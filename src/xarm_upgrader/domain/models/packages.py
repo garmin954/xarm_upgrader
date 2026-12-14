@@ -1,4 +1,4 @@
-"""Resolved upgrade package metadata."""
+"""已解析的升级包元数据。"""
 
 from __future__ import annotations
 
@@ -26,7 +26,7 @@ class PackageInspection:
 
 @dataclass(frozen=True, slots=True)
 class Package:
-    """A package that satisfied exact version, model, and architecture checks."""
+    """通过精确版本、机型和架构校验的包。"""
 
     item: UpgradeItemType
     version: Version

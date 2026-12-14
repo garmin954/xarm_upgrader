@@ -1,14 +1,8 @@
-"""Post-reboot version verification.
+"""重启后重新连接并复检六类版本。
 
-重启后**必须重新连接**并重新读取六类版本；本服务不接受重启前的任何缓存
-值。判定规则来自 ``docs/UPGRADE_FLOW.md §9``：
-
-* 启用且需要升级的模块：复检值必须等于目标版本；
-* 正常跳过的模块：复检值必须仍等于目标版本（升级前它就在目标上，
-  变化说明有意外改动）；
-* 禁用模块：只记录，不作要求；
-* 任一启用模块不匹配 → 该模块 ``FAILED``，设备最终状态由编排层记为
-  ``FAILED``。
+不接受重启前的任何缓存值。启用的模块（含正常跳过）复检值必须等于目标
+版本；禁用模块只记录。任一启用模块不匹配即为该模块 ``FAILED``，设备最终
+状态由编排层记为 ``FAILED``。
 """
 
 from __future__ import annotations
@@ -39,7 +33,7 @@ from xarm_upgrader.progress import (
 
 
 class VerificationService:
-    """Re-read every enabled module version after reconnect."""
+    """重新连接后复检每个启用模块的版本。"""
 
     def __init__(
         self,
@@ -65,14 +59,12 @@ class VerificationService:
     ) -> tuple[ModuleResult, ...]:
         """按固定顺序复检六类版本。
 
-        Studio 启用时使用 ``read_strict_versions()``：Studio 读不到时不能
-        当作"无需升级"。Studio 禁用时用 ``read_versions()``——一个禁用模块
-        读取失败不应让整台设备失败。
+        Studio 启用时用 ``read_strict_versions()``（读不到不能当作“无需升级”）；
+        禁用时用 ``read_versions()``，避免一个禁用模块读取失败拖垮整台设备。
 
-        首次读取失败且计划包含 servo/end_io 时，若提供 ``output_control``，
-        本服务会临时把 CO0 置高并在限定时间内重试只读版本，结束后恢复 CO0。
-        CO0 置高不使能电机、不发送运动命令；这是 2026-12-07 真机确认的
-        重启后复检路径。
+        首次读取失败且计划包含 servo/end_io 时，若有 ``output_control``，临时
+        置高 CO0 并在限时内重试只读版本，结束后恢复；不使能电机、不发送运动
+        命令。
         """
         versions = self._read_versions_with_co0(session, plan, output_control)
         ip = session.ip

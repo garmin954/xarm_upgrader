@@ -1,14 +1,8 @@
-"""Serialize module execution for one device.
+"""按计划顺序串行执行单台设备的模块。
 
-Phase 5 第一项：把六个升级器按固定顺序串起来。本层只做三件事：
-
-1. 按 ``UpgradePlan.items`` 的顺序逐模块执行——顺序由计划层规范化，
-   这里不再排序，也不读取配置的 ``items``；
-2. 把每个 ``InstallReport`` 转成 ``ModuleRun``；
-3. 任一模块失败立即停止，**不重启控制器、不恢复驱动、不重试**。
-
-本层不获取设备锁、不重启、不读取版本。那些属于编排层，因为它们的时机
-是跨模块的（锁要在全部模块之前获取，重启要在全部模块成功之后）。
+逐项执行 ``UpgradePlan.items``，把每个 ``InstallReport`` 转成 ``ModuleRun``；
+任一模块失败立即停止，不重启控制器、不恢复驱动、不重试。不获取设备锁、
+不重启、不读版本——这些跨模块时机属于编排层。
 """
 
 from __future__ import annotations
@@ -52,7 +46,7 @@ from xarm_upgrader.upgrades.base import BaseUpgrader
 
 
 class DeviceUpgradeRunner:
-    """Runs enabled modules in the fixed order, one at a time."""
+    """按固定顺序逐个执行已启用的模块。"""
 
     def __init__(
         self,
@@ -81,13 +75,9 @@ class DeviceUpgradeRunner:
     ) -> DeviceUpgradeRun:
         """按计划顺序执行模块；返回已完成的部分与失败原因。
 
-        失败**不抛出**（``UpgradeCancelled`` 除外地转换成 ``failure``）：
-        调用方需要知道失败发生在哪个模块，而异常里没有这个信息。调用方
-        据 ``failure`` 决定设备状态，并保证不重启控制器。
-
-        取消只在**模块边界**检查。``flash.py`` 在远端运行，客户端中断
-        不会停止它；在烧写途中抛异常只会让本地状态与设备状态脱节
-        （``UPGRADE_FLOW.md §4``）。
+        失败不抛出（``UpgradeCancelled`` 转成 ``failure``），调用方据此决定
+        设备状态并保证不重启控制器。取消只在模块边界检查：``flash.py`` 在
+        远端运行，烧写途中中断本地不会停止它，因此不在烧写过程中打断。
         """
         modules: list[ModuleRun] = []
         ip = getattr(session, "ip", "-")
@@ -173,27 +163,13 @@ class DeviceUpgradeRunner:
         planned: UpgradeItem,
         cancellation: CancellationCheck,
     ) -> ModuleRun:
-        """安装一个计划项，并把安装器的结果统一映射成 ``ModuleRun``。
+        """安装一个计划项，并把安装器结果映射成 ``ModuleRun``。
 
-        调用前提：``planned`` 已经由 ``run()`` 判定为 ``READY``（需要安装且有
-        唯一包）。本方法只负责“调用哪个升级器、传什么上下文、如何解释结果”，
-        不负责排序、不获取设备锁、不重启、不读取版本——这些时机属于编排层。
-
-        执行步骤：
-
-        1. 取出计划阶段已经解析好的包；``READY`` 但无包属于内部状态错误；
-        2. 用计划快照构造 ``UpgradeContext``，安装期间不重新读设备版本；
-        3. 按 ``item`` 找到对应的升级器实现；
-        4. 调用 ``upgrader.install()``，把三类结果统一映射：
-           - 安装器抛 ``UpgradeCancelled``：模块记为 ``STOPPED``，不是设备故障；
-           - 安装器抛其他 ``UpgradeError``：模块记为 ``FAILED``，并补一份最小
-             ``InstallReport``，保留错误码和失败阶段；
-           - 安装器正常返回报告：报告里带 ``failure_step`` 或 ``error_code``
-             说明安装失败，否则视为 ``INSTALLED``。
-
-        本方法不抛安装失败：``UpgradeCancelled`` 和 ``UpgradeError`` 都在这里
-        转成 ``ModuleRun``，由 ``run()`` 汇总成 ``DeviceUpgradeRun.failure``。
-        这样调用方既知道失败发生在哪个模块，也能据此阻止重启。
+        ``planned`` 必须已判定为 ``READY`` 且有唯一包。安装器抛
+        ``UpgradeCancelled`` 记为 ``STOPPED``；抛其他 ``UpgradeError`` 记为
+        ``FAILED`` 并补一份最小报告；正常返回但报告带 ``failure_step`` 或
+        ``error_code`` 也记为 ``FAILED``，否则 ``INSTALLED``。本方法不抛安装
+        失败，由 ``run()`` 汇总成 ``DeviceUpgradeRun.failure``。
         """
         # 计划层保证 READY 项一定有唯一包；这里再挡一次，避免把 None 传给
         # 安装器后才在更深层报出难以定位的 AttributeError。
@@ -350,7 +326,7 @@ def _log_module_result(
 
 
 def _log_report_details(module_log: ProgressLogger, report: InstallReport | None) -> None:
-    """记录安装报告里已计算但过去未进入日志的字段。"""
+    """记录安装报告中的步骤、失败步骤与 warnings。"""
     if report is None:
         return
     for line in install_report_lines(report):

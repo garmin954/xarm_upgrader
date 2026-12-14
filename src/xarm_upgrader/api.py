@@ -43,12 +43,12 @@ def run_upgrade(
     factory: DeviceFactory | None = None,
     reporter: ProgressReporter | None = None,
 ) -> BatchResult:
-    """串行执行升级批次"""
+    """串行执行升级批次；单台失败记录在结果中，不向外抛。"""
     app_config = config or load_config(config_path, project_root=project_root)
     targets = _resolve_targets(app_config, ips, ip_file)
     request = BatchRequest(ips=targets, config=app_config)
     # 本地预检必须在任何设备连接之前完成：缺包、坏包或包自述版本不一致
-    # 不应通过连接设备才发现（docs/CONFIGURATION.md §7）。
+    # 不应等到连接设备才发现。
     PreflightService().validate_local_resources(app_config)
     return build_batch_manager(factory, reporter=reporter).run(request, cancellation=cancellation)
 
@@ -66,9 +66,8 @@ def reboot_controllers(
 ) -> RebootCommandResult:
     """逐台重启控制器，并等待其重新可达。
 
-    - 复用升级的架构、身份、SN/机型/控制器和版本校验，但不解析升级包。
-    - 校验通过后获取设备锁，每台只下发一次 ``sudo reboot``，不重试。
-    - ``ips`` 和 ``ip_file`` 必须显式提供，不会隐式重启默认 IP 文件。
+    复用升级的架构、身份和版本校验，但不解析升级包；校验通过后取锁，
+    每台只下发一次 ``sudo reboot``。``ips`` 与 ``ip_file`` 必须显式提供。
     """
     if ips is None and ip_file is None:
         raise ConfigurationError(
@@ -91,10 +90,7 @@ def build_batch_manager(
     *,
     reporter: ProgressReporter | None = None,
 ) -> BatchManager:
-    """按生产依赖装配批次管理器。
-
-    实机诊断脚本可复用这份装配，只替换 ``factory``，不改变任何安全门禁。
-    """
+    """按生产依赖装配批次管理器；诊断脚本可替换 ``factory``，不改变门禁。"""
     # 组合根统一选择一个日志落点，再注入所有协作者；Application/Device/
     # Upgrade 层不再各自导入 infrastructure.logging。
     reporter = reporter or LoggingProgressReporter()

@@ -1,4 +1,4 @@
-"""Log context fields and device-scoped logger adapters."""
+"""日志上下文字段与设备级 logger 适配器。"""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from typing import Any
 
 
 class LogContextFilter(logging.Filter):
-    """Ensure every record has IP and module fields used by the formatter."""
+    """确保每条记录都有格式化器需要的 IP 与模块字段。"""
 
     def filter(self, record: logging.LogRecord) -> bool:
         if "ip" not in record.__dict__:
@@ -19,7 +19,7 @@ class LogContextFilter(logging.Filter):
 
 
 class DeviceLoggerAdapter(logging.LoggerAdapter):
-    """Attach the controller IP and module to messages without global state."""
+    """在不使用全局状态的前提下，为消息附加控制器 IP 与模块。"""
 
     def process(
         self,
@@ -40,7 +40,7 @@ def device_logger(
     ip: str,
     upgrade_module: str = "-",
 ) -> DeviceLoggerAdapter:
-    """Return a logger adapter carrying the documented context fields."""
+    """返回携带 IP 与模块上下文字段的 logger 适配器。"""
     return DeviceLoggerAdapter(
         logger,
         {"ip": ip, "upgrade_module": upgrade_module},

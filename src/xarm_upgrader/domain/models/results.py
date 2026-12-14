@@ -1,4 +1,4 @@
-"""Immutable batch, device, and module result models."""
+"""不可变的批次、设备与模块结果模型。"""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from xarm_upgrader.domain.models.version import Version
 
 @dataclass(frozen=True, slots=True)
 class ModuleResult:
-    """Final state of one module in one device run."""
+    """单台设备运行中单个模块的最终状态。"""
 
     item: UpgradeItemType
     state: ModuleState
@@ -28,7 +28,7 @@ class ModuleResult:
 
 @dataclass(frozen=True, slots=True)
 class DeviceUpgradeResult:
-    """Final state of one controller in a batch."""
+    """批次中单台控制器的最终状态。"""
 
     ip: str
     state: DeviceState
@@ -51,7 +51,7 @@ class DeviceUpgradeResult:
 
 @dataclass(frozen=True, slots=True)
 class BatchResult:
-    """Aggregate result for all IPs processed in one serial run."""
+    """一次串行运行中处理的所有 IP 的汇总结果。"""
 
     devices: tuple[DeviceUpgradeResult, ...]
     started_at: datetime | None = None

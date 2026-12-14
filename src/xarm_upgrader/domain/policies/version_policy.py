@@ -1,4 +1,4 @@
-"""Version comparison rules from docs/MODULES.md §3 and docs/UPGRADE_FLOW.md."""
+"""版本比较规则。"""
 
 from __future__ import annotations
 
@@ -10,20 +10,20 @@ from xarm_upgrader.domain.models.version import Version
 
 @dataclass(frozen=True, slots=True)
 class VersionAssessment:
-    """Decision and readable rationale for one current/target pair."""
+    """一个当前/目标版本对的决策与可读理由。"""
 
     decision: VersionDecision
     reason: str
 
 
 def assess_version(current: Version | None, target: Version) -> VersionAssessment:
-    """Decide whether to skip, install, or block a module.
+    """决定跳过、安装还是阻断某个模块。
 
-    Rules:
-    - equal parsed versions -> SKIP (normal, not a failure);
-    - different major -> BLOCK (no cross-major upgrade or downgrade);
-    - same major, different version -> INSTALL (upgrade or downgrade);
-    - unreadable or missing current version -> BLOCK.
+    规则：
+    - 解析后版本相同 → SKIP（正常，不是失败）；
+    - major 不同 → BLOCK（禁止跨 major 升级或降级）；
+    - major 相同、版本不同 → INSTALL（允许升级或降级）；
+    - 当前版本缺失或不可读 → BLOCK。
     """
     if not target.is_parseable:
         return VersionAssessment(

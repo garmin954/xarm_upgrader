@@ -23,6 +23,7 @@
 
 用法::
 
+    # 配置写在脚本顶部；下面只列运行模式
     python scripts/hardware_flash_output_probe.py --ip 192.168.1.76 \
         --allow-output-probe
     python scripts/hardware_flash_output_probe.py --ip 192.168.1.76 \
@@ -38,9 +39,10 @@ import argparse
 import json
 import shlex
 import sys
+from pathlib import Path
 from typing import Any
 
-from xarm_upgrader.config.loader import DEFAULT_CONFIG_PATH, load_config
+from xarm_upgrader.config.loader import load_config_text
 from xarm_upgrader.config.models import AppConfig
 from xarm_upgrader.devices.device_factory import XArmControllerFactory
 from xarm_upgrader.domain.enums.device import Architecture
@@ -60,6 +62,43 @@ from xarm_upgrader.upgrades.drivers.flash_tool import (
 
 #: 缺省测试台；与其它 H 项脚本一致。
 DEFAULT_IP = "192.168.1.76"
+
+#: 脚本内置配置；修改目标版本、路径或超时时直接改这里。
+INLINE_CONFIG = """
+[common]
+ip_file = ips.txt
+items = firmware,studio,servo,end_io,safe,pwr
+reboot_wait_s = 180
+connect_timeout_s = 10
+command_timeout_s = 60
+retry = 1
+flash_retry = 0
+log_dir = log
+
+[Paths]
+package_root = packages
+flash_tool_dir = tools
+
+[Versions]
+firmware_xarm = 2.8.2
+studio_xarm = 2.8.2
+servo_1305 = 5.0.19
+end_io_1305 = 3.1.7
+safe_mini = 5.6.15
+pwr_mini = 5.6.11
+"""
+
+_SCRIPT_PATH = Path(__file__).resolve()
+_PROJECT_ROOT = _SCRIPT_PATH.parents[1]
+
+
+def _load_config() -> AppConfig:
+    """加载脚本内置配置。"""
+    return load_config_text(
+        INLINE_CONFIG,
+        source=_SCRIPT_PATH,
+        project_root=_PROJECT_ROOT,
+    )
 
 
 def build_probe_command(axis_count: int) -> str:
@@ -280,11 +319,6 @@ def main(argv: list[str] | None = None) -> int:
         description="H21 真实 flash.py 输出解析探针；只运行空 servo 列表路径。",
     )
     parser.add_argument("--ip", default=DEFAULT_IP, help=f"控制器 IP（默认 {DEFAULT_IP}）")
-    parser.add_argument(
-        "--config",
-        default=DEFAULT_CONFIG_PATH,
-        help=f"配置文件（默认 {DEFAULT_CONFIG_PATH}）",
-    )
     parser.add_argument("--json", action="store_true", help="以 JSON 输出")
     parser.add_argument(
         "--allow-output-probe",
@@ -302,7 +336,7 @@ def main(argv: list[str] | None = None) -> int:
         return int(ExitCode.CONFIGURATION_ERROR)
 
     try:
-        config = load_config(args.config)
+        config = _load_config()
     except UpgradeError as exc:
         print(f"error: [{exc.code.value}] {exc}", file=sys.stderr)
         return int(ExitCode.CONFIGURATION_ERROR)

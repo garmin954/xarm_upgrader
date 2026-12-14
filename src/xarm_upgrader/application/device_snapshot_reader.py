@@ -1,7 +1,6 @@
-"""设备预检读取：连接、架构、身份、CO0 版本窗口与版本快照。
+"""读取设备身份与版本，供计划装配使用。
 
-本模块只负责“读取并校验设备状态”，不决定模块升级顺序、不解析包、不生成
-``UpgradePlan``。这样计划装配可以在没有会话的情况下单独测试。
+只读取并校验设备状态；不决定模块顺序、不解析包、不生成 ``UpgradePlan``。
 """
 
 from __future__ import annotations
@@ -55,18 +54,9 @@ class DeviceSnapshotReader:
     def read(self, session: PreflightSession, config: AppConfig) -> DeviceSnapshot:
         """连接设备，按固定顺序读取身份与六类版本。
 
-        顺序（任一失败立即抛异常，不继续）：
-
-        1. 连接设备；
-        2. 读架构 → 初版只接受 aarch64；
-        3. 读身份，并要求身份快照里的架构与第 2 步一致（两处独立读取，
-           不一致说明设备状态自相矛盾）；
-        4. 校验可升级组合：XF1305 / XI1305 / XS1305 + DG1000 放行；
-        5. 读六类版本；
-        6. 返回身份/版本/读取阶段 warnings。
-
-        设备锁不在这里获取：锁保护的是写操作阶段，锁只在计划构建成功、
-        准备进入写操作之前才获取。
+        顺序：连接 → 读架构（只接受 aarch64）→ 读身份并核对架构一致 →
+        校验机型组合（XF1305/XI1305/XS1305 + DG1000 放行）→ 读六类版本。
+        任一步失败立即抛出，不继续。设备锁不在这里获取，锁只保护写阶段。
         """
         device_log = self._reporter.for_device(session.ip)
         device_log.info("connect: opening the device session")
@@ -182,12 +172,9 @@ def _ensure_identity_matches_session(
 ) -> None:
     """身份快照必须与本次会话的独立读取结果一致。
 
-    架构有两个来源：SSH ``uname -m``（主依据）与 SDK 连接后的设备快照。
-    两者不一致说明设备状态自相矛盾（连错设备、或读到缓存），不能任选其一
-    继续——选错会导致传错架构的包。
-
-    IP 同理：会话连的是 ``ip``，身份里的 IP 必须就是它。不一致意味着
-    读到了别的设备的数据。
+    架构来自 SSH ``uname -m`` 与 SDK 设备快照两处；不一致说明设备状态自相
+    矛盾（连错设备或读到缓存），不能任选其一继续。会话连的 IP 也必须与
+    身份里的 IP 相同，否则说明读到了别的设备。
     """
     if device.architecture is not architecture:
         raise ArchitectureMismatchError(

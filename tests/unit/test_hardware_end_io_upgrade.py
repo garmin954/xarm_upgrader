@@ -15,6 +15,7 @@ from typing import Any
 import pytest
 
 from xarm_upgrader.application.preflight_service import LocalResourceReport
+from xarm_upgrader.config.loader import load_config
 from xarm_upgrader.domain.enums.device import Architecture, ArmModel, ControllerModel
 from xarm_upgrader.domain.enums.modules import UpgradeItemType
 from xarm_upgrader.domain.enums.states import DeviceState, ModuleState
@@ -462,7 +463,7 @@ def test_parser_defaults_point_at_the_h19_rig(script: ModuleType) -> None:
     args = script.build_parser().parse_args([])
 
     assert args.ip == "192.168.1.76"
-    assert args.config == "configs/.h19_config.ini"
+    assert not hasattr(args, "config")
     assert args.preview_only is False
     assert args.allow_end_io_write is False
     assert args.ack_platform_recovery is False
@@ -507,7 +508,7 @@ def test_main_requires_the_confirmed_target_version(
         del args, kwargs
         raise AssertionError("config must not be loaded before the confirmation check")
 
-    monkeypatch.setattr(script, "load_config", fail_load)
+    monkeypatch.setattr(script, "_load_config", fail_load)
 
     code = script.main(["--ip", IP, "--allow-end-io-write", "--ack-platform-recovery"])
 
@@ -526,13 +527,13 @@ def test_main_rejects_a_confirmation_that_does_not_match_the_config(
         raise AssertionError("execute must not be called for a mismatched target")
 
     monkeypatch.setattr(script, "execute", fail_execute)
+    config = load_config(config_file)
+    monkeypatch.setattr(script, "_load_config", lambda: config)
 
     code = script.main(
         [
             "--ip",
             IP,
-            "--config",
-            str(config_file),
             "--confirm-version",
             "3.1.5",
             "--allow-end-io-write",
@@ -556,8 +557,10 @@ def test_main_preview_only_runs_without_write_authorization(
         return {"exit_code": 0}
 
     monkeypatch.setattr(script, "execute", fake_execute)
+    config = load_config(config_file)
+    monkeypatch.setattr(script, "_load_config", lambda: config)
 
-    code = script.main(["--ip", IP, "--config", str(config_file), "--preview-only", "--json"])
+    code = script.main(["--ip", IP, "--preview-only", "--json"])
 
     assert code == 0
     assert captured["preview_only"] is True
@@ -576,13 +579,13 @@ def test_main_actual_passes_flags_and_a_cancellation_token(
         return {"exit_code": 0}
 
     monkeypatch.setattr(script, "execute", fake_execute)
+    config = load_config(config_file)
+    monkeypatch.setattr(script, "_load_config", lambda: config)
 
     code = script.main(
         [
             "--ip",
             IP,
-            "--config",
-            str(config_file),
             "--confirm-version",
             "3.1.7",
             "--allow-end-io-write",
@@ -611,13 +614,13 @@ def test_main_preflight_co0_flag_sets_config(
         return {"exit_code": 0}
 
     monkeypatch.setattr(script, "execute", fake_execute)
+    config = load_config(config_file)
+    monkeypatch.setattr(script, "_load_config", lambda: config)
 
     code = script.main(
         [
             "--ip",
             IP,
-            "--config",
-            str(config_file),
             "--preview-only",
             "--allow-preflight-co0",
             "--json",

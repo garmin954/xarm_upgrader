@@ -14,6 +14,7 @@ from typing import Any
 
 import pytest
 
+from xarm_upgrader.config.loader import load_config
 from xarm_upgrader.devices.lock import LockRecord
 
 _SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "hardware_lock_smoke.py"
@@ -281,14 +282,14 @@ def test_main_wires_the_script_with_the_flag(
         return ops
 
     monkeypatch.setattr(script.LockOps, "from_session", classmethod(from_session))
+    config = load_config(config_file)
+    monkeypatch.setattr(script, "_load_config", lambda: config)
 
     assert (
         script.main(
             [
                 "--ip",
                 IP,
-                "--config",
-                str(config_file),
                 "--allow-lock-write",
             ]
         )

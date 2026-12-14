@@ -14,6 +14,7 @@ from typing import Any
 
 import pytest
 
+from xarm_upgrader.config.loader import load_config
 from xarm_upgrader.domain.enums.device import Architecture, ArmModel, ControllerModel
 from xarm_upgrader.domain.enums.modules import UpgradeItemType
 from xarm_upgrader.domain.enums.states import DeviceState, ModuleState
@@ -297,7 +298,7 @@ def test_parser_defaults_point_at_the_h7_test_rig(script: ModuleType) -> None:
     args = script.build_parser().parse_args([])
 
     assert args.ip == "192.168.1.76"
-    assert args.config == "configs/.h7_config.ini"
+    assert not hasattr(args, "config")
     assert args.preview_only is False
     assert args.allow_firmware_write is False
 
@@ -326,7 +327,7 @@ def test_main_requires_the_confirmed_target_version(
         del args, kwargs
         raise AssertionError("config must not be loaded before the confirmation check")
 
-    monkeypatch.setattr(script, "load_config", fail_load)
+    monkeypatch.setattr(script, "_load_config", fail_load)
 
     assert script.main(["--ip", IP, "--allow-firmware-write"]) == 2
     assert "--confirm-version" in capsys.readouterr().err
@@ -343,13 +344,13 @@ def test_main_rejects_a_confirmation_that_does_not_match_the_config(
         raise AssertionError("execute must not be called for a mismatched target")
 
     monkeypatch.setattr(script, "execute", fail_execute)
+    config = load_config(config_file)
+    monkeypatch.setattr(script, "_load_config", lambda: config)
 
     code = script.main(
         [
             "--ip",
             IP,
-            "--config",
-            str(config_file),
             "--confirm-version",
             "2.7.1",
             "--allow-firmware-write",
@@ -372,8 +373,10 @@ def test_main_preview_only_runs_without_write_authorization(
         return {"exit_code": 0}
 
     monkeypatch.setattr(script, "execute", fake_execute)
+    config = load_config(config_file)
+    monkeypatch.setattr(script, "_load_config", lambda: config)
 
-    code = script.main(["--ip", IP, "--config", str(config_file), "--preview-only", "--json"])
+    code = script.main(["--ip", IP, "--preview-only", "--json"])
 
     assert code == 0
     assert captured["preview_only"] is True
@@ -392,13 +395,13 @@ def test_main_installs_with_a_matching_target_and_a_cancellation_token(
         return {"exit_code": 0}
 
     monkeypatch.setattr(script, "execute", fake_execute)
+    config = load_config(config_file)
+    monkeypatch.setattr(script, "_load_config", lambda: config)
 
     code = script.main(
         [
             "--ip",
             IP,
-            "--config",
-            str(config_file),
             "--confirm-version",
             "2.8.2",
             "--allow-firmware-write",

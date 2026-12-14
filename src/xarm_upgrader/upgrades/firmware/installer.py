@@ -1,21 +1,9 @@
 """控制器固件安装。
 
-移植自 ``xarm_new_product_tool`` 的 ``install_script``（``firmware.py:66-153``）
-与 ``update_firmware``（``firmware.py:262-348``），按本项目规则改造：
-
-* 脚本经 SFTP 上传后执行，不用 ``echo '<脚本>' > file``（旧做法在脚本含
-  单引号时会损坏）；
-* ``axis`` / ``device_type`` 必须来自设备实时读取，不回退到配置默认值；
-* 每一步检查退出码，失败立即停止并记录失败步骤；
-* 不在这里重启控制器，重启由编排层统一执行。
-
-已验证的远端约定：
-
-* 包上传为 ``/home/uf/xArm/tmp-xArmController``；
-* 脚本参数：``<pkg> <target_dir> <axis> <device_type>``；
-* 目标目录 ``/home/uf/xArm``，运行文件 ``xArmX3-controler``（拼写如此）；
-* 包内必须含 ``xarm{axis}-type{type}-controller``、``xarm{axis}-controller``
-  或 ``xArmController`` 之一，否则脚本以 1 退出。
+脚本经 SFTP 上传后执行，不使用 ``echo`` 写脚本；``axis`` / ``device_type``
+必须来自设备实时读取，每步检查退出码，失败立即停止，不在这里重启控制器。
+远端：包上传为 ``/home/uf/xArm/tmp-xArmController``，安装到 ``/home/uf/xArm``，
+运行文件 ``xArmX3-controler``（拼写如此）。
 """
 
 from __future__ import annotations
@@ -285,10 +273,7 @@ class FirmwareInstaller:
         return InstallStep(name="upload_package", message=str(package_path))
 
     def _upload_script(self, device: DeviceSession, context: UpgradeContext) -> InstallStep:
-        """经 SFTP 上传安装脚本并赋予执行权限。
-
-        不使用旧项目的 ``echo '<脚本>' > file``：脚本含单引号时会被破坏。
-        """
+        """经 SFTP 上传安装脚本并赋予执行权限。"""
         with tempfile.TemporaryDirectory(prefix="xarm-fw-") as tmp_dir:
             local_script = Path(tmp_dir) / "install_firmware.sh"
             local_script.write_text(INSTALL_SCRIPT, encoding="utf-8", newline="\n")

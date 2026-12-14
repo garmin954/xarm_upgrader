@@ -1,21 +1,9 @@
-"""xArm 控制器设备会话：把 SSH、SDK、身份/版本读取、设备锁串成一个 ``DeviceSession``。
+"""xArm 控制器设备会话：把 SSH、SDK、身份/版本读取与设备锁串成 ``DeviceSession``。
 
-这一层是 Application 与基础设施之间唯一的接缝。Application 只看到
-``DeviceSession`` 协议，不接触 paramiko、socket 或 xArm SDK。
-
-设计要点：
-
-1. **每台设备一个独立会话**。不共享 SDK 实例、不共享 SSH 连接。旧项目用
-   全局单例（``gl.py:51``）并从未调用过 ``xarm.connect()``
-   （连接代码在 ``robot_handler.py:424-457`` 被注释掉），这里从零建立。
-2. **架构必须单独读一次**。``uname -m`` 是选包的依据，不能从型号推断。
-   读到的架构会传给身份读取，并与之交叉校验。
-3. **重启会使会话失效**。``reboot()`` 之后所有写操作必须拒绝，直到
-   ``wait_until_ready()`` 重新建立连接。这是 ``RebootService`` 能区分
-   "重启很快" 与 "从未重启" 的前提（见 ``reboot_service.py`` docstring）。
-4. **不重试**。会话只做单次尝试；重试策略属于上层，且初版驱动烧写重试为 0。
-5. **密码只在连接时短暂持有**，存储于传输层对象内部，会话本身与 ``repr``
-   都不含密码。
+Application 只看到 ``DeviceSession`` 协议，不接触 paramiko、socket 或 SDK。
+每台设备一个独立会话，不共享 SDK 实例或 SSH 连接；架构必须通过 ``uname -m``
+单独读取，不能从型号推断；重启后会话失效，写操作一律拒绝直到重新连接；
+会话只做单次尝试、不重试；密码只在连接时短暂持有，``repr`` 不含密码。
 """
 
 from __future__ import annotations
@@ -217,7 +205,7 @@ class XArmControllerSession:
         )
         self._version_reader = version_reader
         #: 版本读取范围：只读已启用模块的版本。``None`` 表示读取全部，
-        #: 供未经过工厂构造的调用方保持原有行为。
+        #: 供未经过工厂构造的调用方使用。
         self._version_items = None if version_items is None else frozenset(version_items)
         self._studio_reader = studio_reader or (
             lambda: read_studio_version(ip, timeout_s=options.command_timeout_s)
@@ -439,7 +427,7 @@ class XArmControllerSession:
         """读取轴 1..N 的电机使能状态；``True`` 表示使能。
 
         数据来自 SDK 的 rich 状态上报。驱动板烧写前必须确认全部断使能，
-        否则生产上会烧写失败；读取失败按错误返回，不能默认成断使能。
+        否则烧写会失败；读取失败按错误返回，不能默认成断使能。
         """
         return self._require_adapter().read_motor_enable_states()
 
@@ -539,16 +527,10 @@ class XArmControllerSession:
     def reboot(self) -> None:
         """下发一次 ``sudo reboot``，然后使会话失效。
 
-        **不使用退出码判断**：设备重启会主动断开 SSH，命令往往拿不到返回码。
-        连接类异常属于预期，直接吞掉；其它异常照常抛出。
-
-        **先释放设备锁**：重启会丢弃全部会话状态，包括锁记录。若不先释放，
-        设备重启后锁永远留在 ``/run/xarm_upgrade.lock``，下一次升级会被
-        ``STALE`` 阻断（工具不会自动删锁）。释放失败不阻止重启——重启是让
-        设备恢复正常的关键动作，锁残留可以由人工清除。
-
-        失效是必须的：``wait_until_ready()`` 必须重新建立连接，否则无法区分
-        "重启很快" 与 "从未重启"（见 ``reboot_service.py``）。
+        设备重启会断开 SSH，命令可能拿不到返回码；连接类异常视为预期，其它
+        异常照常抛出。重启前先释放设备锁，否则锁会留在设备上；释放失败不阻止
+        重启。会话必须失效，``wait_until_ready()`` 才能重新连接并区分“重启很快”
+        与“从未重启”。
         """
         try:
             self._boot_id_before_reboot = self._read_boot_id()
@@ -574,7 +556,7 @@ class XArmControllerSession:
                 TimeoutError,
             ):
                 # 重启会主动断开 SSH；传输层在拿不到退出码时抛
-                # RemoteCommandError（H27 实机确认），也属于预期断连。
+                # RemoteCommandError，也属于预期断连。
                 pass
             finally:
                 self._drop_session_state()
@@ -621,9 +603,8 @@ class XArmControllerSession:
     def wait_until_ready(self, timeout_s: float) -> bool:
         """等待设备恢复，并在成功后重建 SSH 与 SDK 连接。
 
-        探测顺序遵循 ``ARCHITECTURE.md §9``：TCP 22 → SSH → 18333 → SDK。
-        前一项通过后才检查后一项；任一失败则下一轮从第一项重来。探测不发送
-        任何写命令。
+        探测顺序为 TCP 22 → SSH → 18333 → SDK。前一项通过后才检查后一项；
+        任一失败则下一轮从第一项重来。探测不发送任何写命令。
 
         若重启前成功读到内核 ``boot_id``，恢复时必须看到它发生变化；否则
         说明设备从未真正重启（例如 ``sudo`` 失败），本方法返回 ``False``。
@@ -833,7 +814,7 @@ def _close_quietly(target: Any) -> None:
 def _utc_now(clock: Callable[[], float]) -> str:
     """当前 UTC 时间（ISO 8601，秒精度）。
 
-    ``clock`` 只是为了让测试可注入；真实记录的时间用于人工排查。
+    ``clock`` 仅为注入时钟保留，实际写入墙钟时间，便于人工排查。
     """
     import datetime
 

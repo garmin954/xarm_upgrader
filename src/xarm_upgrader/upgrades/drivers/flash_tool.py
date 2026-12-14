@@ -1,27 +1,9 @@
-"""控制器端烧写工具（``flash.py``）的调用封装。
+"""控制器端烧写工具 ``flash.py`` 的调用封装。
 
-执行契约来自 `tools/arm_tool.tar.gz` 内 ``joint_lite6_flash_tool/flash.py``
-与现行生产调用方 ``xarm_new_product_tool``（``firmware.py:944-1180``）：
-
-1. 上传 ``arm_tool.tar.gz`` 为 ``/home/uf/tmp-joint-flash-tool``；
-2. ``sudo rm -rf /home/uf/joint_lite6_flash_tool``，再 ``tar -xhvf`` 解压；
-3. 按板号把 BIN 上传为固定远端名；
-4. 每块板执行一次
-   ``sudo python3 .../flash.py {axis} {board_id} {0} {600} [{io_version}]``；
-5. 成功判据：输出含 ``ALL_SUCCEED_FLAG:T`` **且**进程退出码为 0。
-
-失败策略（与生产一致，见 ``DRIVER_FLASH.md §9.1``）：停止当前设备，不重试、
-不恢复 ``amba-pl011``、不重启被 kill 的服务、不整机重启。恢复交给现场人员
-按平台确认的步骤执行。
-
-**重要事实**：随包的 ``flash.py`` 在 ``__main__`` 中**没有** ``sys.exit(succeed)``
-（``flash.py:196-215``），因此烧写失败时进程退出码仍是 0。退出码判据只能拦住
-解释器崩溃（语法错误、导入失败、未捕获异常导致的非零退出），**不能**证明
-烧写成功。真正的判据只有 ``ALL_SUCCEED_FLAG:T``，且它本身也只表示 YMODEM
-完成（见 ``protocol-confirmation.md §7``）。版本正确性必须在整机重启后复检。
-
-本模块不部署归档内的 ``amba-pl011_official.ko``：DG1000 镜像已预置匹配内核的
-模块，归档内那份面向 ``5.10.92-rt60-...``，部署会造成内核不匹配。
+上传并解压 ``arm_tool.tar.gz``，按板号上传 BIN，逐板执行 ``flash.py``。
+成功判据为输出含 ``ALL_SUCCEED_FLAG:T`` 且退出码为 0；失败不重试、不恢复
+``amba-pl011``、不重启，版本在整机重启后复检。归档内的
+``amba-pl011_official.ko`` 不部署（内核不匹配）。
 """
 
 from __future__ import annotations
@@ -68,7 +50,7 @@ REQUIRED_ARCHIVE_MEMBERS = (
 #: ``flash.py`` 成功标记。
 ALL_SUCCEED_MARKER = "ALL_SUCCEED_FLAG:"
 SINGLE_SUCCEED_MARKER = "SINGLE_SUCCEED_FLAG:"
-#: 生产 wrapper 固定的第 3/4 参数：``flash.py`` 实际未使用，但命令行契约固定。
+#: ``flash.py`` 固定的第 3/4 参数：实际未使用，但命令行契约固定。
 FLASH_ARG_SOFT_RESET = 0
 FLASH_ARG_HARD_REBOOT_TIMES = 600
 
@@ -102,8 +84,7 @@ class BoardRequest:
 class FlashOutputVerdict:
     """一次 ``flash.py`` 输出的解析与判定结果。
 
-    与 ``BoardFlashResult`` 分开，便于用归档的真实 stdout/stderr 回放判定，
-    而不需要构造设备、包或上下文。
+    与 ``BoardFlashResult`` 分开，便于只凭 stdout/stderr 回放判定。
     """
 
     succeeded: bool
@@ -217,7 +198,7 @@ class ControllerFlashTool:
 
         if _needs_motor_gate(boards):
             # 断使能只是关节（Servo，板号 1-7）烧写的前置条件；末端/安全/
-            # 电源板不在生产“断开电机”流程内，不读取也不阻断。
+            # 电源板不需要断开电机，不读取也不阻断。
             self._reporter.for_device(str(getattr(device, "ip", "-")), boards[0].item.value).info(
                 "checking that every joint is disabled before flashing"
             )
@@ -291,7 +272,7 @@ class ControllerFlashTool:
                     elapsed,
                     result.reason or "no detail",
                 )
-                # 任一板失败立即停止，不继续后续板卡（DRIVER_FLASH §8）。
+                # 任一板失败立即停止，不继续后续板卡。
                 break
         return FlashSession(
             boards=tuple(results),
@@ -308,12 +289,9 @@ class ControllerFlashTool:
     ) -> FlashSession | None:
         """烧写前置条件：全部关节必须处于断使能状态。
 
-        生产工具（``xarm_new_product_tool`` 关节烧写页）要求先断使能；真机
-        已确认机械臂仍使能时烧写会以 ``ALL_SUCCEED_FLAG:F`` 失败。这里在
-        上传任何文件之前阻断，避免把控制器留在"驱动已切换、服务已停止"
-        的失败现场。
-
-        使能状态读不到时同样阻断——不能把"未知"当成"断使能"。
+        使能状态下烧写会以 ``ALL_SUCCEED_FLAG:F`` 失败。这里在上传任何文件
+        之前阻断，避免控制器停在“驱动已切换、服务已停止”的现场；状态读不到
+        时同样阻断，不能把“未知”当成“断使能”。
         """
         try:
             states = device.read_motor_enable_states()
@@ -366,8 +344,7 @@ class ControllerFlashTool:
     def _extract_tool(self, device: DeviceSession, context: UpgradeContext) -> InstallStep:
         """删除旧目录并解压到 ``/home/uf``。
 
-        生产工具依赖 SSH 会话的默认工作目录就是 ``/home/uf``；这里显式加
-        ``-C /home/uf``，避免因工作目录不同把文件解到别处。
+        显式加 ``-C /home/uf``，不依赖 SSH 会话的默认工作目录。
         """
         _require_ok(
             device,
@@ -519,8 +496,7 @@ _IO_VERSION_INVALID = _InvalidIoVersion()
 def parse_all_succeed_flag(result: RemoteCommandResult) -> FlagState:
     """解析 ``ALL_SUCCEED_FLAG``。
 
-    要求至少出现一次，且所有出现位置的值一致为 ``T``。生产 wrapper 一旦看到
-    ``T`` 就不再重置为 ``F``；这里更严格：出现矛盾值即视为失败。
+    要求至少出现一次，且所有出现位置的值一致为 ``T``；出现矛盾值即视为失败。
     """
     values = _flag_values(result, ALL_SUCCEED_MARKER)
     if not values:
@@ -534,14 +510,9 @@ def parse_all_succeed_flag(result: RemoteCommandResult) -> FlagState:
 def evaluate_flash_output(result: RemoteCommandResult) -> FlashOutputVerdict:
     """判定一次 ``flash.py`` 的 stdout/stderr 是否表示烧写成功。
 
-    判据与生产 wrapper 不同，更严格：
-
-    * 退出码必须为 0；
-    * ``ALL_SUCCEED_FLAG:T`` 必须存在、唯一且不为 ``F``；
-    * 不能出现 ``SINGLE_SUCCEED_FLAG:F,<id>``。
-
-    退出码 0 不代表成功——``flash.py`` 的 ``__main__`` 不调用
-    ``sys.exit(succeed)``，失败路径同样返回 0，只输出 ``ALL_SUCCEED_FLAG:F``。
+    退出码必须为 0；``ALL_SUCCEED_FLAG:T`` 必须存在、唯一且不为 ``F``；
+    不能出现 ``SINGLE_SUCCEED_FLAG:F,<id>``。退出码 0 不代表成功：
+    ``flash.py`` 失败路径同样返回 0，只输出 ``ALL_SUCCEED_FLAG:F``。
     """
     flag = parse_all_succeed_flag(result)
     single = tuple(parse_single_succeed_flags(result))

@@ -1,4 +1,4 @@
-"""Canonical module order and order validation."""
+"""模块固定顺序与顺序校验。"""
 
 from __future__ import annotations
 
@@ -18,10 +18,9 @@ UPGRADE_ORDER: tuple[UpgradeItemType, ...] = (
 
 
 def canonical_order(items: Iterable[UpgradeItemType]) -> tuple[UpgradeItemType, ...]:
-    """Return enabled items in the fixed safety-critical order.
+    """按固定的安全关键顺序返回启用项。
 
-    Configuration may only enable or disable modules; it can never reorder
-    them. Duplicate or unknown entries are configuration errors.
+    配置只能启停模块，不能改变顺序；重复或未知项属于配置错误。
     """
     requested = tuple(items)
     seen: set[UpgradeItemType] = set()

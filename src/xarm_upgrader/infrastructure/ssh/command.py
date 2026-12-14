@@ -1,14 +1,9 @@
 """远程命令执行契约与同步实现。
 
-`SshCommandRunner` 在 `SshTransport` 之上提供单条命令的同步执行：
-
-* 每次执行都必须传入正的 ``timeout_s``，缺失或非正值直接报配置错误；
-* ``sudo=True`` 时由传输层把密码写入 stdin，命令字符串、结果对象和异常中
-  都不出现密码；
-* 需要"非零退出码即失败"时使用 ``run_checked()``，异常消息只携带退出码和
-  脱敏后的 stderr，不携带完整命令。
-
-这里不拼接脚本、不插入密码，也不做隐式重试；重试策略属于上层编排。
+`SshCommandRunner` 在 `SshTransport` 之上同步执行单条命令：每次执行必须传入
+正的 ``timeout_s``；``sudo=True`` 时密码只经 stdin 写入，不进入命令字符串、
+结果对象或异常；``run_checked()`` 在非零退出码时失败。不拼接脚本、不插入
+密码、不做隐式重试。
 """
 
 from __future__ import annotations

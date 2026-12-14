@@ -1,17 +1,10 @@
 """重启后复检使用的 CO0 临时输出控制。
 
-实机结论（2026-12-07，XI1305 + DG1000，固件 2.8.2）：
-
-* 重启后控制器通常处于 state=4、未使能；此时 ``get_servo_version()`` 与
-  ``get_tgpio_version()`` 返回 code 10，六类复检会失败。
-* 把控制器可配置输出 CO0 置高后，**不需要使能电机**，servo 6 轴与
-  end_io 版本都会恢复可读；置高后约 1.2s 内 servo 可读，end_io 紧随其后。
-* ``set_cgpio_digital()`` 在 state=4 可能返回 code 1，但命令实际生效；
-  是否成功必须以 rich 上报回读为准，不能只看返回码。
-* 复检结束必须把 CO0 恢复到进入时的值；不能把输出留在高电平。
-
-本模块只做 CO0 读写与回读，不调用 ``motion_enable``、``set_mode``、
-``set_state`` 或任何运动接口。
+重启后控制器通常处于 state=4、未使能，servo 各轴与 end_io 版本读取会返回
+code 10；把 CO0 置高后无需使能电机即可恢复可读。``set_cgpio_digital()``
+可能返回 code 1 但实际生效，以 rich 上报回读为准；结束后必须恢复原值。
+只做 CO0 读写与回读，不调用 ``motion_enable``/``set_mode``/``set_state``
+或任何运动接口。
 """
 
 from __future__ import annotations
@@ -55,8 +48,8 @@ class Co0VerificationOutput:
     def set_high(self) -> None:
         """保存 CO0 原值并置高；已高时只记录，不重复写。
 
-        写入前必须确认 GPIO 模块正常且 CO0 是“通用输出”。写命令返回 code 1
-        不代表失败：真机在 state=4 会返回 1 但输出仍会生效，因此以回读为准。
+        写入前确认 GPIO 模块正常且 CO0 是通用输出。写命令返回 code 1 不
+        代表失败：state=4 下可能返回 1 但输出仍生效，以回读为准。
         """
         if self._set:
             return
@@ -99,9 +92,8 @@ class Co0VerificationOutput:
     def reopen(self) -> None:
         """把 CO0 拉低再拉高，重新打开 servo/end_io 版本读取窗口。
 
-        真机在读取身份后窗口会关闭；预检 CO0 辅助必须在身份读取完成后
-        调用本方法。两个电平都以回读为准，且不改变 ``restore()`` 保存的
-        原值。
+        读取身份后窗口会关闭；预检 CO0 辅助必须在身份读取完成后调用本
+        方法。两个电平都以回读为准，且不改变 ``restore()`` 保存的原值。
         """
         if not self._set or self._original is None:
             raise VerificationError(

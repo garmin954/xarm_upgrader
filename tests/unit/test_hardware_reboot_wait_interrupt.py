@@ -419,8 +419,10 @@ def test_list_boot_ids_falls_back_to_sudo() -> None:
     ]
 
 
-def test_probe_requires_explicit_flag(config: Any) -> None:
+def test_probe_requires_explicit_flag(config: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     """未显式授权时 main 必须拒绝执行。"""
-    exit_code = h28.main(["--ip", "192.168.1.76", "--config", str(config.config_path)])
+    monkeypatch.setattr(h28, "_load_config", lambda: config)
+
+    exit_code = h28.main(["--ip", "192.168.1.76"])
 
     assert exit_code == 2

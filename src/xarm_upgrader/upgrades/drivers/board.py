@@ -1,11 +1,8 @@
 """板号身份的唯一事实来源。
 
-板号、所属模块、远端 BIN 文件名和“是否需要当前 End IO 版本”这四个事实
-只在 ``BOARD_SPECS`` 维护。``flash_tool`` 的烧写/上传路径与四个驱动升级器
-都读这张表，新增板卡或调整 BIN 名称时只需要改这里。
-
-板号 8（FT）与 12（基板）不在现行生产范围，因此不在表中；烧写工具会把
-它们作为不支持板号拒绝，而不是猜测一个 BIN 名称。
+板号、所属模块、远端 BIN 文件名与是否需要当前 End IO 版本只在 ``BOARD_SPECS``
+维护。板号 8（FT）与 12（基板）不在支持范围，烧写工具会拒绝，而不是猜测
+BIN 名称。
 """
 
 from __future__ import annotations
@@ -51,11 +48,10 @@ BOARD_SPECS: dict[int, BoardSpec] = {
 
 
 def servo_board_ids(axis_count: int) -> tuple[int, ...]:
-    """按设备实时轴数展开关节板号；不猜测、不截断。
+    """按设备实时轴数展开关节板号。
 
-    这里只拒绝非正数；板号是否存在由 ``flash_tool`` 对 ``BOARD_SPECS`` 的
-    校验负责。这样超范围轴数仍会得到一份 ``check_boards`` 失败报告，而不是
-    在构造请求时抛异常。
+    只拒绝非正数；板号是否存在由 ``flash_tool`` 对照 ``BOARD_SPECS`` 校验，
+    超范围轴数会得到 ``check_boards`` 失败报告。
     """
     if axis_count <= 0:
         raise ValueError(f"axis_count must be positive, got {axis_count}")

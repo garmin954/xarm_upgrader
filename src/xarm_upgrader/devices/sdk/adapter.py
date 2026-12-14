@@ -1,19 +1,10 @@
-"""xArm SDK 只读适配器。
+"""xArm SDK 只读适配器：把 ``XArmAPI`` 的原始返回值转换为领域模型。
 
-把 ``XArmAPI`` 的原始 tuple/list 返回值转换成领域模型，业务层不接触 SDK
-结构。本模块只做读取，不调用任何写接口，也不隐式 ``clean_error()``。
-
-已核实的读取方式（SDK 1.18.11，见 ``docs/MODULES.md``）：
-
-* 固件版本：``xarm.version_number`` → ``(major, minor, revision)``；
-* 关节驱动：``xarm.get_servo_version(i)`` → ``(code, "x.y.z")``，逐轴读取；
-* 末端驱动：``xarm.get_tgpio_version()`` → ``(code, "x.y.z")``；
-* 电源/安全：``xarm.get_power_board_version()`` → ``(code, [6 个整数])``，
-  前三位为电源、后三位为安全；
-* 机械臂 SN / 控制盒 SN / 轴数 / 机型：属性读取。
-
-所有返回值必须 ``code == 0`` 且内容可解析，否则抛 ``DeviceReadError``；
-``'*.*.*'`` 不能当作“该轴不存在”以外的含义使用。
+只做读取，不调用任何写接口，也不隐式 ``clean_error()``。固件版本取
+``xarm.version_number``，关节驱动逐轴读 ``get_servo_version``，末端读
+``get_tgpio_version``，电源/安全读 ``get_power_board_version``（前三位
+电源、后三位安全）。返回值必须 ``code == 0`` 且可解析，否则抛
+``DeviceReadError``。
 """
 
 from __future__ import annotations
@@ -29,10 +20,7 @@ _ABSENT_VERSION = "*.*.*"
 
 
 class SdkLike(Protocol):
-    """适配器需要的 SDK 只读接口子集。
-
-    真实实现是 ``xarm.XArmAPI``；测试可提供同样形状的假对象。
-    """
+    """适配器依赖的 SDK 只读接口子集；真实实现是 ``xarm.XArmAPI``。"""
 
     @property
     def version_number(self) -> Any: ...
@@ -125,16 +113,10 @@ class XArmSdkAdapter:
     """封装一台设备上的 SDK 只读调用。"""
 
     def __init__(self, sdk: SdkLike) -> None:
-        """绑定一台设备上已经连接好的 SDK 对象。
+        """绑定一台已经连接并初始化的 SDK 对象。
 
         适配器只保存引用并转发只读调用，不负责连接、断开、重连或清理
-        错误状态；这些生命周期操作由调用方（如 ``XArmControllerSession``）
-        管理。这样适配器本身不产生副作用，测试也可以直接传入假 SDK。
-
-        参数:
-            sdk: 已连接并完成初始化的 xArm SDK 对象。真实实现是
-                ``xarm.XArmAPI``；测试中可传入满足 ``SdkLike`` 协议、
-                具有相同只读属性和方法的假对象。
+        错误状态。
         """
         # 只持有 SDK 引用，不接管其连接生命周期；所有读取方法都通过该引用转发。
         self._sdk = sdk
@@ -146,18 +128,16 @@ class XArmSdkAdapter:
     def read_arm_sn(self) -> str:
         """读取机械臂完整序列号。
 
-        注意：``xarm.sn`` 属性返回的是**机型**（如 ``XI1305``），来自版本串
-        解析（``base.py:487``），不是 14 位序列号。完整序列号必须调用
-        ``get_robot_sn()``，它会同时刷新 ``_robot_sn`` 与
-        ``_control_box_sn``（``base.py:2201-2212``）。
+        注意：``xarm.sn`` 属性返回的是**机型**（如 ``XI1305``），不是序列号。
+        完整序列号必须调用 ``get_robot_sn()``，该调用同时刷新机械臂与控制盒
+        的 SN。
         """
         return self._read_sn_via(get_robot_sn=True, what="get_robot_sn")
 
     def read_control_box_sn(self) -> str:
         """读取控制盒完整序列号。
 
-        同样必须经 ``get_robot_sn()`` 读取；``control_box_sn`` 属性在版本串
-        解析路径下只有机型（如 ``DG1000``）。
+        同样必须经 ``get_robot_sn()`` 读取；``control_box_sn`` 属性只有机型。
         """
         return self._read_sn_via(get_robot_sn=False, what="control_box_sn")
 
@@ -222,7 +202,7 @@ class XArmSdkAdapter:
         result = self._sdk.get_servo_version(axis)
         code = result[0] if isinstance(result, (tuple, list)) and result else None
         if code == 10:
-            # UxbusState.INVALID=10：真机在急停/未使能状态下读关节版本会返回
+            # UxbusState.INVALID=10：急停/未使能状态下读关节版本会返回
             # code 10。直接给操作者可执行的提示，避免误判成烧写失败。
             raise DeviceReadError(
                 f"get_servo_version({axis}) failed with code 10; the controller "
@@ -264,11 +244,9 @@ class XArmSdkAdapter:
         """读取电源与安全板版本，返回 ``(power, safe)``。
 
         SDK 返回 6 个整数：前三位是电源，后三位是安全。
-
-        ``get_power_board_version`` 不在 ``XArmAPI`` 包装类上（包装类
-        只有 ``get_base_board_version``），实际定义在 ``xarm/x3/xarm.py``，
-        必须经 ``api.arm`` 调用；这里优先用 ``sdk.arm``，并对缺失方法给出
-        明确错误，而不是让 ``AttributeError`` 逃逸。
+        ``get_power_board_version`` 不在包装类上（包装类只有
+        ``get_base_board_version``），实际定义在 ``api.arm``，必须经
+        ``sdk.arm`` 调用；缺失时给出明确错误，不让 ``AttributeError`` 逃逸。
         """
         reader = self._resolve_power_board_reader()
         payload = _require_code(
@@ -312,9 +290,8 @@ class XArmSdkAdapter:
     def _resolve_power_board_reader(self) -> Any:
         """解析 ``get_power_board_version`` 的调用目标。
 
-        优先用 ``sdk.arm``（SDK 1.18.11 的实际定义位置），回退到 ``sdk``
-        本身，兼容后续 SDK 把它提到包装类上的情况。两者都没有时抛
-        ``DeviceReadError``，不抛出 ``AttributeError``。
+        优先用 ``sdk.arm``（实际定义位置），回退到 ``sdk`` 本身，兼容后续
+        SDK 把它提到包装类上的情况。两者都没有时抛 ``DeviceReadError``。
         """
         arm = getattr(self._sdk, "arm", None)
         for candidate in (arm, self._sdk):

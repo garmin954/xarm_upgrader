@@ -1,23 +1,8 @@
-"""Unified upgrader interface.
+"""升级器统一接口。
 
-接口演进（Phase 3）：
-
-最初 `install(context, package)` **不接收设备会话**，因为当时还没有任何
-连接实现。Phase 2.5 补上真实会话后，这个签名成了硬伤：升级器无法执行任何
-远端操作，只能由编排层绕过接口直接调用 `XxxInstaller`——"所有升级模块实现
-统一接口"（ARCHITECTURE.md §6）就名存实亡了。
-
-现在 `install(device, context, package)` 接收会话；安装器与升级器的职责仍然
-分开：
-
-* **Installer** 只做这一个模块的远端步骤，不重启、不重试、不写最终结果；
-* **Upgrader** 是编排层看到的外观（facade），负责把会话转交给安装器，
-  并在这一层保证"不重启控制器"。
-
-`read_current_version()` 与 `resolve_package()` 已从接口移除：计划阶段由
-`PreflightService.build_plan()` 统一读取版本和解析包（见 Phase 2），让每个
-升级器各自再读一遍只会产生两个版本来源。保留它们等于保留一条绕开计划的
-隐路径。
+安装器只执行单个模块的远端步骤，不重启、不重试、不写最终结果；升级器是
+编排层看到的外观，把会话转交给安装器并保证不重启控制器。版本读取与包解析
+属于计划阶段，不在接口内重复。
 """
 
 from __future__ import annotations
@@ -32,11 +17,10 @@ from xarm_upgrader.domain.ports import DeviceSession
 
 
 class BaseUpgrader(ABC):
-    """One module's install behavior.
+    """单个模块的安装行为。
 
-    Upgraders do not run the batch loop, reboot the controller, or produce the
-    final batch summary. Version reading and package resolution belong to the
-    plan (`PreflightService.build_plan`), not to individual upgraders.
+    不执行批次循环、不重启控制器、不生成批次汇总；版本读取与包解析属于
+    计划阶段。
     """
 
     item: ClassVar[UpgradeItemType]
@@ -48,7 +32,7 @@ class BaseUpgrader(ABC):
         context: UpgradeContext,
         package: Package,
     ) -> InstallReport:
-        """Install one module. Must not reboot the whole controller."""
+        """安装一个模块；不得重启整机控制器。"""
 
     def cleanup_after_verification(
         self,
@@ -57,9 +41,8 @@ class BaseUpgrader(ABC):
     ) -> tuple[InstallStep, ...]:
         """重启复检通过后的模块专属清理；默认无操作。
 
-        只有确实需要保留回滚点、又必须在复检成功后释放的模块才覆盖它
-        （目前只有 Studio 的 ``software-bak``）。清理失败不应把已经复检
-        通过的设备判为失败，调用方记录为警告。
+        只有 Studio 需要在此释放 ``software-bak``；清理失败只记警告，不把
+        已复检通过的设备判为失败。
         """
         del device, context
         return ()

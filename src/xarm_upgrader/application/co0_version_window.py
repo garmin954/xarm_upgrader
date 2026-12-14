@@ -1,19 +1,9 @@
-"""CO0 版本读取窗口。
+"""在 CO0 高电平窗口内读取 servo/end_io 版本。
 
-预检（``PreflightService``）和重启后复检（``VerificationService``）都需要在
-控制器未使能时临时把 CO0 置高，以便读取 servo/end_io 版本。两处的
-“置高 → 轮询读取 → 超时 → 恢复”此前各写一遍；本模块把它收成一个上下文
-管理器，保证：
-
-* 进入时保存并置高 CO0；置高失败也会尝试恢复；
-* 预检可在身份读取后调用 ``reopen()`` 重新打开版本窗口；
-* 读取按固定间隔重试，直到成功或超时；
-* 退出时必定恢复 CO0 原值，恢复失败向上抛出；
-* 不调用 ``motion_enable`` / ``set_mode`` / ``set_state``，不使能、不运动。
-
-读取动作由调用方以 ``read_versions`` 可调用对象传入：预检传
-``session.read_versions``，复检传带 Studio 严格模式的读取函数。这样窗口
-只负责 CO0 生命周期和重试时序，不依赖具体会话实现。
+进入时保存并置高 CO0，置高失败也尝试恢复；读取按固定间隔重试直到成功或
+超时；退出时必定恢复原值，失败向上抛出。不调用 ``motion_enable`` /
+``set_mode`` / ``set_state``，不使能、不运动。``read_versions`` 由调用方传入：
+预检传 ``session.read_versions``，复检传带 Studio 严格模式的读取函数。
 """
 
 from __future__ import annotations

@@ -1,4 +1,4 @@
-"""Secret redaction for log records and exception text."""
+"""日志记录与异常文本中的凭证脱敏。"""
 
 from __future__ import annotations
 
@@ -26,7 +26,7 @@ _PRIVATE_KEY = re.compile(
 
 
 def redact_text(text: str) -> str:
-    """Return ``text`` with common credential forms replaced by ``***``."""
+    """返回把常见凭证形式替换为 ``***`` 后的 ``text``。"""
     redacted = _PRIVATE_KEY.sub("[REDACTED PRIVATE KEY]", text)
     redacted = _SECRET_ASSIGNMENT.sub(lambda m: f"{m.group(1)}{m.group(2)}{REDACTED}", redacted)
     redacted = _SECRET_FLAG.sub(lambda m: f"{m.group(1)}{REDACTED}", redacted)
@@ -51,12 +51,10 @@ def _redact_value(value: object) -> object:
 
 
 class RedactingFilter(logging.Filter):
-    """Render and sanitise each record before handlers format it.
+    """在 handler 格式化前渲染并脱敏每条记录。
 
-    Formatting the message here prevents placeholder corruption when a secret
-    appears next to ``%s``. The record is then already rendered, so ``args`` is
-    cleared. ``RedactingFormatter`` also sanitises the final line, including
-    tracebacks.
+    先在此渲染消息，避免凭证紧邻 ``%s`` 时占位符被破坏，渲染后清空 ``args``。
+    ``RedactingFormatter`` 仍会对最终整行（含 traceback）再脱敏一次。
     """
 
     def filter(self, record: logging.LogRecord) -> bool:
@@ -72,14 +70,14 @@ class RedactingFilter(logging.Filter):
 
 
 class RedactingFormatter(logging.Formatter):
-    """Formatter that redacts the fully rendered line, including tracebacks."""
+    """对最终整行（含 traceback）脱敏的格式化器。"""
 
     def format(self, record: logging.LogRecord) -> str:
         return redact_text(super().format(record))
 
 
 def redact_mapping(values: Mapping[str, Any]) -> dict[str, Any]:
-    """Redact sensitive values by key and credential forms inside other values."""
+    """按 key 及值中出现的凭证形式脱敏敏感值。"""
     return {
         key: REDACTED if _SECRET_KEY.fullmatch(key) is not None else _redact_value(value)
         for key, value in values.items()

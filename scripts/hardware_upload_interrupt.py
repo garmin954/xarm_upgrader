@@ -25,6 +25,7 @@
 
 用法::
 
+    # 配置写在脚本顶部；下面只列运行模式
     python scripts/hardware_upload_interrupt.py --ip 192.168.1.76 \
         --allow-interrupt-test
     python scripts/hardware_upload_interrupt.py --ip 192.168.1.76 \
@@ -43,7 +44,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from xarm_upgrader.config.loader import DEFAULT_CONFIG_PATH, load_config
+from xarm_upgrader.config.loader import load_config_text
 from xarm_upgrader.config.models import AppConfig
 from xarm_upgrader.devices.device_factory import XArmControllerFactory
 from xarm_upgrader.domain.enums.errors import ErrorCode
@@ -73,6 +74,44 @@ DEFAULT_IP = "192.168.1.76"
 DEFAULT_PACKAGE = "packages/firmware/xarmcontroller-aarch64-2.8.2.tar.gz"
 DEFAULT_TARGET_VERSION = "2.8.2"
 DEFAULT_ABORT_FRACTION = 0.25
+
+#: 脚本内置配置；修改目标版本、路径或超时时直接改这里。
+INLINE_CONFIG = """
+[common]
+ip_file = ips.txt
+items = firmware,studio,servo,end_io,safe,pwr
+reboot_wait_s = 180
+connect_timeout_s = 10
+command_timeout_s = 60
+retry = 1
+flash_retry = 0
+log_dir = log
+
+[Paths]
+package_root = packages
+flash_tool_dir = tools
+
+[Versions]
+firmware_xarm = 2.8.2
+studio_xarm = 2.8.2
+servo_1305 = 5.0.19
+end_io_1305 = 3.1.7
+safe_mini = 5.6.15
+pwr_mini = 5.6.11
+"""
+
+_SCRIPT_PATH = Path(__file__).resolve()
+_PROJECT_ROOT = _SCRIPT_PATH.parents[1]
+
+
+def _load_config() -> AppConfig:
+    """加载脚本内置配置。"""
+    return load_config_text(
+        INLINE_CONFIG,
+        source=_SCRIPT_PATH,
+        project_root=_PROJECT_ROOT,
+    )
+
 
 #: 测试专用远端名；绝不能与生产临时文件同名。
 TEST_PACKAGE_NAME = "tmp-h26-upload-interrupt"
@@ -563,11 +602,6 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--ip", default=DEFAULT_IP, help=f"控制器 IP（默认 {DEFAULT_IP}）")
     parser.add_argument(
-        "--config",
-        default=DEFAULT_CONFIG_PATH,
-        help=f"配置文件（默认 {DEFAULT_CONFIG_PATH}）",
-    )
-    parser.add_argument(
         "--package",
         default=DEFAULT_PACKAGE,
         help=f"固件包（默认 {DEFAULT_PACKAGE}）",
@@ -594,7 +628,7 @@ def main(argv: list[str] | None = None) -> int:
         return int(ExitCode.CONFIGURATION_ERROR)
 
     try:
-        config = load_config(args.config)
+        config = _load_config()
     except UpgradeError as exc:
         print(f"error: [{exc.code.value}] {exc}", file=sys.stderr)
         return int(ExitCode.CONFIGURATION_ERROR)

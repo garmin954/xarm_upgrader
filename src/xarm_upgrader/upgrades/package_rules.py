@@ -1,7 +1,6 @@
-"""Package filename parsing and unique-match rules.
+"""包文件名解析与唯一匹配规则。
 
-Filenames are only candidate filters. They do not prove package contents;
-later phases must additionally validate manifests or in-archive metadata.
+文件名只用于筛选候选，不能证明包内容；后续阶段仍须校验清单或包内元数据。
 """
 
 from __future__ import annotations
@@ -44,7 +43,7 @@ MODULE_PACKAGE_DIRS: dict[UpgradeItemType, Path] = {
 
 @dataclass(frozen=True, slots=True)
 class PackageFilename:
-    """Data recoverable from a package filename alone."""
+    """仅凭文件名可恢复的信息。"""
 
     item: UpgradeItemType
     version: Version
@@ -52,7 +51,7 @@ class PackageFilename:
 
 
 def parse_package_filename(item: UpgradeItemType, filename: str) -> PackageFilename | None:
-    """Parse a package filename, returning ``None`` when it does not match."""
+    """解析包文件名；不符合规则时返回 ``None``。"""
     match = _FILENAME_PATTERNS[item].fullmatch(Path(filename).name)
     if match is None:
         return None
@@ -71,7 +70,7 @@ def matches_target(
     *,
     architecture: Architecture | None = None,
 ) -> bool:
-    """Exact target match plus optional architecture match."""
+    """目标版本精确匹配，可选架构匹配。"""
     if not parsed.version.same_as(target):
         return False
     if architecture is not None and parsed.architecture is not None:
@@ -80,7 +79,7 @@ def matches_target(
 
 
 def package_directory(package_root: Path, item: UpgradeItemType) -> Path:
-    """Return the documented module-level package directory."""
+    """返回模块级包目录。"""
     return package_root / MODULE_PACKAGE_DIRS[item]
 
 
@@ -91,10 +90,10 @@ def find_unique_package(
     *,
     architecture: Architecture | None = None,
 ) -> Path:
-    """Find exactly one readable package in ``directory``.
+    """在 ``directory`` 中找到唯一可读包。
 
-    Zero or multiple candidates raise ``PackageResolutionError``. The caller
-    must not choose a "latest" package or rely on directory order.
+    零个或多个候选都抛 ``PackageResolutionError``；不得选“最新”或依赖
+    目录顺序。
     """
     if not directory.is_dir():
         raise ResourceValidationError(
@@ -140,10 +139,9 @@ def iter_package_candidates(
     *,
     architecture: Architecture | None = None,
 ) -> tuple[Path, ...]:
-    """Return all matching readable package files below ``directory``.
+    """返回 ``directory`` 下全部匹配的可读包。
 
-    Used by ``--check`` before the device model is known. An empty tuple is
-    allowed here; the caller decides whether that is an error.
+    供 ``--check`` 在未知机型时使用；空元组合法，由调用方决定是否为错误。
     """
     if not directory.is_dir():
         raise ResourceValidationError(

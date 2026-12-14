@@ -1,14 +1,8 @@
 """每台设备一个会话的创建入口。
 
-``XArmControllerFactory`` 是唯一实现，满足 ``application.ports.DeviceFactory``
-协议；API 只依赖协议，不依赖具体工厂。
-
-工厂**不打开连接**：``open()`` 只构造会话对象，``connect()`` 由编排层调用。
-这样「构造会话」与「占用 SSH/SDK 连接」的时机分开，测试可以只检查工厂
-是否给出正确配置，而不触网。
-
-每台设备独立：工厂每次都新建会话，绝不复用 SDK 实例或 SSH 连接
-（AGENTS.md 规则 11：重跑必须重新连接）。
+``XArmControllerFactory`` 实现 ``DeviceFactory`` 协议，API 只依赖协议。
+``open()`` 只构造未连接的会话，``connect()`` 由编排层调用；每次调用都
+新建会话，绝不复用 SDK 实例或 SSH 连接：重跑必须重新连接、重新识别。
 """
 
 from __future__ import annotations
@@ -29,10 +23,9 @@ from xarm_upgrader.progress import DEFAULT_PROGRESS_REPORTER, ProgressReporter
 
 
 def default_client_id() -> str:
-    """本机客户端标识：主机名 + 用户名。
+    """本机客户端标识：主机名 + 用户名，仅用于区分锁的写入者，不做认证。
 
-    只用于区分"同一把锁是谁写的"，不用于认证。取不到时退回 GUID——
-    目标是唯一，而不是可读。
+    取不到时退回 GUID，目标是唯一而非可读。
     """
     try:
         host = socket.gethostname().strip()
@@ -46,11 +39,9 @@ def default_client_id() -> str:
 class XArmControllerFactory:
     """构造真实的 xArm 控制器会话（当前为 Lite6/DG1000），但不连接。
 
-    ``client_id`` / ``task_id`` / ``lock_pid`` 由工厂统一生成：
-
-    * ``client_id``：本机标识，写进设备锁，用于跨机器区分同名 PID；
-    * ``task_id``：每次 ``open()`` 一个新 ID，便于从锁记录追溯是哪一次运行；
-    * ``lock_pid``：**本机**当前进程号（不是设备上的进程，设备上没有本工具的进程）。
+    ``client_id`` 是本机标识，写进设备锁，用于跨机器区分同名 PID；
+    ``task_id`` 每次 ``open()`` 重新生成，便于追溯运行；``lock_pid`` 是本机
+    当前进程号，设备上没有本工具的进程。
     """
 
     def __init__(
@@ -84,9 +75,8 @@ class XArmControllerFactory:
             options=options,
             transport_factory=self._transport_factory,  # type: ignore[arg-type]
             sdk_factory=self._sdk_factory,  # type: ignore[arg-type]
-            # 只读取本次启用模块的版本：关节/末端版本仅在对应模块升级时
-            # 需要，未启用时不应让 get_servo_version/get_tgpio_version 的
-            # code 10 阻断 Safe/PWR 等无关模块。
+            # 只读取本次启用模块的版本：关节/末端版本仅对应模块升级时需要，
+            # 未启用时不应让它们的 code 10 阻断 Safe/PWR 等无关模块。
             version_items=config.common.enabled_items,
             reporter=self._reporter,
         )

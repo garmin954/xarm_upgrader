@@ -31,7 +31,7 @@
 
 用法::
 
-    # 只读预检：默认读取 configs/.h12_config.ini、默认 IP 192.168.1.76
+    # 只读预检：默认 IP 192.168.1.76，配置写在脚本顶部
     python scripts/hardware_all_skipped.py --preview-only
 
     # 执行全部跳过路径（只读；计划非全跳过时拒绝运行）
@@ -60,7 +60,7 @@ from xarm_upgrader.application.cancellation_service import CancellationService
 from xarm_upgrader.application.models import BatchRequest
 from xarm_upgrader.application.ports import DeviceFactory
 from xarm_upgrader.application.preflight_service import PreflightService
-from xarm_upgrader.config.loader import load_config
+from xarm_upgrader.config.loader import load_config_text
 from xarm_upgrader.config.models import AppConfig
 from xarm_upgrader.devices.device_factory import XArmControllerFactory
 from xarm_upgrader.devices.lock import DEFAULT_LOCK_PATH
@@ -83,7 +83,45 @@ from xarm_upgrader.probes.runner import read_boot_id as _read_boot_id
 
 #: H12 测试台的便利默认值；实际连接后仍会执行完整身份与升级门禁。
 DEFAULT_H12_IP = "192.168.1.76"
-DEFAULT_H12_CONFIG_PATH = "configs/.h12_config.ini"
+
+#: 脚本内置配置；修改目标版本、路径或超时时直接改这里。
+INLINE_CONFIG = """
+[common]
+ip_file = ips.txt
+items = firmware,studio,servo,end_io,safe,pwr
+allow_arm_models = XI1305
+reboot_wait_s = 180
+connect_timeout_s = 10
+command_timeout_s = 180
+retry = 1
+flash_retry = 0
+log_dir = log
+
+[Paths]
+package_root = packages
+flash_tool_dir = tools
+
+[Versions]
+firmware_xarm = 2.8.2
+studio_xarm = 2.8.0
+servo_1305 = 5.0.19
+end_io_1305 = 3.1.7
+safe_mini = 5.6.15
+pwr_mini = 5.6.11
+"""
+
+_SCRIPT_PATH = Path(__file__).resolve()
+_PROJECT_ROOT = _SCRIPT_PATH.parents[1]
+
+
+def _load_config() -> AppConfig:
+    """加载脚本内置配置。"""
+    return load_config_text(
+        INLINE_CONFIG,
+        source=_SCRIPT_PATH,
+        project_root=_PROJECT_ROOT,
+    )
+
 
 #: 设备锁；只读取，不修改。
 LOCK_PATH = DEFAULT_LOCK_PATH
@@ -759,11 +797,6 @@ def build_parser() -> argparse.ArgumentParser:
         help=f"控制器 IP（默认 {DEFAULT_H12_IP}，H12 测试台）",
     )
     parser.add_argument(
-        "--config",
-        default=DEFAULT_H12_CONFIG_PATH,
-        help=f"配置文件（默认 {DEFAULT_H12_CONFIG_PATH}，六项均等于当前版本）",
-    )
-    parser.add_argument(
         "--preview-only",
         action="store_true",
         help="只做预检与批次前环境读取，不调用生产批次",
@@ -777,7 +810,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     try:
-        config = load_config(args.config)
+        config = _load_config()
     except UpgradeError as exc:
         print(f"error: [{exc.code.value}] {exc}", file=sys.stderr)
         return int(ExitCode.CONFIGURATION_ERROR)

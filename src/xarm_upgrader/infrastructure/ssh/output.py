@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from xarm_upgrader.infrastructure.logging.redaction import redact_text
 
-#: 默认保留的输出行数；与 ``flash.py`` 报告的 ``output_tail`` 保持一致。
+#: 默认保留的输出行数。
 OUTPUT_TAIL_LINES = 20
 #: 单行最大字符数；远端脚本可能输出超长行，避免日志被单行撑爆。
 MAX_OUTPUT_LINE_CHARS = 500

@@ -1,23 +1,9 @@
 """进度日志端口：跨层共享模块，放在包根以保持依赖方向。
 
-Application / Device / Upgrade 层都只依赖这里的协议，不再经由
-``application`` 间接取得进度端口。它和 ``exit_codes.py``、``config/`` 一样
-是跨层模块，不属于任何一层。
-
-调用方只表达“在哪个设备、哪个模块、发生了什么”；这些调用最终落到全局
-logging、测试收集器还是直接丢弃，由注入的 ``ProgressReporter`` 决定。
-这样测试不需要配置全局 handler，也不需要 monkeypatch 模块级函数。
-
-主链路（runner / orchestrator / batch）使用 ``ProgressEvent`` 表达结构化
-字段（stage、item、index/total、duration、attempts、error_code 等）；
-``ProgressRenderer`` 决定文本格式。测试可以直接断言字段，而不是英文散文。
-installer 内部的自由文本仍可用 ``info`` / ``warning`` / ``error`` 输出。
-
-``DEFAULT_PROGRESS_REPORTER`` 保持既有输出行为：它直接复用
-Infrastructure 的 ``LoggingProgressReporter`` / ``LoggingProgressLogger``，
-不维护第二份适配器实现；基础设施只在首次调用 ``for_device`` 时延迟导入，
-因此导入本模块不会把 Infrastructure 依赖带进来。需要独立控制日志落点时，
-在构造服务时显式传入另一个 ``ProgressReporter``。
+调用方只描述设备、模块和事件；输出落到全局 logging、测试收集器还是直接
+丢弃，由注入的 ``ProgressReporter`` 决定。主链路使用 ``ProgressEvent``
+表达结构化字段，installer 内部自由文本仍可用 ``info`` / ``warning`` /
+``error``。
 """
 
 from __future__ import annotations
@@ -33,10 +19,8 @@ ProgressLevel = Literal["debug", "info", "warning", "error"]
 class ProgressEvent:
     """一条结构化进度事件。
 
-    ``name`` 是稳定的事件名；``stage`` / ``item`` / ``index`` / ``total`` /
-    ``duration_s`` / ``attempts`` / ``error_code`` 等字段供测试和机器审计
-    断言。低频扩展字段放在 ``fields``，由 renderer 统一决定是否展示。
-    调用点不再拼日志句子，文本只由 ``ProgressRenderer`` 生成。
+    ``name`` 是稳定事件名；结构化字段供测试与审计断言，低频扩展放
+    ``fields``，文本只由 ``ProgressRenderer`` 生成。
     """
 
     name: str
@@ -76,10 +60,9 @@ class ProgressLogger(Protocol):
 
 
 class ProgressReporter(Protocol):
-    """按设备与模块创建 ``ProgressLogger``。
+    """按设备与模块创建 ``ProgressLogger``，是唯一的上下文入口。
 
-    这是唯一的上下文入口：调用方不持有全局 logger，也不关心 handler、
-    格式或脱敏规则；换一个实现即可把同一批调用导向收集器或静默丢弃。
+    换一个实现即可把同一批调用导向收集器或静默丢弃。
     """
 
     def for_device(self, ip: str, upgrade_module: str = "-") -> ProgressLogger: ...
@@ -374,13 +357,7 @@ NULL_PROGRESS_REPORTER: ProgressReporter = NullProgressReporter()
 
 
 class _DefaultProgressReporter:
-    """默认实现：把设备/模块上下文交给 infrastructure 的单一日志适配器。
-
-    基础设施只在第一次 ``for_device`` 时导入，因此导入本模块不会把
-    Infrastructure 依赖带进来。这只是组合默认值，不是 Application 对
-    Infrastructure 的硬依赖；需要独立控制日志落点时，显式注入另一个
-    ``ProgressReporter``。
-    """
+    """默认实现：首次 ``for_device`` 时才导入 infrastructure 的日志适配器。"""
 
     __slots__ = ()
 

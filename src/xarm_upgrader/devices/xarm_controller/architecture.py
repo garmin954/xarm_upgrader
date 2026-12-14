@@ -1,10 +1,7 @@
-"""控制器架构读取（设备适配层）。
+"""控制器架构读取：执行 ``uname -m``，可选与 18330 端口探测交叉校验。
 
-架构识别与支持范围策略在 ``domain/policies/architecture.py``；本模块只负责
-执行 ``uname -m``，并与可选的 18330 端口探测做单向交叉校验。
-
-这里是**唯一**的架构门禁实现：会话的 ``read_architecture()`` 把命令执行
-包成 ``run_command`` 后调用本函数，不再保留第二份解析与错误映射。
+解析与支持范围策略在 ``domain/policies/architecture.py``；本模块只做命令
+执行封装与交叉校验，是架构门禁的唯一实现。
 """
 
 from __future__ import annotations

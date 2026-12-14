@@ -1,4 +1,4 @@
-"""Application-owned ports that depend on configuration.
+"""Application 层自有、依赖配置的端口。
 
 设备端口在 ``domain/ports.py``；``DeviceFactory`` 需要 ``AppConfig``，因此
 放在 Application 层，避免 Domain 反向依赖配置。
@@ -13,7 +13,7 @@ from xarm_upgrader.domain.ports import DeviceSession
 
 
 class DeviceFactory(Protocol):
-    """Create a disconnected session for one IP."""
+    """为一个 IP 创建未连接的会话。"""
 
     def open(self, ip: str, *, config: AppConfig) -> DeviceSession: ...
 

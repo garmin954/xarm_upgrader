@@ -1,11 +1,8 @@
 """SSH/SFTP 传输契约。
 
-具体 Paramiko 实现在
-``xarm_upgrader.infrastructure.ssh.paramiko_transport``，该模块延迟导入
-paramiko，因此基础安装不需要它。
-
-任何实现都必须去掉旧项目的 ``report_que``、`known_hosts` 删除、硬编码密码
-和无超时命令。
+具体 Paramiko 实现在 ``xarm_upgrader.infrastructure.ssh.paramiko_transport``，
+该模块延迟导入 paramiko，因此基础安装不需要它。所有实现的操作都必须带显式
+超时，且不得记录密码。
 """
 
 from __future__ import annotations

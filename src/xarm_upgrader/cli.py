@@ -126,9 +126,9 @@ def _run_check(config: AppConfig, ip: str | None, ip_file: str | None) -> int:
 
 
 def _run_reboot(config: AppConfig, ip: str | None, ip_file: str | None) -> int:
-    """用户主动重启：只做设备校验和一次 reboot，不执行升级。
+    """主动重启：只做设备校验和一次 reboot，不执行升级。
 
-    必须显式给出目标，避免只写 ``--reboot`` 就重启默认 IP 文件里的全部设备。
+    必须显式给出目标，避免仅写 ``--reboot`` 就重启默认 IP 文件中的设备。
     """
     if ip is None and ip_file is None:
         raise ConfigurationError(

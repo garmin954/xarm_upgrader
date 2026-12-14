@@ -1,4 +1,4 @@
-"""Validated, immutable configuration model."""
+"""经过校验的不可变配置模型。"""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ from xarm_upgrader.domain.models.version import Version
 
 @dataclass(frozen=True, slots=True)
 class CommonConfig:
-    """Values from the ``[common]`` section."""
+    """``[common]`` 段的配置值。"""
 
     ip_file: Path
     enabled_items: tuple[UpgradeItemType, ...]
@@ -31,14 +31,13 @@ class CommonConfig:
     allow_arm_models: frozenset[ArmModel] = frozenset()
     #: 受控的预检 CO0 辅助：默认关闭。开启后，生产预检在读取身份前把
     #: CO0 置高、身份读取后拉低再拉高，以便读取 servo/end_io 版本；
-    #: 只写可逆数字输出，不使能电机、不发送运动命令。详见
-    #: docs/UPGRADE_FLOW.md §9。
+    #: 只写可逆数字输出，不使能电机、不发送运动命令。
     preflight_co0: bool = False
 
 
 @dataclass(frozen=True, slots=True)
 class PathsConfig:
-    """Local resource roots from the ``[Paths]`` section."""
+    """``[Paths]`` 段的本地资源根目录。"""
 
     package_root: Path
     flash_tool_dir: Path
@@ -60,7 +59,7 @@ class SshConfig:
 
 @dataclass(frozen=True, slots=True)
 class VersionsConfig:
-    """Configured target versions keyed by module."""
+    """按模块索引的配置目标版本。"""
 
     targets: Mapping[UpgradeItemType, Version]
 
@@ -77,7 +76,7 @@ class VersionsConfig:
 
 @dataclass(frozen=True, slots=True)
 class AppConfig:
-    """Fully validated configuration for one run."""
+    """一次运行使用的完整校验配置。"""
 
     root: Path
     config_path: Path
@@ -91,5 +90,5 @@ class AppConfig:
 
 
 def make_targets(targets: Mapping[UpgradeItemType, Version]) -> Mapping[UpgradeItemType, Version]:
-    """Freeze a target-version mapping for use inside ``VersionsConfig``."""
+    """冻结目标版本映射，供 ``VersionsConfig`` 使用。"""
     return MappingProxyType(dict(targets))

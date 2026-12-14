@@ -1,4 +1,7 @@
-"""Strict INI loading and validation for ``upgrade_config.ini``."""
+"""``upgrade_config.ini`` 的严格加载与校验。
+
+缺失、未知或格式错误的值都在任何设备 I/O 之前失败。
+"""
 
 from __future__ import annotations
 
@@ -63,11 +66,10 @@ def load_config(
     *,
     project_root: str | Path | None = None,
 ) -> AppConfig:
-    """Load and fully validate a configuration file.
+    """加载并完整校验配置文件。
 
-    Paths in the file are relative to the project root, which defaults to the
-    directory containing the configuration file. Missing, unknown, duplicate,
-    and malformed values fail before any device I/O.
+    文件内路径相对项目根目录，未指定时默认是配置文件所在目录。缺失、未知、
+    重复或格式错误的值在任何设备 I/O 之前失败。
     """
     config_path, root = _resolve_config_paths(path, project_root)
     if not config_path.is_file():
@@ -89,6 +91,42 @@ def load_config(
             f"configuration file is empty or unreadable: {config_path}",
             stage="configuration",
         )
+    return _build_config(parser, config_path=config_path, root=root)
+
+
+def load_config_text(
+    text: str,
+    *,
+    source: str | Path = "<inline>",
+    project_root: str | Path | None = None,
+) -> AppConfig:
+    """从内联 INI 文本加载并完整校验配置。
+
+    ``source`` 只用于报告；路径仍相对 ``project_root`` 解析，缺省为当前目录。
+    """
+    root = (
+        Path.cwd().resolve(strict=False)
+        if project_root is None
+        else Path(project_root).resolve(strict=False)
+    )
+    parser = configparser.ConfigParser(interpolation=None, strict=True)
+    try:
+        parser.read_string(text)
+    except configparser.Error as exc:
+        raise ConfigurationError(
+            f"cannot parse inline configuration: {exc}",
+            stage="configuration",
+            cause=exc,
+        ) from exc
+    return _build_config(parser, config_path=Path(source), root=root)
+
+
+def _build_config(
+    parser: configparser.ConfigParser,
+    *,
+    config_path: Path,
+    root: Path,
+) -> AppConfig:
     if parser.defaults():
         raise ConfigurationError(
             "the [DEFAULT] section is not allowed; use the documented sections",

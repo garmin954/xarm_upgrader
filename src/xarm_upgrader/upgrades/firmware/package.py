@@ -1,24 +1,9 @@
 """固件包（控制器程序）的结构校验。
 
-移植自 ``xarm_new_product_tool/command/robot_test_cmd.py:64-98``：
-
-* 包名必须匹配 ``xarmcontroller-{architecture}-{version}.tar.gz``；
-* tar 内必须含 ``xarmcontroller`` 与 ``xarmcontroller/version.txt``；
-* 还必须含该机型对应的控制器二进制，三选一
-  （``xarm{axis}-type{type}-controller`` / ``xarm{axis}-controller`` /
-  ``xArmController``，最后一个是安装脚本的兜底名字）。
-
-与旧代码的差异：
-
-1. 旧代码在 ``device_type`` 缺失时按 ``robot_type`` 字符串猜（``xArm5``→5、
-   ``Lite6``→9、``850``→12、否则取最后一位）。这里要求 ``device_type`` 由
-   设备实时读取，缺失直接拒绝。
-2. 旧代码用 ``tarfile.open(path, 'r')`` 只支持未压缩 tar；新包可能是 gzip。
-   这里用 ``r:*`` 自动识别，与 ``tar -xhf`` 行为一致。
-3. 旧代码把版本从文件名切出来但**不校验包内版本**。这里读
-   ``xarmcontroller/version.txt`` 并与文件名/目标版本比对——同名不同版本的
-   包必须被发现（参见 ``protocol-confirmation.md §8.6`` 的电源包案例）。
-4. 只读成员名与 ``version.txt``，不解包、不写磁盘；成员数量设上限。
+包名必须匹配 ``xarmcontroller-{architecture}-{version}.tar.gz``；tar 内须含
+``xarmcontroller``、``xarmcontroller/version.txt`` 与该机型控制器二进制
+（``xarm{axis}-type{type}-controller`` / ``xarm{axis}-controller`` /
+``xArmController`` 之一）。只读成员名与 ``version.txt``，不解包、不写盘。
 """
 
 from __future__ import annotations
@@ -33,9 +18,9 @@ from xarm_upgrader.domain.models.version import Version
 
 ARCHIVE_ROOT = "xarmcontroller"
 VERSION_MEMBER = "xarmcontroller/version.txt"
-#: 安装脚本接受的第三个兜底名字（``firmware/installer.py`` 的 ``INSTALL_SCRIPT``）。
+#: 安装脚本接受的第三个兜底名字。
 GENERIC_CONTROLLER_MEMBER = "xarmcontroller/xArmController"
-#: ``version.txt`` 实测内容形如 ``v2.8.2\n``；留出余量但不允许无限读。
+#: ``version.txt`` 内容形如 ``v2.8.2\n``；留出余量但不允许无限读。
 _MAX_VERSION_BYTES = 64
 _MAX_MEMBERS = 200_000
 
@@ -190,8 +175,8 @@ def read_declared_version(package_path: Path) -> Version:
 def _read_version_member(archive: tarfile.TarFile, path: Path) -> Version:
     """读取 ``xarmcontroller/version.txt``。
 
-    实测内容为 ``v2.8.2``：带一个 ``v`` 前缀。这里只剥离该前缀，其余保持
-    严格解析；无法解析即拒绝，不做"取前三个数字"之类的修补。
+    内容形如 ``v2.8.2``，带一个 ``v`` 前缀。只剥离该前缀，其余严格解析；
+    无法解析即拒绝，不做“取前三个数字”之类的修补。
     """
     handle: IO[bytes] | None
     try:

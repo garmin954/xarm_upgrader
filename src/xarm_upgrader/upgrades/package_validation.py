@@ -1,24 +1,9 @@
-"""统一的包校验 module：本地预检与设备感知解析共用一套规则。
+"""包校验：本地预检与设备感知解析共用一套规则。
 
-这个模块取代原先分散在两处的实现。原先的 ``local_validation.py``
-（设备连接前的 ``--check``）与 ``resolver.py``（设备连接后的计划装配）
-已删除，调用方统一使用 ``PackageValidator``。
-
-两种 scope 共享同一组内容校验函数（固件结构 / Studio 双层结构 / 版本一致），
-以及同一份 SHA256 实现（``upgrades.package_rules.sha256_of``）。区别只在
-scope：
-
-* **device-free**：还不知道机型，只确认包目录、候选、自述版本；
-* **device-aware**：拿到 ``DeviceInfo`` 后，额外校验固件机型二进制与唯一包。
-
-错误词汇也按“内容问题 / 选择问题”收敛：
-
-* 包损坏、版本不一致、关键文件缺失 → ``ResourceValidationError``；
-* 没有候选、多个候选、目标版本不可解析、设备信息不足 →
-  ``PackageResolutionError``。
-
-两种 scope 对同一内容问题给出同一类异常，调用方不再因入口不同而看到不同
-错误码。
+device-free scope 只确认包目录、候选与自述版本；device-aware scope 在获得
+设备信息后额外校验固件机型二进制与唯一包。内容问题（包损坏、版本不一致、
+关键文件缺失）抛 ``ResourceValidationError``，选择问题（无候选、多候选、
+目标版本不可解析、设备信息不足）抛 ``PackageResolutionError``。
 """
 
 from __future__ import annotations
@@ -60,7 +45,7 @@ _ARM_TOOL_ARCHIVE = "arm_tool.tar.gz"
 
 @dataclass(frozen=True, slots=True)
 class LocalResourceReport:
-    """Paths checked successfully and non-fatal warnings."""
+    """已检查的路径与非致命警告。"""
 
     checked: tuple[Path, ...]
     warnings: tuple[str, ...]
@@ -68,14 +53,14 @@ class LocalResourceReport:
 
 @dataclass(frozen=True, slots=True)
 class ResolvedPackage:
-    """解析结果：唯一包，以及校验过程中得到的可读说明。"""
+    """解析结果：唯一包及校验说明。"""
 
     package: Package
     notes: tuple[str, ...] = ()
 
 
 class PackageValidator:
-    """包校验的唯一入口：本地 scope 与设备感知 scope。"""
+    """包校验的唯一入口。"""
 
     def validate(
         self,
@@ -153,7 +138,7 @@ class PackageValidator:
         versions: DeviceVersions,
         package_root: Path,
     ) -> ResolvedPackage:
-        """设备感知 scope：解析唯一包并做内容校验。"""
+        """设备感知解析：解析唯一包并做内容校验。"""
         if not target.is_parseable:
             raise PackageResolutionError(
                 f"target version {target.raw!r} for {item.value} is not parseable",
@@ -301,7 +286,7 @@ def _validate_firmware(
 
 
 def _validate_studio(path: Path, target: Version) -> PackageInspection:
-    """Studio 双层结构、关键文件与自述版本；本地与设备感知共用。"""
+    """Studio 双层结构、关键文件与自述版本校验。"""
     info = read_package_info(path)
     declared = Version.try_parse(info.version)
     if not declared.is_parseable:

@@ -1,4 +1,4 @@
-"""Stable error codes used by the exception hierarchy and reports."""
+"""异常体系与报告使用的稳定错误码。"""
 
 from __future__ import annotations
 
@@ -6,9 +6,9 @@ from enum import Enum
 
 
 class ErrorCode(str, Enum):
-    """Machine-readable error identifiers.
+    """机器可读的错误标识。
 
-    Callers must branch on these values, never on exception messages.
+    调用方必须按这些值分支，不得解析异常消息。
     """
 
     CONFIGURATION_INVALID = "CONFIGURATION_INVALID"

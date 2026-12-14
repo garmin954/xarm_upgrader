@@ -19,7 +19,7 @@
 * 预览只读，不获取锁、不上传、不烧写、不重启；
 * 失败即停，不重试、不自动恢复；由操作员按 H23 处理；
 * 不使能、不运动、不清理设备文件；
-* ``--confirm-version`` 必须等于配置中的 safe 目标；
+* ``--confirm-version`` 必须等于内联配置中的 safe 目标；
 * 只烧写 10 号板；不触碰 PWR/End IO/Servo。
 
 用法::
@@ -41,11 +41,12 @@ import argparse
 import contextlib
 import json
 import sys
+from pathlib import Path
 from typing import Any
 
 from xarm_upgrader.application.cancellation_service import CancellationToken
 from xarm_upgrader.application.reboot_service import RebootService
-from xarm_upgrader.config.loader import load_config
+from xarm_upgrader.config.loader import load_config_text
 from xarm_upgrader.config.models import AppConfig
 from xarm_upgrader.devices.device_factory import XArmControllerFactory
 from xarm_upgrader.domain.enums.modules import UpgradeItemType
@@ -62,11 +63,42 @@ from xarm_upgrader.upgrades.package_validation import PackageValidator
 #: 应急恢复的模块、默认目标与测试台。
 _ITEM = UpgradeItemType.SAFE
 DEFAULT_IP = "192.168.1.76"
-DEFAULT_CONFIG_PATH = "configs/safe_recovery_config.ini"
+
+#: 脚本内置配置；修改目标版本或路径时直接改这里。
+INLINE_CONFIG = """
+[common]
+ip_file = ips.txt
+items = safe
+reboot_wait_s = 180
+connect_timeout_s = 10
+command_timeout_s = 180
+retry = 1
+flash_retry = 0
+log_dir = log
+
+[Paths]
+package_root = packages
+flash_tool_dir = tools
+
+[Versions]
+safe_mini = 5.6.15
+"""
+
+_SCRIPT_PATH = Path(__file__).resolve()
+_PROJECT_ROOT = _SCRIPT_PATH.parents[1]
+
+
+def _load_config() -> AppConfig:
+    """加载脚本内置配置。"""
+    return load_config_text(
+        INLINE_CONFIG,
+        source=_SCRIPT_PATH,
+        project_root=_PROJECT_ROOT,
+    )
+
 
 #: 本次恢复前最后一次由生产批次确认的 Safe 版本；仅用于报告与 major 校验，
-#: 不是实时读取值（控制器当前读不到 safe 版本）。来源：2026-12-09 17:57
-#: 的 ``configs/.lower_versions.ini`` 降级批次，Safe 5.6.15 -> 5.5.4 烧写成功。
+#: 不是实时读取值（控制器当前读不到 safe 版本）。
 LAST_KNOWN_SAFE_VERSION = "5.5.4"
 
 
@@ -75,12 +107,7 @@ def build_parser() -> argparse.ArgumentParser:
         description="SAFE（板号 10）应急恢复烧写；跳过 Safe 版本预检，需显式双重授权。",
     )
     parser.add_argument("--ip", default=DEFAULT_IP, help=f"控制器 IP（默认 {DEFAULT_IP}）")
-    parser.add_argument(
-        "--config",
-        default=DEFAULT_CONFIG_PATH,
-        help=f"配置文件（默认 {DEFAULT_CONFIG_PATH}，safe 目标 5.6.15）",
-    )
-    parser.add_argument("--confirm-version", help="实际烧写时必填；必须等于配置中的 safe 目标")
+    parser.add_argument("--confirm-version", help="实际烧写时必填；必须等于内联配置中的 safe 目标")
     parser.add_argument(
         "--allow-safe-recovery-write",
         action="store_true",
@@ -448,7 +475,7 @@ def main(argv: list[str] | None = None) -> int:
             return int(ExitCode.CONFIGURATION_ERROR)
 
     try:
-        config = load_config(args.config)
+        config = _load_config()
     except UpgradeError as exc:
         print(f"error: [{exc.code.value}] {exc}", file=sys.stderr)
         return int(ExitCode.CONFIGURATION_ERROR)

@@ -1,8 +1,7 @@
 """四个驱动板升级器：Servo / End IO / Safe / PWR。
 
 它们只在两处不同：板号集合，以及末端板需要把当前 End IO 版本传给
-``flash.py``。共同流程（上传工具、逐板烧写、报告转换）在 ``DriverUpgrader``，
-这里只保留每个模块的差异声明，避免四个目录各自维护一份同样的代码。
+``flash.py``。共同流程在 ``DriverUpgrader``，这里只保留差异声明。
 """
 
 from __future__ import annotations
@@ -23,9 +22,8 @@ __all__ = ["EndIOUpgrader", "PwrUpgrader", "SafeUpgrader", "ServoUpgrader"]
 class ServoUpgrader(DriverUpgrader):
     """安装关节驱动固件。
 
-    板号 1..``axis_count``，顺序即执行顺序。``ControllerFlashTool`` 逐板调用
-    一次 ``flash.py``，每次只传一个板号，因此同一时间只有一个轴在烧写
-    （AGENTS.md 规则 6）。任一轴失败立即停止，不继续后续轴。
+    板号 1..``axis_count``，顺序即执行顺序。每块板单独调用一次 ``flash.py``，
+    同一时间只有一个轴在烧写；任一轴失败立即停止。
     """
 
     item = UpgradeItemType.SERVO
