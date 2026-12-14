@@ -10,8 +10,8 @@
   预检与复检流程；
 - **`ARCHITECTURE.md`**：分层职责、设计约束与边界规则。
 
-图中的组件名、端口和调用方向均已按 2026-12-11 重构后的代码核对；
-流程变化时三份文档要一起更新。
+图中的组件名、端口和调用方向与当前代码保持一致；流程变化时三份文档
+要一起更新。
 
 ## 1. C4 Level 1：系统上下文
 
@@ -50,7 +50,7 @@ flowchart TB
 
 - 本工具不直接接触关节驱动器；驱动烧写由控制器上的 `flash.py` 完成。
 - Studio 版本不是从配置文件读，而是通过 18333 WebSocket 的
-  `get_studio_info` 读取（实机确认，见 `docs/MODULES.md`）。
+  `get_studio_info` 读取（见 `docs/MODULES.md`）。
 - SDK 连接由第三方 xArm SDK 建立，本项目不硬编码其内部端口。
 
 ## 2. C4 Level 2：容器与组件
@@ -190,7 +190,7 @@ flowchart LR
 | `config/` | ✅ | — | ❌ | ❌ | ❌ | ❌ | ❌ |
 | `probes/` | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 
-“❌”是本次重构后实际核对过的禁止方向，不是建议。新增代码若需要打破其中
+“❌”是实际核对过的禁止方向，不是建议。新增代码若需要打破其中
 一条，应先改分层文档并说明理由，而不是直接加 import。
 
 ### 3.3 唯一可信实现
@@ -271,7 +271,7 @@ flowchart TD
 - `api.reboot_controllers()` 是主动重启的独立组合入口：
   `RebootCommand` + `DeviceSnapshotReader` + `RebootService` +
   `XArmControllerFactory`；不与升级批次共用 `BatchManager`。
-- 实机诊断脚本复用同一份装配，只替换 `factory`（例如包一层只读代理），
+- 诊断脚本复用同一份装配，只替换 `factory`（例如包一层只读代理），
   不复制 `PreflightService` / `DeviceUpgradeRunner` 的组合。
 - `reporter` 由组合根选择一个落点后贯穿全部协作者；测试注入收集器或
   `NULL_PROGRESS_REPORTER`。
@@ -427,15 +427,11 @@ src/xarm_upgrader/
 │   ├── ssh/                # transport / command / credentials / output
 │   ├── network/reconnect.py
 │   ├── logging/            # context / redaction
-│   └── serial/crc16.py     # 已验证、当前未接线的扩展点
+│   └── serial/crc16.py     # 当前未接线的扩展点
 ├── config/                 # loader / models / ips
 ├── probes/                 # runner.py / report.py（诊断脚本共用）
 └── utils/paths.py
 ```
-
-删除的层级：`upgrades/drivers/{servo,end_io,safe,pwr}/` 四个目录、
-`domain/policies/states.py`、`infrastructure/filesystem/`。合并后的驱动
-代码只保留“共同流程 + 四个差异声明”。
 
 ## 8. 新增或修改时改哪里
 
@@ -449,7 +445,7 @@ src/xarm_upgrader/
 | 调整进度日志文本 | `progress.py::TextProgressRenderer` |
 | 新增诊断脚本 | 复用 `probes/runner.py`、`probes/report.py`、`api.build_batch_manager()` |
 | 新增 CLI 参数 | `cli.py`；业务参数进入 `BatchRequest` / `AppConfig` |
-| 新增设备型号 | `devices/xarm_controller/` + `domain/policies/identity.py`；未实机验证前不得标记为正式支持 |
+| 新增设备型号 | `devices/xarm_controller/` + `domain/policies/identity.py`；未经硬件验证不得标记为正式支持 |
 
 判断标准：如果一个需求需要同时修改五个以上互不相关的文件，先检查是不是
 规则又被复制了一份；如果是新业务，再评估应放在哪个现有模块内，而不是新建

@@ -12,11 +12,10 @@ import json
 import os
 import re
 from collections.abc import Callable
-from dataclasses import dataclass
-from enum import Enum
 from pathlib import PurePosixPath
 
 from xarm_upgrader.domain.exceptions import ConfigurationError, DeviceBusyError
+from xarm_upgrader.domain.models.lock import LockEvaluation, LockRecord, LockState
 
 DEFAULT_LOCK_PATH = "/run/xarm_upgrade.lock"
 #: 暂存目录：``/run`` 属 root，SFTP 以普通用户写不进去。
@@ -24,65 +23,6 @@ STAGING_DIRECTORY = "/tmp"
 #: 锁内容上限，防止读取超大文件；正常记录不足 1 KB。
 MAX_LOCK_BYTES = 64 * 1024
 _PID_PATTERN = re.compile(r"^[0-9]+$")
-
-
-class LockState(str, Enum):
-    """锁的判定结果。"""
-
-    ABSENT = "absent"
-    HELD = "held"
-    STALE = "stale"
-    UNREADABLE = "unreadable"
-    FOREIGN = "foreign"
-
-
-@dataclass(frozen=True, slots=True)
-class LockRecord:
-    """锁文件内容。字段全部必填，缺一即视为不可解析。"""
-
-    pid: int
-    started_at: str
-    client_id: str
-    task_id: str
-
-    def __post_init__(self) -> None:
-        if isinstance(self.pid, bool) or not isinstance(self.pid, int) or self.pid <= 0:
-            raise ValueError(f"pid must be a positive integer, got {self.pid!r}")
-        for name in ("started_at", "client_id", "task_id"):
-            value = getattr(self, name)
-            if not isinstance(value, str) or not value.strip():
-                raise ValueError(f"{name} must be a non-empty string")
-
-    def to_json(self) -> str:
-        """序列化为单行 JSON。"""
-        return json.dumps(
-            {
-                "pid": self.pid,
-                "started_at": self.started_at,
-                "client_id": self.client_id,
-                "task_id": self.task_id,
-            },
-            ensure_ascii=False,
-            sort_keys=True,
-        )
-
-
-@dataclass(frozen=True, slots=True)
-class LockEvaluation:
-    """``evaluate_lock`` 的输出。
-
-    ``state`` 是机器可读判定；``detail`` 是给人看的原因。``record`` 只在
-    解析成功时存在。
-    """
-
-    state: LockState
-    record: LockRecord | None = None
-    detail: str | None = None
-
-    @property
-    def may_acquire(self) -> bool:
-        """只有锁不存在时才允许直接获取新锁。"""
-        return self.state is LockState.ABSENT
 
 
 def parse_lock(raw: str) -> LockRecord | None:
@@ -251,6 +191,25 @@ class UpgradeLock:
         ensure_may_acquire(self.inspect())
         self._write(record.to_json())
 
+    def remove_stale(self, expected: LockRecord) -> None:
+        """仅当当前锁仍是给定的 ``STALE`` 记录时删除。
+
+        重新读取并判定，防止检查后被其他进程替换；记录内容必须完全一致。
+        """
+        evaluation = self.inspect()
+        if evaluation.state is not LockState.STALE:
+            raise DeviceBusyError(
+                f"refusing to remove lock: expected STALE but found "
+                f"{evaluation.state.value}: {evaluation.detail or 'no detail'}",
+                stage="lock",
+            )
+        if evaluation.record != expected:
+            raise DeviceBusyError(
+                "refusing to remove lock: lock content changed since inspection",
+                stage="lock",
+            )
+        self._run(f"rm -f {self._path}")
+
     def release(self, record: LockRecord) -> None:
         """释放锁，但只在锁仍属于自己时删除。
 
@@ -295,16 +254,35 @@ class UpgradeLock:
         return content
 
     def _write(self, payload: str) -> None:
-        """经 SFTP 写入锁文件，不经 shell 拼接。
+        """经 SFTP 写暂存文本，再用 shell noclobber 原子创建锁文件。
 
         暂存文件放在 ``/tmp``：``/run`` 属于 root，SFTP 以普通用户身份无法
-        直接写入。写入后用 ``mv`` 移到正式位置，中途断开只会留下 ``/tmp``
-        下的半截文件，不会污染 ``/run``。先写暂存再 ``mv`` 可避免直接覆盖时
-        留下半截 JSON 而被判为 ``UNREADABLE``。
+        直接写入。``set -C`` 让重定向在目标已存在时失败，避免检查与写入之间
+        的竞态覆盖；无论成败都清理暂存文件。
         """
         staging = self._staging_path()
         self._write_text(staging, payload)
-        self._run(f"mv {staging} {self._path}")
+        command = (
+            f"if (set -C; cat {staging} > {self._path}) 2>/dev/null; "
+            f"then echo created; "
+            f"elif [ -f {self._path} ]; then echo exists; "
+            f"else echo failed; fi; "
+            f"rm -f {staging}"
+        )
+        outcome = self._run(command).strip()
+        if outcome == "created":
+            return
+        if outcome == "exists":
+            raise DeviceBusyError(
+                f"device lock {self._path} appeared while acquiring it; another "
+                "process may have created it — refusing to overwrite",
+                stage="lock",
+            )
+        raise DeviceBusyError(
+            f"could not create device lock {self._path} (result={outcome or 'unknown'}); "
+            "refusing to overwrite an existing or unverified lock",
+            stage="lock",
+        )
 
     def _staging_path(self) -> str:
         """暂存文件路径；带 PID 避免多台机器同名冲突。"""

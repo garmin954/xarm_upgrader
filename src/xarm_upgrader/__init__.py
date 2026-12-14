@@ -5,6 +5,6 @@
 """
 
 from xarm_upgrader._version import __version__
-from xarm_upgrader.api import reboot_controllers, run_upgrade
+from xarm_upgrader.api import reboot_controllers, run_upgrade, unlock_controllers
 
-__all__ = ["__version__", "reboot_controllers", "run_upgrade"]
+__all__ = ["__version__", "reboot_controllers", "run_upgrade", "unlock_controllers"]

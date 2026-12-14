@@ -1,7 +1,6 @@
 """``scripts/hardware_smoke.py`` 的单元测试。
 
-只验证报告结构与只读边界；不连接设备。真机结果必须按
-``docs/HARDWARE_TESTS.md`` 单独记录。
+只验证报告结构与只读边界；不连接设备。
 """
 
 from __future__ import annotations

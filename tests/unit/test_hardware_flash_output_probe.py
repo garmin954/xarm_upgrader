@@ -1,7 +1,6 @@
 """``scripts/hardware_flash_output_probe.py`` 的单元测试。
 
-用内存假设备验证 H21 探针的编排与安全边界；不连接真机。真机结果记录在
-``docs/HARDWARE_TESTS.md §3.27``。
+用内存假设备验证探针的编排与安全边界。
 """
 
 from __future__ import annotations

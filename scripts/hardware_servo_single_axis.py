@@ -1,4 +1,4 @@
-"""H18 Servo 单轴烧写真机联调（``docs/HARDWARE_TESTS.md``）。
+"""Servo 单轴烧写联调。
 
 用途：在生产 7 轴全量烧写之前，先用**生产烧写引擎**只烧 1 个关节，验证
 Boot 进入、Ymodem 传输、驱动切换与成功标记解析。生产 ``ServoUpgrader``
@@ -9,7 +9,7 @@ Boot 进入、Ymodem 传输、驱动切换与成功标记解析。生产 ``Servo
 7 轴都是 ``5.0.19``，目标 ``5.0.18``，因此生产路径会连续烧写 7 轴。单轴
 验证把爆炸半径缩小到 1 块驱动板；通过后再评估是否执行完整 7 轴路径。
 
-安全边界（``docs/HARDWARE_TESTS.md`` L2 前置）：
+安全边界：
 
 * 实际烧写必须同时提供 ``--axis``、``--confirm-version``、
   ``--allow-servo-write`` 与 ``--ack-platform-recovery``；缺少任一参数返回

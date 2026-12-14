@@ -1,4 +1,4 @@
-"""H18 Servo 全轴烧写真机联调（``docs/HARDWARE_TESTS.md``）。
+"""Servo 全轴烧写联调。
 
 用途：在单轴验证通过后，用生产 ``run_upgrade()`` 执行完整的 Servo 模块，
 按 ``ServoUpgrader`` 的 ``1..axis_count`` 顺序逐轴烧写，任一轴失败立即停止，

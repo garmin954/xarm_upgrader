@@ -1,7 +1,6 @@
 """``scripts/hardware_lock_smoke.py`` 的单元测试。
 
-用内存假设备验证锁编排与安全前置；不连接真机。真机结果记录在
-``docs/HARDWARE_TESTS.md §3.3``。
+用内存假设备验证锁编排与安全前置。
 """
 
 from __future__ import annotations
@@ -60,6 +59,20 @@ class FakeRemote:
         if command.startswith("cat "):
             path = command.split(" ", 1)[1]
             return self.files[path]
+        if command.startswith("if (set -C; cat "):
+            head = command[len("if (set -C; cat ") :]
+            source, rest = head.split(" > ", 1)
+            target = rest.split(")", 1)[0]
+            staging = command.rsplit("rm -f ", 1)[1]
+            if target in self.files:
+                outcome = "exists\n"
+            elif source in self.files:
+                self.files[target] = self.files.pop(source)
+                outcome = "created\n"
+            else:
+                outcome = "failed\n"
+            self.files.pop(staging, None)
+            return outcome
         if command.startswith("mv "):
             _, source, target = command.split()
             self.files[target] = self.files.pop(source)

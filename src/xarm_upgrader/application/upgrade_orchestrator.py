@@ -19,6 +19,7 @@ from typing import NoReturn, TypeVar
 
 from xarm_upgrader.application.device_upgrade_runner import DeviceUpgradeRunner
 from xarm_upgrader.application.failure_policy import FailurePhase, is_cancellation
+from xarm_upgrader.application.lock_release import lock_release_error, lock_release_warning
 from xarm_upgrader.application.models import BatchRequest, DeviceUpgradeRun, ModuleRun
 from xarm_upgrader.application.preflight_service import PreflightService
 from xarm_upgrader.application.reboot_service import RebootService
@@ -107,9 +108,31 @@ class UpgradeOrchestrator:
             log=self._reporter.for_device(session.ip),
         )
         try:
-            return self._run(state)
+            result = self._run(state)
         except _PhaseFailed as failed:
-            return failed.result
+            result = failed.result
+        return self._with_lock_release_warning(state, result)
+
+    def _with_lock_release_warning(
+        self,
+        state: _DeviceRun,
+        result: DeviceUpgradeResult,
+    ) -> DeviceUpgradeResult:
+        """把重启前释放锁失败写入日志和设备结果，避免锁残留被静默忽略。"""
+        error = lock_release_error(state.session)
+        if error is None:
+            return result
+        warning = lock_release_warning(error)
+        state.log.emit(
+            ProgressEvent(
+                name="lock.release_failed",
+                level="warning",
+                stage="lock",
+                detail=warning,
+            )
+        )
+        message = warning if result.message is None else f"{result.message}; {warning}"
+        return replace(result, message=message)
 
     def _run(self, state: _DeviceRun) -> DeviceUpgradeResult:
         """按固定阶段顺序运行；阶段内部只做设备操作。"""

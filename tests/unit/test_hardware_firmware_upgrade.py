@@ -1,7 +1,6 @@
 """``scripts/hardware_firmware_upgrade.py`` 的单元测试。
 
-用内存假设备验证 H7 脚本的授权前置、只读预览、固件单模块收窄与退出码
-映射；不连接真机。真机结果记录在 ``docs/HARDWARE_TESTS.md §3.4``。
+用内存假设备验证脚本的授权前置、只读预览、固件单模块收窄与退出码映射。
 """
 
 from __future__ import annotations

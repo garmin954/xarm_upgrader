@@ -1,7 +1,7 @@
-"""实机只读联调（HARDWARE_TESTS.md 的 L0 H1–H5）。
+"""只读联调。
 
 用途：在真机上一次性核对 SSH 认证、架构、身份、六类版本和计划构建，
-把 ``docs/protocol-confirmation.md`` 里仍标"待实机"的项变成可复现的输出。
+把身份、版本与计划读取结果输出为可复现的结构化报告。
 
 安全边界：
 
@@ -286,7 +286,7 @@ def _print_human(report: dict[str, Any]) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="xArm/DG1000 实机只读联调（HARDWARE_TESTS.md L0 H1–H5）。",
+        description="xArm/DG1000 只读联调。",
     )
     parser.add_argument("--ip", required=True, help="控制器 IP，例如 192.168.1.76")
     parser.add_argument("--json", action="store_true", help="以 JSON 输出")

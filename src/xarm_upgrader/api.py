@@ -17,6 +17,7 @@ from xarm_upgrader.application.preflight_service import PreflightService
 from xarm_upgrader.application.reboot_command import RebootCommand, RebootCommandResult
 from xarm_upgrader.application.reboot_service import RebootService
 from xarm_upgrader.application.result_service import ResultService
+from xarm_upgrader.application.unlock_command import UnlockCommand, UnlockCommandResult
 from xarm_upgrader.application.upgrade_orchestrator import UpgradeOrchestrator
 from xarm_upgrader.application.verification_service import VerificationService
 from xarm_upgrader.config.ips import select_target_ips
@@ -83,6 +84,39 @@ def reboot_controllers(
         reporter=reporter,
     )
     return command.run(targets, app_config, cancellation=cancellation)
+
+
+def unlock_controllers(
+    ips: Sequence[str] | str | None = None,
+    *,
+    ip_file: str | Path | None = None,
+    config_path: str | Path = DEFAULT_CONFIG_PATH,
+    project_root: str | Path | None = None,
+    config: AppConfig | None = None,
+    confirm: bool = False,
+    cancellation: CancellationCheck | None = None,
+    factory: DeviceFactory | None = None,
+    reporter: ProgressReporter | None = None,
+) -> UnlockCommandResult:
+    """逐台检查设备锁；``confirm=True`` 时仅删除本机残留的 ``STALE`` 锁。
+
+    ``HELD``、``FOREIGN``、``UNREADABLE`` 一律拒绝删除。与重启命令一样需要
+    显式目标，且先完成架构、身份和版本校验。
+    """
+    if ips is None and ip_file is None:
+        raise ConfigurationError(
+            "unlock_controllers requires explicit ips or ip_file; refusing to "
+            "inspect or remove locks on the default IP file implicitly",
+            stage="targets",
+        )
+    app_config = config or load_config(config_path, project_root=project_root)
+    targets = _resolve_targets(app_config, ips, ip_file)
+    reporter = reporter or LoggingProgressReporter()
+    command = UnlockCommand(
+        factory or XArmControllerFactory(reporter=reporter),
+        reporter=reporter,
+    )
+    return command.run(targets, app_config, confirm=confirm, cancellation=cancellation)
 
 
 def build_batch_manager(

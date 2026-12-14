@@ -1,7 +1,6 @@
 """``scripts/hardware_studio_upgrade.py`` 的单元测试。
 
-用内存假设备验证 H8 脚本的授权前置、只读预览、Studio 单模块收窄与退出码
-映射；不连接真机。真机结果记录在 ``docs/HARDWARE_TESTS.md``。
+用内存假设备验证脚本的授权前置、只读预览、Studio 单模块收窄与退出码映射。
 """
 
 from __future__ import annotations

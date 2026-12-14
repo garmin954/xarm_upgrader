@@ -17,6 +17,7 @@ from dataclasses import dataclass
 
 from xarm_upgrader.application.cancellation_service import CancellationToken
 from xarm_upgrader.application.device_snapshot_reader import DeviceSnapshotReader
+from xarm_upgrader.application.lock_release import lock_release_error, lock_release_warning
 from xarm_upgrader.application.ports import DeviceFactory
 from xarm_upgrader.application.reboot_service import RebootService
 from xarm_upgrader.config.models import AppConfig
@@ -24,7 +25,11 @@ from xarm_upgrader.domain.cancellation import CancellationCheck
 from xarm_upgrader.domain.enums.errors import ErrorCode
 from xarm_upgrader.domain.exceptions import UpgradeAbort, UpgradeCancelled
 from xarm_upgrader.domain.ports import DeviceSession
-from xarm_upgrader.progress import DEFAULT_PROGRESS_REPORTER, ProgressReporter
+from xarm_upgrader.progress import (
+    DEFAULT_PROGRESS_REPORTER,
+    ProgressEvent,
+    ProgressReporter,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -144,6 +149,18 @@ class RebootCommand:
                 log.warning("reboot aborted: [%s] %s", exc.code.value, exc)
             finally:
                 if session is not None:
+                    release_error = lock_release_error(session)
+                    if release_error is not None:
+                        warning = lock_release_warning(release_error)
+                        log.emit(
+                            ProgressEvent(
+                                name="lock.release_failed",
+                                level="warning",
+                                stage="lock",
+                                detail=warning,
+                            )
+                        )
+                        warnings.append(f"{ip}: {warning}")
                     try:
                         session.close()
                     except UpgradeAbort as exc:

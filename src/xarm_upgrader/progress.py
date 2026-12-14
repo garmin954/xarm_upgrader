@@ -162,6 +162,10 @@ def _render_lock(event: ProgressEvent) -> str:
     return "lock: acquired"
 
 
+def _render_lock_release_failed(event: ProgressEvent) -> str:
+    return f"lock: {event.detail or 'releasing the device lock before reboot failed'}"
+
+
 def _render_reboot_sending(event: ProgressEvent) -> str:
     return (
         "reboot: all modules installed; sending the single controller reboot "
@@ -277,6 +281,7 @@ _RENDERERS: dict[str, Callable[[ProgressEvent], str]] = {
     "plan.warning": _render_plan_warning,
     "lock.acquiring": _render_lock,
     "lock.acquired": _render_lock,
+    "lock.release_failed": _render_lock_release_failed,
     "reboot.sending": _render_reboot_sending,
     "reboot.failed": _render_reboot_failed,
     "reboot.ready": _render_reboot_ready,

@@ -1,6 +1,6 @@
 """Studio 安装器（备份、安装、校验、回滚）的单元测试。
 
-用假设备模拟远端命令与 SFTP；重点覆盖 REUSE_MAP §6 列出的旧项目缺陷。
+用假设备模拟远端命令与 SFTP；覆盖备份、安装、校验、回滚与失败路径。
 """
 
 from __future__ import annotations

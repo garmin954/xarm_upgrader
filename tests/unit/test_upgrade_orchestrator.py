@@ -99,10 +99,16 @@ def _plan(*, ready: bool = True) -> UpgradePlan:
 
 
 class FakeSession:
-    def __init__(self, *, lock_error: Exception | None = None) -> None:
+    def __init__(
+        self,
+        *,
+        lock_error: Exception | None = None,
+        lock_release_error: BaseException | None = None,
+    ) -> None:
         self.ip = IP
         self.calls: list[str] = []
         self._lock_error = lock_error
+        self.lock_release_error = lock_release_error
         self.verification_output: object | None = None
 
     def acquire_upgrade_lock(self) -> None:
@@ -644,6 +650,43 @@ def test_reboot_not_ready_fails(config_file: Path) -> None:
     assert result.state is DeviceState.FAILED
     assert result.error_code is ErrorCode.CONNECTION_FAILED
     assert verification.calls == 0, "设备没回来时不得进入复检"
+
+
+def test_lock_release_failure_is_surfaced_on_success(config_file: Path) -> None:
+    """重启前放锁失败不能让结果看起来毫无警告。"""
+    reporter = RecordingProgressReporter()
+    orchestrator, *_ = _orchestrator(reporter=reporter)
+    session = FakeSession(lock_release_error=DeviceBusyError("rm failed", stage="lock"))
+
+    result = orchestrator.upgrade_device(
+        session, _request(config_file), cancellation=RecordingCancellation()
+    )
+
+    assert result.state is DeviceState.SUCCESS
+    assert "releasing the device lock before reboot failed" in (result.message or "")
+    assert "removed manually" in (result.message or "")
+    assert any(
+        record.level == "warning" and "lock" in record.message for record in reporter.records
+    )
+    assert any(
+        event.name == "lock.release_failed" and event.level == "warning"
+        for event in reporter.events
+    )
+    assert all(record.level != "error" for record in reporter.records)
+
+
+def test_lock_release_failure_is_surfaced_when_reboot_fails(config_file: Path) -> None:
+    """重启失败路径同样必须带出锁残留警告，且保留原失败原因。"""
+    orchestrator, *_ = _orchestrator(reboot=FakeReboot(ready=False))
+    session = FakeSession(lock_release_error=OSError("channel died"))
+
+    result = orchestrator.upgrade_device(
+        session, _request(config_file), cancellation=RecordingCancellation()
+    )
+
+    assert result.state is DeviceState.FAILED
+    assert "did not become reachable" in (result.message or "")
+    assert "releasing the device lock before reboot failed" in (result.message or "")
 
 
 def test_verification_mismatch_fails(config_file: Path) -> None:

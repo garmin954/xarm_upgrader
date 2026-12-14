@@ -1,7 +1,6 @@
 """``scripts/hardware_upload_interrupt.py`` 的单元测试。
 
-用内存假传输验证 H26 注入边界：上传中途抛错、后续命令被阻断、安装
-报告判定。真机结果记录在 ``docs/HARDWARE_TESTS.md §3.30``。
+用内存假传输验证注入边界：上传中途抛错、后续命令被阻断、安装报告判定。
 """
 
 from __future__ import annotations

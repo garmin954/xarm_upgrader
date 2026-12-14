@@ -65,7 +65,7 @@ flowchart TB
 
     subgraph INFRA["基础设施层 Infrastructure"]
         SSH["SSH / SFTP<br/>命令、上传、超时"]
-        SERIAL["serial/crc16.py<br/>已验证，当前未接线"]
+        SERIAL["serial/crc16.py<br/>CRC16 工具，当前未接线"]
         LOG["日志 / 上下文 / 脱敏"]
     end
 
@@ -454,11 +454,11 @@ flowchart LR
 | 重跑 | 重新连接、重新识别、重新读版本、重新解析包 |
 | 退出码 | `0` 成功/全部跳过；`1` 失败/阻断/停止；`2` 配置或资源错误 |
 
-## 12. 建议阅读顺序
+## 12. 阅读顺序
 
 1. `README.md`：范围、安全要求和快速开始；
 2. 本文 §2–§4：分层、代码组织、批次流程；
 3. 本文 §5–§7：单设备状态机、时序、计划生成；
 4. 本文 §8–§10：CO0 预检、重启后复检、取消边界；
 5. `docs/UPGRADE_FLOW.md`：完整流程与退出码约定；
-6. `docs/HARDWARE_TESTS.md`：真机验证记录与已知边界。
+6. `docs/ARCHITECTURE_DIAGRAMS.md`、`docs/MODULES.md`、`docs/DRIVER_FLASH.md`、`docs/CONFIGURATION.md`：静态视图、模块接口、烧写协议与配置规范。

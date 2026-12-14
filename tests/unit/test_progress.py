@@ -68,6 +68,19 @@ def test_text_renderer_formats_device_failure_with_failed_modules() -> None:
     )
 
 
+def test_text_renderer_formats_lock_release_failure() -> None:
+    event = ProgressEvent(
+        name="lock.release_failed",
+        level="warning",
+        stage="lock",
+        detail="releasing the device lock before reboot failed: rm failed",
+    )
+
+    assert TextProgressRenderer().render(event) == (
+        "lock: releasing the device lock before reboot failed: rm failed"
+    )
+
+
 def test_text_renderer_falls_back_to_generic_fields() -> None:
     event = ProgressEvent(name="custom.event", stage="x", detail="hello")
 

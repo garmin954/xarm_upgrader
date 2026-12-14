@@ -1,7 +1,7 @@
 """``scripts/hardware_end_io_upgrade.py`` 的单元测试。
 
-用内存假设备验证 H19 脚本的计划契约、Boot ID 展示、授权前置、生产批次
-接线与失败语义；不连接真机。真机结果记录在 ``docs/HARDWARE_TESTS.md``。
+用内存假设备验证脚本的计划契约、Boot ID 展示、授权前置、生产批次接线与
+失败语义。
 """
 
 from __future__ import annotations

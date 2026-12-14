@@ -1,18 +1,12 @@
 # xarm-batch-upgrader
 
-面向 xArm 控制器与驱动板的批量升级工具。初版采用同步、逐台、逐模块串行执行方式，提供 CLI 与 Python API。
-
-规范版本：**v1.1**（2026-12-02）。相对 v1.0 的变化见 [CHANGELOG](CHANGELOG.md)。
-
-## 代码来源
-
-设备端操作逻辑（SSH 传输、固件/Studio 安装脚本、烧写工具调用、版本读取）移植自内部生产工具 `xarm_new_product_tool`。逐模块映射、源码行号、已知缺陷与移植检查清单见 [复用地图](docs/REUSE_MAP.md)。**不移植**其 tornado 框架、`GLOBAL` 单例、任何硬编码凭据。
+面向 xArm 控制器与驱动板的批量升级工具。采用同步、逐台、逐模块串行执行方式，提供 CLI 与 Python API。
 
 ## 正式支持范围
 
-- 正式支持组合：XF1305 / XI1305 / XS1305 机械臂 + DG1000 Mini 通用控制器（2026-12-10 客户确认）。
+- 正式支持组合：XF1305 / XI1305 / XS1305 机械臂 + DG1000 Mini 通用控制器。
 - 三种机型同属 1305 代际，仅轴数不同：XF1305=5 轴、XI1305=6 轴、XS1305=7 轴。
-- 更早代际（XS1303、UF850 等）或未列入支持矩阵的机型仍不得宣称支持；新增机型须完成真机测试并通过客户验收。
+- 更早代际（XS1303、UF850 等）或未列入支持矩阵的机型仍不得宣称支持；新增机型须完成硬件验证并通过验收。
 - 运行平台：Windows / Linux Python 客户端；实际 SDK 平台兼容性必须在目标环境验证。
 - 一次运行可处理一个或多个控制器 IP，但严格逐台串行，不并发。
 
@@ -37,7 +31,7 @@ python upgrade.py --ip 192.168.1.101 --reboot
 
 `--ip` 与 `--ip-file` 同时提供时，以 `--ip` 为准。默认 IP 文件为 `ips.txt`。
 
-真实固件/Studio/驱动包放在 `packages/`，生产烧写工具归档放在 `tools/`；两者不纳入版本库（体积大且为厂商制品），请按 [配置规范](docs/CONFIGURATION.md) 在本地放置；`--check` 会报告缺失路径。
+真实固件/Studio/驱动包放在 `packages/`，烧写工具归档放在 `tools/`；两者不纳入版本库（体积大且为厂商制品），请按 [配置规范](docs/CONFIGURATION.md) 在本地放置；`--check` 会报告缺失路径。
 
 ## 主动重启控制器
 
@@ -60,6 +54,32 @@ python upgrade.py --ip-file ips.txt --reboot
   错误为 `2`；
 - Ctrl+C 仍只设置取消标志：重启命令下发前会停止；等待恢复期间取消会停止
   等待，已下发的重启可能已经生效，需要现场确认控制器状态。
+
+## 设备锁残留处理
+
+升级/重启会在设备上创建 `/run/xarm_upgrade.lock` 记录持有进程、客户端与任务
+ID。进程被强杀或连接中断可能留下 `STALE` 锁；工具不会自动删除，需要人工确认。
+
+只检查、不删除：
+
+```bash
+python upgrade.py --ip 192.168.1.101 --unlock
+```
+
+确认设备状态无误后删除本机残留的 `STALE` 锁：
+
+```bash
+python upgrade.py --ip 192.168.1.101 --unlock --yes
+python upgrade.py --ip-file ips.txt --unlock --yes
+```
+
+行为：
+
+- 必须显式提供 `--ip` 或 `--ip-file`；与 `--check`、`--reboot` 互斥；
+- 先完成架构、身份/SN/机型/控制器、版本校验，再读取设备锁；
+- 只允许删除同一 `client_id`、PID 已退出且记录内容在检查后未变化的 `STALE` 锁；
+- `HELD`、`FOREIGN`、`UNREADABLE` 一律拒绝删除；不带 `--yes` 时只报告不写入；
+- 重启前放锁失败会在日志和设备结果中告警；设备重连成功后会用保留的记录自动重试释放一次。
 
 ## 作为 Python SDK 使用
 
@@ -117,6 +137,8 @@ raise SystemExit(int(exit_code_for_batch(result)))
   处理器或配置全局日志。
 - 主动重启：`from xarm_upgrader import reboot_controllers`，返回
   `RebootCommandResult`；门禁、锁与等待语义与 CLI `--reboot` 一致。
+- 设备锁检查/删除：`from xarm_upgrader import unlock_controllers`，返回
+  `UnlockCommandResult`；默认只检查，`confirm=True` 才删除 `STALE` 锁。
 - 完整可运行示例见 [`examples/library_usage.py`](examples/library_usage.py)。
 
 ## 只读诊断
@@ -135,23 +157,16 @@ python scripts/read_device_versions.py --ip 192.168.1.76 --json
 ## 文档索引
 
 - [架构设计](docs/ARCHITECTURE.md)
-- [架构蓝图（全项目讲解与开发指南）](docs/ARCHITECTURE_BLUEPRINT.md)
-- [六类升级模块执行蓝图](docs/MODULE_UPGRADE_BLUEPRINT.md)
+- [静态架构视图](docs/ARCHITECTURE_DIAGRAMS.md)
 - [项目结构与流程总图](docs/PROJECT_MAP.md)
-- [复用地图（旧项目 → 新项目）](docs/REUSE_MAP.md)
-- [开发规范](docs/DEVELOPMENT.md)
-- [模块接口](docs/MODULES.md)
-- [需求回写：版本读取接口修正](docs/REQUIREMENTS_CORRECTIONS.md)
 - [升级流程与状态机](docs/UPGRADE_FLOW.md)
+- [模块接口](docs/MODULES.md)
 - [驱动烧写协议](docs/DRIVER_FLASH.md)
 - [配置与升级包规范](docs/CONFIGURATION.md)
-- [测试与验收](docs/TESTING.md)
-- [开发任务拆分](docs/TASKS.md)
 - [AI Agent 规则](AGENTS.md)
-- [变更记录](CHANGELOG.md)
 
 ## 重要限制
 
-本文档中的串口私有协议、Boot 时序、CRC16 参数、Ymodem 细节及 SDK 版本返回结构，必须以硬件团队提供的正式协议资料、现有可运行工具和实机抓包结果为准。未验证的字段不得由开发者或 AI Agent 猜测实现。
+串口私有协议、Boot 时序、CRC16 参数、Ymodem 细节及 SDK 版本返回结构，必须以硬件团队提供的正式协议资料、现有可运行工具和实际设备行为为准。未确认的字段不得由开发者或 AI Agent 猜测实现。
 
-v1.1 已从现有工具代码核实的事实（CRC16 算法、YMODEM 变体、`flash.py` 调用契约、版本读取 API）汇总在 `docs/DRIVER_FLASH.md §0` 与 `docs/MODULES.md §6`，标注为"待实机"的项仍不得视为已验证。
+驱动烧写相关事实与约束见 [驱动烧写协议](docs/DRIVER_FLASH.md)。

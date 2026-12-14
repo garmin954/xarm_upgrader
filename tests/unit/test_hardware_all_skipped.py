@@ -1,7 +1,6 @@
 """``scripts/hardware_all_skipped.py`` 的单元测试。
 
-用内存假设备验证 H12 全部跳过脚本的计划契约、只读代理、批次结果与环境
-校验；不连接真机。真机结果记录在 ``docs/HARDWARE_TESTS.md``。
+用内存假设备验证全部跳过脚本的计划契约、只读代理、批次结果与环境校验。
 """
 
 from __future__ import annotations

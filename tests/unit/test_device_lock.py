@@ -51,6 +51,20 @@ class FakeRemote:
         if command.startswith("cat "):
             path = command.split()[1]
             return self.files.get(path, "")
+        if command.startswith("if (set -C; cat "):
+            head = command[len("if (set -C; cat ") :]
+            source, rest = head.split(" > ", 1)
+            target = rest.split(")", 1)[0]
+            staging = command.rsplit("rm -f ", 1)[1]
+            if target in self.files:
+                outcome = "exists\n"
+            elif source in self.files:
+                self.files[target] = self.files.pop(source)
+                outcome = "created\n"
+            else:
+                outcome = "failed\n"
+            self.files.pop(staging, None)
+            return outcome
         if command.startswith("rm -f "):
             path = command.split()[2]
             self.files.pop(path, None)
@@ -213,7 +227,51 @@ def test_acquire_writes_via_upload_not_shell_echo() -> None:
     # 任何命令里都不出现锁内容
     assert not any(record.task_id in command for command in remote.commands)
     assert not any("printf" in command or "echo '" in command for command in remote.commands)
-    # 暂存文件随后被 mv 到正式路径
+    # 暂存文件随后通过 shell noclobber 原子创建到正式路径，且不残留暂存文件
+    assert DEFAULT_LOCK_PATH in remote.files
+    assert not any(path.startswith("/tmp/") for path in remote.files)
+
+
+def test_acquire_does_not_overwrite_a_lock_created_after_inspection() -> None:
+    """检查后、写入前若锁突然出现，原子创建必须失败而不是覆盖。"""
+    existing = _record(pid=99, task_id="racer").to_json()
+    remote = FakeRemote()
+    original_write_text = remote.write_text
+
+    def racing_write_text(path: str, payload: str) -> None:
+        original_write_text(path, payload)
+        remote.files[DEFAULT_LOCK_PATH] = existing
+
+    remote.write_text = racing_write_text  # type: ignore[method-assign]
+    with pytest.raises(DeviceBusyError) as caught:
+        _lock(remote).acquire(_record(pid=7, task_id="mine"))
+    assert "appeared" in str(caught.value)
+    assert remote.files[DEFAULT_LOCK_PATH] == existing
+    assert not any(path.startswith("/tmp/") for path in remote.files)
+
+
+def test_remove_stale_deletes_only_the_inspected_record() -> None:
+    record = _record(pid=42, task_id="crashed")
+    remote = FakeRemote(record.to_json())
+
+    _lock(remote, alive=set()).remove_stale(record)
+
+    assert DEFAULT_LOCK_PATH not in remote.files
+
+
+def test_remove_stale_refuses_when_record_changed_or_held() -> None:
+    expected = _record(pid=42, task_id="crashed")
+    other = _record(pid=43, task_id="newer")
+    remote = FakeRemote(other.to_json())
+    with pytest.raises(DeviceBusyError) as changed:
+        _lock(remote, alive=set()).remove_stale(expected)
+    assert "content changed" in str(changed.value)
+    assert DEFAULT_LOCK_PATH in remote.files
+
+    remote = FakeRemote(expected.to_json())
+    with pytest.raises(DeviceBusyError) as held:
+        _lock(remote, alive={42}).remove_stale(expected)
+    assert "expected STALE" in str(held.value)
     assert DEFAULT_LOCK_PATH in remote.files
 
 

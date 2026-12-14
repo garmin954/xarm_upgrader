@@ -9,6 +9,7 @@ from xarm_upgrader.domain.cancellation import CancellationCheck
 from xarm_upgrader.domain.enums.device import Architecture
 from xarm_upgrader.domain.models.commands import RemoteCommandResult
 from xarm_upgrader.domain.models.device import DeviceInfo, DeviceVersions
+from xarm_upgrader.domain.models.lock import LockEvaluation, LockRecord
 
 
 class VerificationOutputControl(Protocol):
@@ -118,9 +119,22 @@ class DeviceRebootControl(Protocol):
 class UpgradeLockOwner(Protocol):
     """设备端升级锁。"""
 
+    @property
+    def lock_release_error(self) -> BaseException | None:
+        """重启前释放锁失败时记录的异常；没有失败为 ``None``。"""
+        ...
+
     def acquire_upgrade_lock(self) -> None: ...
 
     def release_upgrade_lock(self) -> None: ...
+
+    def inspect_upgrade_lock(self) -> LockEvaluation:
+        """读取并判定设备锁状态；不得写入。"""
+        ...
+
+    def remove_stale_upgrade_lock(self, expected: LockRecord) -> None:
+        """仅在设备锁仍是给定的 ``STALE`` 记录时删除。"""
+        ...
 
 
 class VerificationOutputProvider(Protocol):

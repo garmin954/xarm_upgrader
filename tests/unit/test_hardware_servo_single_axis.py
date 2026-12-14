@@ -1,8 +1,7 @@
 """``scripts/hardware_servo_single_axis.py`` 的单元测试。
 
-用内存假设备、假烧写引擎与假重启服务验证 H18 单轴脚本的计划契约、授权
-前置、单板烧写顺序、失败停止与重启后复检；不连接真机。真机结果记录在
-``docs/HARDWARE_TESTS.md``。
+用内存假设备、假烧写引擎与假重启服务验证单轴脚本的计划契约、授权前置、
+单板烧写顺序、失败停止与重启后复检。
 """
 
 from __future__ import annotations

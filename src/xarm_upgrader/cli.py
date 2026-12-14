@@ -8,15 +8,17 @@ import textwrap
 from collections.abc import Sequence
 
 from xarm_upgrader._version import __version__
-from xarm_upgrader.api import reboot_controllers, run_upgrade
+from xarm_upgrader.api import reboot_controllers, run_upgrade, unlock_controllers
 from xarm_upgrader.application.cancellation_service import CancellationService
 from xarm_upgrader.application.preflight_service import PreflightService
 from xarm_upgrader.application.reboot_command import RebootCommandResult
+from xarm_upgrader.application.unlock_command import UnlockCommandResult
 from xarm_upgrader.config.ips import normalize_ip, parse_ip_file
 from xarm_upgrader.config.loader import DEFAULT_CONFIG_PATH, load_config
 from xarm_upgrader.config.models import AppConfig
 from xarm_upgrader.domain.enums.states import DeviceState, ModuleState
 from xarm_upgrader.domain.exceptions import ConfigurationError, UpgradeAbort
+from xarm_upgrader.domain.models.lock import LockState
 from xarm_upgrader.domain.models.results import (
     BatchResult,
     DeviceUpgradeResult,
@@ -63,6 +65,19 @@ def build_parser() -> argparse.ArgumentParser:
             "requires --ip or --ip-file"
         ),
     )
+    mode.add_argument(
+        "--unlock",
+        action="store_true",
+        help=(
+            "inspect the device lock; with --yes, remove a stale lock left by this "
+            "client after validating the device; requires --ip or --ip-file"
+        ),
+    )
+    parser.add_argument(
+        "--yes",
+        action="store_true",
+        help="confirm removing a stale device lock (only valid with --unlock)",
+    )
     parser.add_argument(
         "--ip",
         metavar="IP",
@@ -82,6 +97,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         config = load_config(args.config)
+        if args.yes and not args.unlock:
+            raise ConfigurationError("--yes is only valid with --unlock", stage="targets")
+        if args.unlock:
+            return _run_unlock(config, args.ip, args.ip_file, confirm=args.yes)
         if args.reboot:
             return _run_reboot(config, args.ip, args.ip_file)
         if args.check:
@@ -148,6 +167,71 @@ def _run_reboot(config: AppConfig, ip: str | None, ip_file: str | None) -> int:
             )
     _print_reboot_result(result)
     return 0 if result.succeeded else 1
+
+
+def _run_unlock(
+    config: AppConfig,
+    ip: str | None,
+    ip_file: str | None,
+    *,
+    confirm: bool,
+) -> int:
+    """设备锁检查/删除：必须显式给出目标，默认只检查，``--yes`` 才删除。"""
+    if ip is None and ip_file is None:
+        raise ConfigurationError(
+            "--unlock requires --ip or --ip-file; refusing to inspect or remove "
+            "locks on the default IP file implicitly",
+            stage="targets",
+        )
+    with logging_run(config.common.log_dir) as run:
+        cancellation = CancellationService(log=run.log_signal)
+        with cancellation.install_sigint_handler() as token:
+            result = unlock_controllers(
+                ips=[ip] if ip is not None else None,
+                ip_file=ip_file,
+                config=config,
+                confirm=confirm,
+                cancellation=token,
+                reporter=run.reporter,
+            )
+    _print_unlock_result(result)
+    return 0 if result.succeeded else 1
+
+
+def _print_unlock_result(result: UnlockCommandResult) -> None:
+    """打印解锁命令的逐台结果。"""
+    total = len(result.devices)
+    succeeded = sum(1 for device in result.devices if device.succeeded)
+    print("=" * 72)
+    print(f"Unlock result: {succeeded}/{total} controller(s) clear")
+    if result.cancelled:
+        print("  the unlock command was cancelled by the operator")
+    print("=" * 72)
+    if not result.devices:
+        print("\n  no controllers were processed")
+    for device in result.devices:
+        if device.removed:
+            state = "REMOVED"
+        elif device.lock_state is LockState.ABSENT:
+            state = "ABSENT"
+        elif device.lock_state is not None:
+            state = device.lock_state.value.upper()
+        else:
+            state = "ERROR"
+        print(f"  {device.ip}: {state}")
+        if device.message:
+            print(
+                textwrap.fill(
+                    device.message,
+                    width=88,
+                    initial_indent="    detail: ",
+                    subsequent_indent=" " * 12,
+                )
+            )
+    if result.warnings:
+        print("\nWarnings:")
+        for warning in result.warnings:
+            print(f"  - {warning}")
 
 
 def _print_reboot_result(result: RebootCommandResult) -> None:

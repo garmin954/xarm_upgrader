@@ -1,4 +1,4 @@
-"""H8 Studio 失败回滚真机联调（``docs/HARDWARE_TESTS.md``）。
+"""Studio 失败回滚联调。
 
 用途：在不破坏现网 Studio 的前提下，真机验证 ``StudioInstaller`` 的失败
 回滚分支。当前 H8 安装已成功，正常路径不会触发回滚；本脚本在

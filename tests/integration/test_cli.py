@@ -125,6 +125,92 @@ def test_reboot_and_check_are_mutually_exclusive(config_file: Path) -> None:
     assert caught.value.code == 2
 
 
+def test_unlock_requires_explicit_targets(config_file: Path) -> None:
+    assert main(["--config", str(config_file), "--unlock"]) == 2
+
+
+def test_unlock_and_reboot_are_mutually_exclusive(config_file: Path) -> None:
+    with pytest.raises(SystemExit) as caught:
+        main(["--config", str(config_file), "--unlock", "--reboot"])
+    assert caught.value.code == 2
+
+
+def test_yes_requires_unlock(config_file: Path) -> None:
+    assert main(["--config", str(config_file), "--yes", "--ip", "192.168.1.5"]) == 2
+
+
+def test_unlock_calls_api_and_prints_removed_state(
+    config_file: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from xarm_upgrader.application.unlock_command import (
+        DeviceUnlockResult,
+        UnlockCommandResult,
+    )
+    from xarm_upgrader.domain.models.lock import LockRecord, LockState
+
+    record = LockRecord(pid=1, started_at="t", client_id="c", task_id="task")
+    seen: list[dict[str, object]] = []
+
+    def fake_unlock(**kwargs: object) -> UnlockCommandResult:
+        seen.append(kwargs)
+        return UnlockCommandResult(
+            devices=(
+                DeviceUnlockResult(
+                    ip="192.168.1.101",
+                    lock_state=LockState.STALE,
+                    record=record,
+                    removed=True,
+                    message="removed stale device lock",
+                ),
+            )
+        )
+
+    monkeypatch.setattr("xarm_upgrader.cli.unlock_controllers", fake_unlock)
+    code = main(["--config", str(config_file), "--ip", "192.168.1.101", "--unlock", "--yes"])
+
+    assert code == 0
+    output = capsys.readouterr().out
+    assert "Unlock result: 1/1 controller(s) clear" in output
+    assert "192.168.1.101: REMOVED" in output
+    assert seen[0]["ips"] == ["192.168.1.101"]
+    assert seen[0]["confirm"] is True
+
+
+def test_unlock_without_yes_returns_one_when_confirmation_needed(
+    config_file: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from xarm_upgrader.application.unlock_command import (
+        DeviceUnlockResult,
+        UnlockCommandResult,
+    )
+    from xarm_upgrader.domain.models.lock import LockRecord, LockState
+
+    record = LockRecord(pid=1, started_at="t", client_id="c", task_id="task")
+    monkeypatch.setattr(
+        "xarm_upgrader.cli.unlock_controllers",
+        lambda **_: UnlockCommandResult(
+            devices=(
+                DeviceUnlockResult(
+                    ip="192.168.1.101",
+                    lock_state=LockState.STALE,
+                    record=record,
+                    requires_confirmation=True,
+                    message="stale device lock found; re-run with --yes",
+                ),
+            )
+        ),
+    )
+
+    assert main(["--config", str(config_file), "--ip", "192.168.1.101", "--unlock"]) == 1
+    output = capsys.readouterr().out
+    assert "192.168.1.101: STALE" in output
+    assert "re-run with --yes" in output
+
+
 def test_reboot_calls_the_api_and_reports_ready(
     config_file: Path,
     capsys: pytest.CaptureFixture[str],

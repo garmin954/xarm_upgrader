@@ -27,12 +27,14 @@ class FakeSession:
         *,
         lock_error: Exception | None = None,
         close_error: Exception | None = None,
+        lock_release_error: BaseException | None = None,
     ) -> None:
         self.ip = ip
         self.closed = False
         self.lock_acquired = False
         self._lock_error = lock_error
         self._close_error = close_error
+        self.lock_release_error = lock_release_error
 
     def acquire_upgrade_lock(self) -> None:
         if self._lock_error is not None:
@@ -103,6 +105,7 @@ def _command(
     *,
     reader: FakeSnapshotReader | None = None,
     reboot: FakeRebootService | None = None,
+    reporter: Any = None,
 ) -> tuple[RebootCommand, FakeFactory, FakeSnapshotReader, FakeRebootService]:
     factory = FakeFactory(sessions)
     snapshot_reader = reader or FakeSnapshotReader()
@@ -111,6 +114,7 @@ def _command(
         factory,  # type: ignore[arg-type]
         snapshot_reader=snapshot_reader,  # type: ignore[arg-type]
         reboot=reboot_service,  # type: ignore[arg-type]
+        **({"reporter": reporter} if reporter is not None else {}),
     )
     return command, factory, snapshot_reader, reboot_service
 
@@ -246,3 +250,29 @@ def test_close_failure_becomes_a_warning(config_file: Path) -> None:
 
     assert result.succeeded is True
     assert any("release failed" in warning for warning in result.warnings)
+
+
+def test_lock_release_failure_is_reported_as_warning(config_file: Path) -> None:
+    """重启前放锁失败必须进入结果警告与日志，不能被静默忽略。"""
+    from tests.support import RecordingProgressReporter
+
+    reporter = RecordingProgressReporter()
+    session = FakeSession(
+        "192.168.1.10",
+        lock_release_error=DeviceBusyError("rm failed", stage="lock"),
+    )
+    command, _, _, _ = _command({"192.168.1.10": session}, reporter=reporter)
+
+    result = command.run(("192.168.1.10",), load_config(config_file))
+
+    assert result.succeeded is True
+    assert any(
+        "releasing the device lock before reboot failed" in warning for warning in result.warnings
+    )
+    assert any(
+        record.level == "warning" and "lock" in record.message for record in reporter.records
+    )
+    assert any(
+        event.name == "lock.release_failed" and event.level == "warning"
+        for event in reporter.events
+    )

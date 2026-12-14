@@ -18,7 +18,6 @@ from typing import Any, Protocol
 
 from xarm_upgrader.devices.lock import (
     DEFAULT_LOCK_PATH,
-    LockRecord,
     UpgradeLock,
     validate_lock_path,
 )
@@ -46,6 +45,7 @@ from xarm_upgrader.domain.exceptions import (
 from xarm_upgrader.domain.exceptions import ConnectionError as DeviceConnectionError
 from xarm_upgrader.domain.models.commands import RemoteCommandResult
 from xarm_upgrader.domain.models.device import DeviceInfo, DeviceVersions
+from xarm_upgrader.domain.models.lock import LockEvaluation, LockRecord
 from xarm_upgrader.domain.models.version import Version
 from xarm_upgrader.infrastructure.network.reconnect import wait_until_ready
 from xarm_upgrader.infrastructure.ssh.command import SshCommandRunner
@@ -229,6 +229,8 @@ class XArmControllerSession:
         self._boot_id_before_reboot: str | None = None
         #: 重启前释放锁失败时记录异常，供编排层写进结果；不阻止重启。
         self._lock_release_error: BaseException | None = None
+        #: 重启前释放失败的锁记录；重连成功后按同一记录重试删除。
+        self._lock_release_pending: LockRecord | None = None
 
     # ------------------------------------------------------------------
     # 生命周期
@@ -290,17 +292,12 @@ class XArmControllerSession:
         self._runner = SshCommandRunner(transport)
         self._lock = UpgradeLock(
             path=self._options.lock_path,
-            run=lambda command: (
-                self.execute_command(
-                    command,
-                    timeout_s=self._options.command_timeout_s,
-                    sudo=True,
-                ).stdout
-            ),
+            run=self._run_lock_command,
             write_text=self._upload_text,
             is_pid_alive=self._options.is_pid_alive or _default_is_pid_alive,
             client_id=self._options.client_id,
         )
+        self._retry_pending_lock_release()
         self._connect_sdk(timeout_s)
 
     def _connect_sdk(self, timeout_s: float) -> None:
@@ -578,13 +575,50 @@ class XArmControllerSession:
         return value or None
 
     def _release_lock_before_reboot(self) -> None:
-        """尽力释放锁；失败只记录，不阻止后续重启。"""
+        """尽力释放锁；失败时保留记录供重连后重试，不阻止重启。"""
+        if self._lock is None or self._lock_record is None:
+            return
+        record = self._lock_record
         try:
-            self.release_upgrade_lock()
+            self._lock.release(record)
         except (DeviceConnectionError, OSError, EOFError, TimeoutError) as exc:
             self._lock_release_error = exc
+            self._lock_release_pending = record
         except UpgradeError as exc:
             self._lock_release_error = exc
+            self._lock_release_pending = record
+        else:
+            self._lock_record = None
+
+    def _retry_pending_lock_release(self) -> None:
+        """重连后按保留的锁记录重试删除；成功则清除错误状态。"""
+        record = self._lock_release_pending
+        if record is None or self._lock is None:
+            return
+        try:
+            self._lock.release(record)
+        except (DeviceConnectionError, OSError, EOFError, TimeoutError) as exc:
+            self._lock_release_error = exc
+            return
+        except UpgradeError as exc:
+            self._lock_release_error = exc
+            return
+        self._lock_release_pending = None
+        self._lock_release_error = None
+
+    def _run_lock_command(self, command: str) -> str:
+        """执行锁操作命令；非零退出码必须显式失败，不能当成成功。"""
+        result = self.execute_command(
+            command,
+            timeout_s=self._options.command_timeout_s,
+            sudo=True,
+        )
+        if not result.succeeded:
+            raise RemoteCommandError(
+                f"device lock command failed with exit status {result.exit_status}",
+                stage="lock",
+            )
+        return result.stdout
 
     def _drop_session_state(self) -> None:
         """丢弃 SDK、SSH 与全部缓存状态；供 ``reboot()`` 与 ``close()`` 复用。"""
@@ -745,6 +779,14 @@ class XArmControllerSession:
         record = self._lock_record
         self._lock.release(record)
         self._lock_record = None
+
+    def inspect_upgrade_lock(self) -> LockEvaluation:
+        """读取并判定当前设备锁状态，不执行写入。"""
+        return self._require_lock().inspect()
+
+    def remove_stale_upgrade_lock(self, expected: LockRecord) -> None:
+        """仅在当前锁仍是给定 ``STALE`` 记录时删除。"""
+        self._require_lock().remove_stale(expected)
 
     # ------------------------------------------------------------------
     # 内部

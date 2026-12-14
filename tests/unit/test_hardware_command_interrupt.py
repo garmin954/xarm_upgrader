@@ -1,7 +1,6 @@
 """``scripts/hardware_command_interrupt.py`` 的单元测试。
 
-用内存假传输验证 H27 注入包装与异常归类；真机结果记录在
-``docs/HARDWARE_TESTS.md §3.31``。
+用内存假传输验证注入包装与异常归类。
 """
 
 from __future__ import annotations

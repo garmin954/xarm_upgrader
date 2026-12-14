@@ -1,8 +1,7 @@
 """``scripts/hardware_post_reboot_verify.py`` 的单元测试。
 
-用内存假设备验证 H11 脚本的计划契约、生产批次结果、boot_id 变化、CO0
-恢复和电机断使能校验；不连接真机。真机结果记录在
-``docs/HARDWARE_TESTS.md``。
+用内存假设备验证脚本的计划契约、生产批次结果、boot_id 变化、CO0 恢复和
+电机断使能校验。
 """
 
 from __future__ import annotations

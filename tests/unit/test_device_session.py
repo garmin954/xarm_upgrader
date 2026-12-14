@@ -129,6 +129,20 @@ class FakeTransport:
             return RemoteCommandResult(exit_status=0, stdout=present)
         if command.startswith("cat ") and command not in self._outputs:
             return RemoteCommandResult(exit_status=0, stdout=self.files.get(command.split()[1], ""))
+        if command.startswith("if (set -C; cat ") and command not in self._outputs:
+            head = command[len("if (set -C; cat ") :]
+            source, rest = head.split(" > ", 1)
+            target = rest.split(")", 1)[0]
+            staging = command.rsplit("rm -f ", 1)[1]
+            if target in self.files:
+                outcome = "exists\n"
+            elif source in self.files:
+                self.files[target] = self.files.pop(source)
+                outcome = "created\n"
+            else:
+                outcome = "failed\n"
+            self.files.pop(staging, None)
+            return RemoteCommandResult(exit_status=0, stdout=outcome)
         if command.startswith("mv ") and command not in self._outputs:
             _, source, target = command.split()
             self.files[target] = self.files.pop(source, "")
@@ -618,6 +632,51 @@ def test_reboot_tolerates_a_failing_lock_release() -> None:
     assert harness.session.lock_release_error is not None, (
         "锁释放失败必须可被编排层读到，不能静默丢弃"
     )
+
+
+def test_reboot_retries_pending_lock_release_after_reconnect(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """重启前放锁失败时保留记录，重连成功后自动重试删除。"""
+    monkeypatch.setattr(
+        "xarm_upgrader.infrastructure.network.reconnect.tcp_port_open",
+        lambda *args, **kwargs: True,
+    )
+    harness = Harness()
+    harness.session.connect(timeout_s=10)
+    harness.session.acquire_upgrade_lock()
+    original_runner = harness.session._require_runner()
+    failed = {"done": False}
+
+    class _FailFirstRelease:
+        def run(self, command: str, *, timeout_s: float, sudo: bool = False) -> Any:
+            if command.startswith("rm -f /run/xarm_upgrade.lock") and not failed["done"]:
+                failed["done"] = True
+                raise OSError("transient ssh failure")
+            return original_runner.run(command, timeout_s=timeout_s, sudo=sudo)
+
+    harness.session._runner = _FailFirstRelease()  # type: ignore[assignment]
+    harness.session.reboot()
+    assert harness.session.lock_release_error is not None
+    assert "/run/xarm_upgrade.lock" in harness.transport.files
+
+    assert harness.session.wait_until_ready(30) is True
+    assert "/run/xarm_upgrade.lock" not in harness.transport.files
+    assert harness.session.lock_release_error is None
+
+
+def test_session_inspects_and_removes_a_stale_lock() -> None:
+    harness = Harness()
+    harness.transport.files["/run/xarm_upgrade.lock"] = (
+        '{"pid": 999, "started_at": "t", "client_id": "test-client", "task_id": "old"}'
+    )
+    harness.session.connect(timeout_s=10)
+
+    evaluation = harness.session.inspect_upgrade_lock()
+    assert evaluation.state.value == "stale"
+    assert evaluation.record is not None
+    harness.session.remove_stale_upgrade_lock(evaluation.record)
+    assert "/run/xarm_upgrade.lock" not in harness.transport.files
 
 
 def test_wait_until_ready_reconnects_and_returns_true(

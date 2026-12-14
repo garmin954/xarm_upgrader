@@ -1,7 +1,6 @@
 """``scripts/hardware_studio_rollback.py`` 的单元测试。
 
-用内存假设备验证 H8 回滚脚本的预检、注入顺序、回滚判定与清理；不连接真机。
-真机结果记录在 ``docs/HARDWARE_TESTS.md``。
+用内存假设备验证回滚脚本的预检、注入顺序、回滚判定与清理。
 """
 
 from __future__ import annotations

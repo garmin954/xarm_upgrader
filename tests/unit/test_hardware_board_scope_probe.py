@@ -1,7 +1,6 @@
 """``scripts/hardware_board_scope_probe.py`` 的单元测试。
 
-用内存假设备验证 H25 探针：板号 8/12 在远端 I/O 之前被拒绝。真机结果
-记录在 ``docs/HARDWARE_TESTS.md §3.29``。
+用内存假设备验证探针：板号 8/12 在远端 I/O 之前被拒绝。
 """
 
 from __future__ import annotations

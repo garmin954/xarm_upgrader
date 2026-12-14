@@ -2,8 +2,7 @@
 
 本文件不重复各模块已有的行为测试，而是用**静态扫描**把"不得再出现的写法"
 固化成可执行的检查。这样：
-- 新增代码若重新引入旧缺陷，测试会直接失败；
-- 不再需要靠人工 grep 来验收 ``REUSE_MAP.md §12`` 的检查清单。
+- 新增代码若重新引入旧缺陷，测试会直接失败。
 
 每一条检查都对应一个旧项目的真实缺陷，见注释里的文件行号。
 
@@ -468,30 +467,3 @@ def test_config_loader_decodes_explicitly() -> None:
     """``configparser.read`` 必须显式传 ``encoding``，不依赖平台默认编码。"""
     loader_source = (SRC_ROOT / "config" / "loader.py").read_text(encoding="utf-8")
     assert 'parser.read(config_path, encoding="utf-8-sig")' in loader_source
-
-
-# ---------------------------------------------------------------------------
-# 9. 验收清单可执行化
-# ---------------------------------------------------------------------------
-
-
-def test_reuse_map_checklist_is_code_enforced() -> None:
-    """本文件的检查项应与 ``REUSE_MAP.md §12`` 的清单一一对应。
-
-    这是一条**文档一致性**测试：清单新增条目时，应同步在此处登记扫描规则，
-    避免"清单打了勾但代码没人守"。
-    """
-    reuse_map = (SRC_ROOT.parents[1] / "docs" / "REUSE_MAP.md").read_text(encoding="utf-8")
-    covered_phrases = (
-        "GLOBAL",
-        "gen.coroutine",
-        "report_que",
-        "硬编码密码",
-        "known_hosts",
-        "json.loads(encoding=)",
-        "echo",
-        "超时",
-        "取最高版本",
-    )
-    for phrase in covered_phrases:
-        assert phrase in reuse_map, f"{phrase!r} is not mentioned in REUSE_MAP.md"

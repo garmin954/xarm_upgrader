@@ -40,7 +40,7 @@ Infrastructure (SSH, SDK, Serial, FS, Process, Logging)
 定义设备信息、版本、升级计划、状态、错误码和策略。不得依赖 Paramiko、pyserial 等基础设施库。
 
 ### Device Layer
-封装 xArm 控制器能力（当前覆盖 Lite6/DG1000）、SDK 调用、设备识别和设备端操作适配。
+封装 xArm 控制器能力（当前支持 XF1305/XI1305/XS1305 + DG1000）、SDK 调用、设备识别和设备端操作适配。
 
 ### Upgrade Modules
 Firmware、Studio、Servo、End IO、Safe、PWR 六类独立升级器。
@@ -48,7 +48,7 @@ Firmware、Studio、Servo、End IO、Safe、PWR 六类独立升级器。
 ### Infrastructure
 SSH/SFTP、命令执行、文件系统、进程、串口协议适配、日志和配置读取。
 
-## 3. 推荐目录
+## 3. 目录结构
 
 ```text
 xarm-batch-upgrader/
@@ -62,7 +62,7 @@ xarm-batch-upgrader/
 ├── packages/
 ├── tools/
 ├── docs/
-├── scripts/                  # 22 个 hardware_* 实机入口 + 3 个辅助脚本（共用 probes/）
+├── scripts/                  # 诊断与联调脚本（共用 probes/）
 ├── src/xarm_upgrader/
 │   ├── __init__.py
 │   ├── api.py                # 组合根（run_upgrade / build_batch_manager）
@@ -188,13 +188,13 @@ UPGRADE_ORDER = (
   模块 → 远端 BIN → 是否需要 IO 版本）。`flash_tool.py` 与四个驱动升级器
   都读这张表，不再各写一份映射；四个升级器合并在
   `upgrades/drivers/upgraders.py`。
-- 实机诊断脚本共用 `probes/runner.py` 与 `probes/report.py`：
+- 诊断脚本共用 `probes/runner.py` 与 `probes/report.py`：
   `Step` / `run_step` / `close_session` / `read_boot_id` 以及
   `plan_summary` / `batch_summary` / `versions_dict` / `version_text`
   只维护一份。脚本保留自己的报告外壳、人类可读输出、退出码和探测流程；
   需要不同报告形状时用关键字参数表达，不再复制第二份投影。会话工厂统一
   使用 `application.ports.DeviceFactory`，不再各自声明 `SessionFactory`。
-- `api.build_batch_manager()` 是唯一的生产组合根；实机诊断脚本复用同一份
+- `api.build_batch_manager()` 是唯一的生产组合根；诊断脚本复用同一份
   装配，只替换 `factory`（例如包一层只读代理），不复制
   `PreflightService` / `DeviceUpgradeRunner` 的组合。
 - Infrastructure 实现接口，不决定业务升级顺序。
@@ -210,8 +210,8 @@ UPGRADE_ORDER = (
   散文。未来 JSON 审计只需替换 renderer，不改调用点。
 - Studio 的远端布局与关键文件清单集中在 `upgrades/studio/layout.py`；
   安装器只暴露 `install()` 与复检后的 `after_verification()` 两个事务边界，
-  `StudioUpgrader` 只负责转交。逐字安装脚本与清单的一致性由
-  `tests/unit/test_studio_layout.py` 固定。
+  `StudioUpgrader` 只负责转交。安装脚本与关键文件清单的一致性由单元测试
+  固定。
 - 日志 handler 的生命周期由 `logging_run()` 返回的 `LoggingRun` 句柄持有：
   只附加/移除本次运行的 handler，不替换其它 handler，也不修改
   `propagate`。CLI 把句柄的 reporter 传给 `run_upgrade()`；库调用方也可
@@ -222,13 +222,17 @@ UPGRADE_ORDER = (
 
 ## 7. 设备端锁与互斥
 
-升级开始前尝试获取设备端锁（建议 `/run/xarm_upgrade.lock`），锁中记录 PID、启动时间、客户端标识和升级任务 ID。锁存在时必须检查持有进程及任务状态；不得仅因锁文件存在就直接删除。
+升级开始前尝试获取设备端锁（`/run/xarm_upgrade.lock`），锁中记录 PID、启动时间、客户端标识和升级任务 ID。锁存在时必须检查持有进程及任务状态；不得仅因锁文件存在就直接删除。锁通过 SFTP 写入 `/tmp` 暂存文件，再用 shell noclobber 原子创建，避免检查与写入之间的竞态覆盖。
+
+重启前释放锁失败会在日志和设备结果中记录 WARNING；会话保留待释放记录，设备重连成功后自动重试删除。仍无法删除时锁可能留在设备上，需人工检查后处理。
+
+`--unlock` / `unlock_controllers()` 用于检查设备锁；只有显式确认（CLI `--yes`、API `confirm=True`）且锁为同一客户端的 `STALE` 记录、检查后内容未变化时才会删除，`HELD`、`FOREIGN`、`UNREADABLE` 一律拒绝。删除前同样执行架构、身份和版本校验，不解析升级包。
 
 该锁只能约束遵守同一锁协议的工具，不能保证阻止第三方程序或人工直接访问串口。应同时在 README 和运行日志中明确“升级期间禁止其他工具操作”。
 
 ## 8. 状态持久化
 
-建议保存每批次状态快照用于审计和故障诊断。重跑时必须重新连接设备、重新读取 SN/型号/架构/当前版本并重新生成计划；不得仅凭历史状态跳过前置校验或认定设备已升级成功。
+批次结果与日志记录审计与故障诊断所需信息。重跑时必须重新连接设备、重新读取 SN/型号/架构/当前版本并重新生成计划；不得仅凭历史状态跳过前置校验或认定设备已升级成功。
 
 ## 9. 重启策略
 
@@ -236,37 +240,10 @@ UPGRADE_ORDER = (
 - 全部模块均为正常跳过时，不重启，结果为 `NO_UPGRADE_REQUIRED`。
 - 任一模块失败、设备被阻断或收到取消请求时，不执行控制器整机重启。
 - MCU 单板通过 `M` 指令重启不计入控制器整机重启次数。
-- 重启等待与重连：旧项目 `reboot()` 只下发 `sudo reboot`（`firmware.py:428-447`），无等待逻辑。本项目 `RebootService` 需在 `reboot_wait_s` 内轮询 TCP 22 → SSH `true` → 18333 → SDK `connect()`，全部可达后才进入 `VERIFYING`。
+- 重启等待与重连：`RebootService` 在 `reboot_wait_s` 内轮询 TCP 22 → SSH `true` → 18333 → SDK `connect()`，全部可达后才进入 `VERIFYING`。
 - Studio 备份目录 `/home/uf/.UFACTORY/xarm/software-bak` 只在 `VERIFYING` 通过后清理。
   安装前检测到上一轮遗留的备份时只记 WARNING，不阻断，也不删除或改名；
   成功路径仍由复检后清理统一删除。
 - 用户主动重启是独立命令 `--reboot`：先完成与预检相同的架构/身份/版本校验，
   再获取设备锁并下发唯一一次 `sudo reboot`，不重试、不自动再来一次；不解析
   升级包（本命令不安装任何内容）。实现见 `application/reboot_command.py`。
-
-## 10. 与 xarm_new_product_tool 的关系（v1.1 新增）
-
-本项目**不复用旧项目的运行框架**，只移植经过生产验证的设备端操作逻辑。逐模块映射、行号与必修缺陷见 `docs/REUSE_MAP.md`。
-
-| 层 | 新项目 | 旧项目来源 | 方式 |
-|---|---|---|---|
-| Infrastructure | `ssh/transport.py` | `common/transport/ssh.py` `SSHTransport` | 直接改造（剥离 `GLOBAL`、硬编码密码、`known_hosts` 删除、无超时） |
-| Infrastructure | `ssh/command.py` | `ssh.py::exec_command`、`remote_cmd.py::_exec_cmds` | 重写为同步 `run(cmd, timeout_s, sudo)` |
-| Infrastructure | `serial/crc16.py` | `handlers/fittings/common_modules/crc16.py:63` | 直接复用 |
-| Devices | `sdk/adapter.py` | `robot_test_cmd.py:361,391,432`、`gl.py:51` | 重写（每台设备独立实例） |
-| Devices | `xarm_controller/identity.py` | `robot_test_cmd.py:275-278,440-448` | 直接改造 |
-| Devices | `xarm_controller/version_reader.py` | `robot_test_cmd.py::get_board_version` | 直接改造 |
-| Upgrades | `firmware/` | `firmware.py:66-153, 262-363` | 直接改造 |
-| Upgrades | `studio/` | `remote_cmd.py:38-113, 358-520` | 直接改造 + 修回滚 bug |
-| Upgrades | `drivers/` | `firmware.py:690-699, 943-1183`、`robot_test_cmd.py:511-745` | 重写（去掉自动重试与"取最高版本"） |
-| Domain | `version.py` | `studio.py:342-352` | 重写（不用 `distutils`） |
-| Application / CLI / API | 全部 | — | 新写 |
-
-硬约束：
-
-1. **不引入 tornado / `gen.coroutine` / `yield`**。旧项目 20 处 `yield transport.upload(...)` 在 Tornado 6 下本身就是 bug，新项目全同步。
-2. **不引入 `GLOBAL` 单例**。配置、日志、设备会话全部显式传参。
-3. **不复制任何凭据**。旧 `ssh.py:121` 的硬编码密码不得进入代码、文档、日志。
-4. **Python 3.10+**。旧项目的 `collections.Iterable`、`distutils.StrictVersion`、`json.loads(encoding=)` 兼容问题不移植。
-5. **脚本经 SFTP 上传**后执行，不用 `echo '<脚本>' > file`。
-6. **初版只实现 ARM（DG1000 / aarch64）路径**；x86（`x86_tool.tar.gz`、`/etc/local.d/*.start` 改写、`upload_log_file`）作为扩展点保留接口，不实现。
