@@ -215,12 +215,7 @@ def logging_run(
     level: int = logging.INFO,
     console: bool = True,
 ) -> LoggingRun:
-    """为一次运行创建 handler 并返回可关闭的句柄。
-
-    与旧的全局 ``configure_logging`` 不同：本函数不删除已有 handler，也不
-    修改 ``propagate``。句柄关闭时只移除自己附加的 handler。日志目录初始化
-    失败仍抛 ``ResourceValidationError``。
-    """
+    """为一次运行创建 handler 并返回可关闭的句柄"""
     log_path = log_dir / LOG_FILENAME
     try:
         log_dir.mkdir(parents=True, exist_ok=True)

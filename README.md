@@ -135,6 +135,7 @@ python scripts/read_device_versions.py --ip 192.168.1.76 --json
 ## 文档索引
 
 - [架构设计](docs/ARCHITECTURE.md)
+- [架构蓝图（全项目讲解与开发指南）](docs/ARCHITECTURE_BLUEPRINT.md)
 - [项目结构与流程总图](docs/PROJECT_MAP.md)
 - [复用地图（旧项目 → 新项目）](docs/REUSE_MAP.md)
 - [开发规范](docs/DEVELOPMENT.md)

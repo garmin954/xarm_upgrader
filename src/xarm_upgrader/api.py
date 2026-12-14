@@ -43,15 +43,7 @@ def run_upgrade(
     factory: DeviceFactory | None = None,
     reporter: ProgressReporter | None = None,
 ) -> BatchResult:
-    """串行执行升级批次。
-
-    - ``ips`` 优先于 ``ip_file``；两者都为空时使用配置里的默认 IP 文件。
-    - 目标解析与本地包预检都在连接设备之前完成。
-    - ``cancellation`` 是只读取消视图，只在应用层安全边界生效，
-      不会中断正在进行的远端烧写。
-    - ``factory`` 仅供测试台替换会话；`
-    - `reporter`` 用于接管进度输出。
-    """
+    """串行执行升级批次"""
     app_config = config or load_config(config_path, project_root=project_root)
     targets = _resolve_targets(app_config, ips, ip_file)
     request = BatchRequest(ips=targets, config=app_config)

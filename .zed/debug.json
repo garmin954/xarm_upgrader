@@ -1,0 +1,73 @@
+[
+  {
+    "label": "预检：python upgrade.py --check",
+    "adapter": "Debugpy",
+    "request": "launch",
+    "program": "$ZED_WORKTREE_ROOT/upgrade.py",
+    "args": ["--check"],
+    "cwd": "$ZED_WORKTREE_ROOT",
+    "python": "C:/Python313/python.exe",
+    "env": {
+      "PYTHONUTF8": "1"
+    }
+  },
+  {
+    "label": "升级：python upgrade.py --ip 192.168.1.76",
+    "adapter": "Debugpy",
+    "request": "launch",
+    "program": "$ZED_WORKTREE_ROOT/upgrade.py",
+    "args": ["--ip", "192.168.1.76"],
+    "cwd": "$ZED_WORKTREE_ROOT",
+    "python": "C:/Python313/python.exe",
+    "env": {
+      "PYTHONUTF8": "1"
+    }
+  },
+  {
+    "label": "主动重启：python upgrade.py --ip 192.168.1.76 --reboot",
+    "adapter": "Debugpy",
+    "request": "launch",
+    "program": "$ZED_WORKTREE_ROOT/upgrade.py",
+    "args": ["--ip", "192.168.1.76", "--reboot"],
+    "cwd": "$ZED_WORKTREE_ROOT",
+    "python": "C:/Python313/python.exe",
+    "env": {
+      "PYTHONUTF8": "1"
+    }
+  },
+  {
+    "label": "当前文件",
+    "adapter": "Debugpy",
+    "request": "launch",
+    "program": "$ZED_FILE",
+    "cwd": "$ZED_WORKTREE_ROOT",
+    "python": "C:/Python313/python.exe",
+    "env": {
+      "PYTHONUTF8": "1"
+    }
+  },
+  {
+    "label": "pytest：当前测试文件",
+    "adapter": "Debugpy",
+    "request": "launch",
+    "module": "pytest",
+    "args": ["-q", "$ZED_FILE"],
+    "cwd": "$ZED_WORKTREE_ROOT",
+    "python": "C:/Python313/python.exe",
+    "env": {
+      "PYTHONUTF8": "1"
+    }
+  },
+  {
+    "label": "pytest：全部测试",
+    "adapter": "Debugpy",
+    "request": "launch",
+    "module": "pytest",
+    "args": ["-q"],
+    "cwd": "$ZED_WORKTREE_ROOT",
+    "python": "C:/Python313/python.exe",
+    "env": {
+      "PYTHONUTF8": "1"
+    }
+  }
+]

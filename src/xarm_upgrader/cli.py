@@ -1,4 +1,4 @@
-"""Command-line interface."""
+"""命令行入口：解析参数、打印结果、返回退出码。"""
 
 from __future__ import annotations
 
@@ -33,7 +33,7 @@ from xarm_upgrader.utils.paths import resolve_input_path
 
 
 def build_parser() -> argparse.ArgumentParser:
-    """Create the CLI parser without performing any I/O."""
+    """构建参数解析器，不做任何 I/O。"""
     parser = argparse.ArgumentParser(
         prog="xarm-upgrader",
         description=("Serial, auditable batch upgrader for xArm controllers and driver boards."),
@@ -77,23 +77,16 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """Run the CLI and return a documented exit code."""
+    """执行 CLI，返回文档约定的退出码。"""
     parser = build_parser()
     args = parser.parse_args(argv)
     try:
-        # 机型例外与预检 CO0 只能通过配置文件显式开启，不提供 CLI 临时开关：
-        # 安全例外必须落在可审计的配置里，而不是一次性的命令行参数。
         config = load_config(args.config)
         if args.reboot:
             return _run_reboot(config, args.ip, args.ip_file)
         if args.check:
             return _run_check(config, args.ip, args.ip_file)
-        # handler 的生命周期与本次运行绑定；退出 with 时关闭并移除，
-        # 不修改全局 logger 的 propagate，也不替换其它 handler。
         with logging_run(config.common.log_dir) as run:
-            # Ctrl+C 立即向 stderr 打印等待提示，并同步追加到日志文件；
-            # 但仍只设置取消标志。真正的停止发生在应用层定义的安全边界
-            # （模块之间、重启之前）。烧写中的远端进程不会被客户端中断。
             cancellation = CancellationService(log=run.log_signal)
             with cancellation.install_sigint_handler() as token:
                 result = run_upgrade(
@@ -111,6 +104,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 
 def _run_check(config: AppConfig, ip: str | None, ip_file: str | None) -> int:
+    """本地预检：只校验配置与资源，不连接设备。"""
     preflight = PreflightService()
     report = preflight.validate_local_resources(config)
     warnings = list(report.warnings)
@@ -132,9 +126,9 @@ def _run_check(config: AppConfig, ip: str | None, ip_file: str | None) -> int:
 
 
 def _run_reboot(config: AppConfig, ip: str | None, ip_file: str | None) -> int:
-    """用户主动重启：只做设备校验与唯一一次 reboot，不执行升级。
+    """用户主动重启：只做设备校验和一次 reboot，不执行升级。
 
-    要求显式目标，避免只写了 ``--reboot`` 就重启默认 IP 文件里的全部设备。
+    必须显式给出目标，避免只写 ``--reboot`` 就重启默认 IP 文件里的全部设备。
     """
     if ip is None and ip_file is None:
         raise ConfigurationError(
@@ -197,6 +191,7 @@ def _check_targets(
     ip_file: str | None,
     warnings: list[str],
 ) -> str:
+    """解析目标来源，并把异常情况记入 warnings。"""
     if ip is not None:
         normalized = normalize_ip(ip)
         if ip_file is not None:
@@ -219,6 +214,7 @@ def _check_targets(
 
 
 def _print_warnings(warnings: list[str]) -> None:
+    """打印告警列表；为空时什么都不输出。"""
     if not warnings:
         return
     print("Warnings:")
