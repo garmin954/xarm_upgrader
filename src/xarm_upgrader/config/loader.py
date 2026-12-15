@@ -91,7 +91,7 @@ def load_config(
             f"configuration file is empty or unreadable: {config_path}",
             stage="configuration",
         )
-    return _build_config(parser, config_path=config_path, root=root)
+    return _build_config(parser, config_path=config_path, root=root, file_backed=True)
 
 
 def load_config_text(
@@ -118,7 +118,7 @@ def load_config_text(
             stage="configuration",
             cause=exc,
         ) from exc
-    return _build_config(parser, config_path=Path(source), root=root)
+    return _build_config(parser, config_path=Path(source), root=root, file_backed=False)
 
 
 def _build_config(
@@ -126,6 +126,7 @@ def _build_config(
     *,
     config_path: Path,
     root: Path,
+    file_backed: bool,
 ) -> AppConfig:
     if parser.defaults():
         raise ConfigurationError(
@@ -144,6 +145,7 @@ def _build_config(
         paths=paths,
         ssh=ssh,
         versions=versions,
+        file_backed=file_backed,
     )
 
 

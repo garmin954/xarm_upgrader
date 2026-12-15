@@ -11,6 +11,7 @@ from xarm_upgrader.domain.enums.device import ArmModel
 from xarm_upgrader.domain.enums.modules import UpgradeItemType
 from xarm_upgrader.domain.exceptions import ConfigurationError
 from xarm_upgrader.domain.models.version import Version
+from xarm_upgrader.domain.policies.ordering import UPGRADE_ORDER
 
 
 @dataclass(frozen=True, slots=True)
@@ -84,9 +85,19 @@ class AppConfig:
     paths: PathsConfig
     ssh: SshConfig
     versions: VersionsConfig
+    #: 配置是否来自真实文件；``load_config_text()`` 产生的内联配置不可持久化。
+    file_backed: bool = True
 
     def target_for(self, item: UpgradeItemType) -> Version:
         return self.versions.target_for(item)
+
+    def target_versions(self) -> dict[str, str]:
+        """按固定模块顺序返回 ``[Versions]`` 的模块名到目标版本映射。"""
+        return {
+            item.value: self.versions.targets[item].normalized
+            for item in UPGRADE_ORDER
+            if item in self.versions.targets
+        }
 
 
 def make_targets(targets: Mapping[UpgradeItemType, Version]) -> Mapping[UpgradeItemType, Version]:

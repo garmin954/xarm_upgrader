@@ -43,10 +43,7 @@ import tarfile
 import tempfile
 from pathlib import Path
 from typing import Any
-from unittest.mock import patch
 
-import xarm_upgrader.operations as operations_module
-from xarm_upgrader import XarmUpgrader
 from xarm_upgrader.application.preflight_service import PreflightService
 from xarm_upgrader.config.loader import load_config
 from xarm_upgrader.domain.enums.device import Architecture, ArmModel, ControllerModel
@@ -57,6 +54,7 @@ from xarm_upgrader.domain.exceptions import UpgradeError
 from xarm_upgrader.domain.models.device import DeviceInfo, DeviceVersions
 from xarm_upgrader.domain.models.version import Version
 from xarm_upgrader.exit_codes import ExitCode
+from xarm_upgrader.operations import build_xarm_upgrader
 from xarm_upgrader.probes.runner import error_details as _error
 from xarm_upgrader.upgrades.package_validation import PackageValidator
 
@@ -169,16 +167,15 @@ def local_validation(config: Any) -> dict[str, Any]:
 
 
 def run_upgrade_with_spy(config: Any, ip: str) -> dict[str, Any]:
-    """调用真实 ``XarmUpgrader.run()``，但用 SpyFactory 阻止任何连接。"""
+    """调用真实 ``XarmUpgrader.run()``，但通过组合点注入 SpyFactory 阻止连接。"""
     spy = SpyFactory()
     outcome: dict[str, Any] = {"raised": None, "open_calls": 0}
-    with patch.object(operations_module, "XArmControllerFactory", lambda **_: spy):
-        try:
-            XarmUpgrader([ip], config).run()
-        except UpgradeError as exc:
-            outcome["raised"] = _error(exc)
-        finally:
-            outcome["open_calls"] = len(spy.open_calls)
+    try:
+        build_xarm_upgrader([ip], config, factory=spy).run()
+    except UpgradeError as exc:
+        outcome["raised"] = _error(exc)
+    finally:
+        outcome["open_calls"] = len(spy.open_calls)
     return outcome
 
 

@@ -36,7 +36,6 @@ import sys
 from dataclasses import replace
 from pathlib import Path
 
-from xarm_upgrader import XarmUpgrader
 from xarm_upgrader.application.models import BatchRequest
 from xarm_upgrader.application.preflight_service import PreflightService
 from xarm_upgrader.config.loader import load_config_text
@@ -51,6 +50,7 @@ from xarm_upgrader.domain.models.version import Version
 from xarm_upgrader.domain.ports import DeviceSession
 from xarm_upgrader.exit_codes import ExitCode
 from xarm_upgrader.infrastructure.logging import logging_run
+from xarm_upgrader.operations import build_xarm_upgrader
 from xarm_upgrader.probes.runner import ForwardingSession
 
 #: 模块 -> 脚本内置恢复配置；修改目标版本或路径时直接改这里。
@@ -387,7 +387,7 @@ def main(argv: list[str] | None = None) -> int:
             return _run_dry_run(args.ip, config, factory)
 
         try:
-            batch = XarmUpgrader((args.ip,), config, factory=factory).run()
+            batch = build_xarm_upgrader((args.ip,), config, factory=factory).run()
         except UpgradeError as exc:
             print(f"error: [{exc.code.value}] {exc}", file=sys.stderr)
             return int(ExitCode.FAILURE)

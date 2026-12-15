@@ -28,10 +28,10 @@ Infrastructure (SSH, SDK, Serial, FS, Process, Logging)
 ```
 
 ### CLI Layer
-解析参数、打印结果、映射退出码；升级/重启/解锁统一通过 `XarmUpgrader` 执行。不得包含升级业务逻辑。
+`cli.py` 只解析参数、渲染结果、映射退出码；目标策略、日志生命周期、取消与具体操作调用集中在 `cli_runtime.py`，统一通过 `XarmUpgrader` 执行。不得包含升级业务逻辑。
 
 ### Public API
-`upgrader.py` 的 `XarmUpgrader` 是唯一公开 Python 入口，持有配置、目标 IP 与日志/进度设置，并直接构造升级、重启、解锁与版本读取命令；CLI 与 Python 接入共用 `XarmUpgrader`。`operations.py` 只保留诊断脚本与门面共享的 `build_batch_manager()` 生产组合根。
+`upgrader.py` 的 `XarmUpgrader` 是唯一公开 Python 入口，持有配置、目标 IP 与日志/进度设置，并直接构造升级、重启、解锁与版本读取命令；CLI 与 Python 接入共用 `XarmUpgrader`。`config/state.py` 的 `ConfigState` 统一管理配置快照与持久化，`config/targets.py` 的 `TargetPolicy`/`TargetSet` 统一目标规则，`infrastructure/logging/run_output.py` 的 `RunOutput` 统一输出生命周期。`operations.py` 保留诊断脚本与门面共享的 `build_batch_manager()` 与 `build_xarm_upgrader()` 组合点；设备工厂 seam 只在这些组合点注入，不进入 `XarmUpgrader` 公开构造接口。
 
 ### Application Layer
 编排批次、单设备升级、前置检查、重启、复检、取消和结果汇总。
@@ -66,8 +66,9 @@ xarm-batch-upgrader/
 ├── src/xarm_upgrader/
 │   ├── __init__.py
 │   ├── upgrader.py           # XarmUpgrader 唯一公开入口
-│   ├── operations.py         # build_batch_manager 生产组合根
-│   ├── cli.py
+│   ├── operations.py         # build_batch_manager / build_xarm_upgrader 组合点
+│   ├── cli.py                # 参数解析、结果渲染、退出码映射
+│   ├── cli_runtime.py        # CLI 入口策略：目标/日志/取消/操作调用
 │   ├── exit_codes.py
 │   ├── progress.py           # 跨层进度端口（不属于任何一层）
 │   ├── application/
@@ -79,6 +80,8 @@ xarm-batch-upgrader/
 │   │   ├── device_snapshot_reader.py
 │   │   ├── co0_version_window.py
 │   │   ├── current_versions_command.py
+│   │   ├── reboot_command.py
+│   │   ├── unlock_command.py
 │   │   ├── reboot_service.py
 │   │   ├── verification_service.py
 │   │   ├── result_service.py
@@ -112,8 +115,11 @@ xarm-batch-upgrader/
 │   ├── infrastructure/
 │   │   ├── ssh/
 │   │   ├── network/
-│   │   └── logging/
+│   │   └── logging/          # 上下文/脱敏/日志生命周期/run_output
 │   ├── config/
+│   │   ├── loader.py / models.py / ips.py / store.py
+│   │   ├── state.py          # ConfigState：配置快照与持久化 owner
+│   │   └── targets.py        # TargetPolicy / TargetSet：目标规则
 │   ├── probes/               # runner / report /（脚本共用）
 │   └── utils/
 └── tests/
@@ -196,9 +202,26 @@ UPGRADE_ORDER = (
   只维护一份。脚本保留自己的报告外壳、人类可读输出、退出码和探测流程；
   需要不同报告形状时用关键字参数表达，不再复制第二份投影。会话工厂统一
   使用 `application.ports.DeviceFactory`，不再各自声明 `SessionFactory`。
-- `operations.build_batch_manager()` 是唯一的生产组合根；诊断脚本复用同一份
-  装配，只替换 `factory`（例如包一层只读代理），不复制
-  `PreflightService` / `DeviceUpgradeRunner` 的组合。
+- `operations.build_batch_manager()` 是升级批次唯一的生产组合根；诊断脚本复用
+  同一份装配，只替换 `factory`（例如包一层只读代理），不复制
+  `PreflightService` / `DeviceUpgradeRunner` 的组合。主动重启、解锁与版本读取
+  由 `XarmUpgrader` 直接组合对应命令，不再经 `operations.py` 转发。
+- 设备工厂 seam 只在组合点暴露：生产调用使用无参 `XarmUpgrader` 构造器，诊断
+  脚本与测试通过 `operations.build_xarm_upgrader(..., factory=...)` 注入
+  替代适配器，不 patch 模块级名称，也不扩展公开 `XarmUpgrader` 构造接口。
+- 配置状态与持久化集中在 `config/state.py::ConfigState`：配置文件写入直接返回
+  写后校验过的 `AppConfig` 快照，不再由调用方二次加载；`load_config_text()`
+  产生的内联配置标记为不可持久化，文件读写方法明确拒绝。
+- 目标优先级、空参数回退、默认 IP 文件与 CLI 显式目标检查集中在
+  `config/targets.py::TargetPolicy` / `TargetSet`；`cli.py` 与 `XarmUpgrader`
+  不再各自维护一套规则。
+- 输出生命周期统一由 `infrastructure/logging/run_output.py::RunOutput` 管理，
+  隐藏 `logging.Logger`、`ProgressReporter`、日志目录与 `None` 适配；
+  `cli_runtime.py` 与 `XarmUpgrader` 共用同一个 owner，避免重复打开
+  `logging_run()`。
+- CLI 的共享入口策略（目标解析、输出生命周期、SIGINT 取消、`XarmUpgrader`
+  调用）集中在 `cli_runtime.py`；`cli.py` 只保留参数解析、结果渲染和退出码映射，
+  `--check` 也只走同一份目标策略与本地预检。
 - Infrastructure 实现接口，不决定业务升级顺序。
 - 进度日志通过包根 `progress.py` 的 `ProgressReporter` 端口注入：
   Application / Device / Upgrade 层只调用 `for_device(ip, module)`，不直接
@@ -214,12 +237,13 @@ UPGRADE_ORDER = (
   安装器只暴露 `install()` 与复检后的 `after_verification()` 两个事务边界，
   `StudioUpgrader` 只负责转交。安装脚本与关键文件清单的一致性由单元测试
   固定。
-- 日志 handler 的生命周期由 `logging_run()` 返回的 `LoggingRun` 句柄持有：
-  只附加/移除本次运行的 handler，不替换其它 handler，也不修改
-  `propagate`。CLI 把句柄的 reporter 传给 `XarmUpgrader(log=...)`；库调用方
-  也可通过 `reporter=` / `log=` 注入自己的实现。Ctrl+C 的即时提示走
-  `LoggingRun.log_signal()`：直接追加日志文件、不获取 logging 锁；批次
-  结束由 `BatchManager` 记录 `batch.cancelled` 作为最终终止审计。
+- 日志 handler 的生命周期由 `RunOutput` 持有：只有日志目录模式会打开
+  `logging_run()` 并只附加/移除本次运行的 handler，不替换其它 handler，
+  也不修改 `propagate`。`cli_runtime.py` 打开一次输出生命周期并把 reporter
+  传给 `XarmUpgrader(log=...)`；库调用方可通过 `log=` 传入
+  `logging.Logger`、`ProgressReporter` 或日志目录，由 `RunOutput` 统一适配。
+  Ctrl+C 的即时提示走 `OutputSession.log_signal()`：直接追加日志文件、不获取
+  logging 锁；批次结束由 `BatchManager` 记录 `batch.cancelled` 作为最终终止审计。
 - CLI/API 不得绕过 `UpgradeOrchestrator` 直接调用某个升级器。
 
 ## 7. 设备端锁与互斥

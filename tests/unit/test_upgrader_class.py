@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 import logging
 from pathlib import Path
 from typing import Any
@@ -11,6 +12,7 @@ import pytest
 from tests.support import BASE_CONFIG, FIRMWARE_PACKAGE, write_firmware_package
 from xarm_upgrader import XarmUpgrader
 from xarm_upgrader.application.cancellation_service import CancellationToken
+from xarm_upgrader.config.loader import load_config_text
 from xarm_upgrader.config.models import AppConfig
 from xarm_upgrader.domain.enums.device import Architecture, ArmModel, ControllerModel
 from xarm_upgrader.domain.enums.errors import ErrorCode
@@ -31,6 +33,7 @@ from xarm_upgrader.domain.models.lock import LockEvaluation, LockRecord, LockSta
 from xarm_upgrader.domain.models.results import BatchResult
 from xarm_upgrader.domain.models.version import Version
 from xarm_upgrader.infrastructure.logging import get_logger
+from xarm_upgrader.operations import build_xarm_upgrader
 
 
 class RecordingReporter:
@@ -300,7 +303,7 @@ def test_run_uses_stored_targets_overrides_and_cancellation(
 ) -> None:
     del resource_tree
     factory = BlockingFactory()
-    upgrader = XarmUpgrader(["192.168.1.76"], app_config, factory=factory)
+    upgrader = build_xarm_upgrader(["192.168.1.76"], app_config, factory=factory)
 
     result = upgrader.run()
 
@@ -318,7 +321,7 @@ def test_run_uses_stored_targets_overrides_and_cancellation(
 
 def test_reboot_target_selection(app_config: AppConfig) -> None:
     factory = FakeFactory()
-    upgrader = XarmUpgrader(
+    upgrader = build_xarm_upgrader(
         ["192.168.1.76", "192.168.1.77"],
         app_config,
         factory=factory,
@@ -359,7 +362,7 @@ def test_unlock_target_selection_and_confirm(app_config: AppConfig) -> None:
         task_id="old-task",
     )
     factory = FakeFactory(lock_state=LockState.STALE, lock_record=record)
-    upgrader = XarmUpgrader(
+    upgrader = build_xarm_upgrader(
         ["192.168.1.76", "192.168.1.77"],
         app_config,
         factory=factory,
@@ -381,7 +384,7 @@ def test_unlock_target_selection_and_confirm(app_config: AppConfig) -> None:
 
 def test_get_current_versions_target_selection(app_config: AppConfig) -> None:
     factory = FakeFactory()
-    upgrader = XarmUpgrader(
+    upgrader = build_xarm_upgrader(
         ["192.168.1.76", "192.168.1.77"],
         app_config,
         factory=factory,
@@ -403,7 +406,7 @@ def test_get_current_versions_requires_opt_in_for_temporary_enable(
 ) -> None:
     error = DeviceReadError("versions unavailable", stage="versions")
     factory = FakeFactory(read_outcomes=[error])
-    upgrader = XarmUpgrader(["192.168.1.76"], app_config, factory=factory)
+    upgrader = build_xarm_upgrader(["192.168.1.76"], app_config, factory=factory)
 
     result = upgrader.get_current_versions()
 
@@ -419,7 +422,7 @@ def test_get_current_versions_forwards_temporary_enable_flag(
     error = DeviceReadError("versions unavailable", stage="versions")
     success = VersionReadResult(versions=_versions())
     factory = FakeFactory(read_outcomes=[error, success])
-    upgrader = XarmUpgrader(["192.168.1.76"], app_config, factory=factory)
+    upgrader = build_xarm_upgrader(["192.168.1.76"], app_config, factory=factory)
 
     result = upgrader.get_current_versions(allow_temporary_enable=True)
 
@@ -435,7 +438,7 @@ def test_custom_reporter_is_passed_through(
 ) -> None:
     del resource_tree
     reporter = RecordingReporter()
-    upgrader = XarmUpgrader(
+    upgrader = build_xarm_upgrader(
         ["192.168.1.76"],
         app_config,
         log=reporter,
@@ -465,7 +468,7 @@ def test_host_logger_receives_progress(
     previous_level = host_logger.level
     host_logger.setLevel(logging.INFO)
     try:
-        upgrader = XarmUpgrader(
+        upgrader = build_xarm_upgrader(
             ["192.168.1.76"],
             app_config,
             log=host_logger,
@@ -488,7 +491,7 @@ def test_log_directory_creates_upgrade_log_and_restores_handlers(
     logger = get_logger()
     before = tuple(logger.handlers)
     log_dir = tmp_path / "logs"
-    upgrader = XarmUpgrader(
+    upgrader = build_xarm_upgrader(
         ["192.168.1.76"],
         app_config,
         log_dir,
@@ -512,7 +515,7 @@ def test_none_log_uses_package_logger(
     logger.addHandler(handler)
     logger.setLevel(logging.INFO)
     try:
-        XarmUpgrader(
+        build_xarm_upgrader(
             ["192.168.1.76"],
             app_config,
             factory=BlockingFactory(),
@@ -556,6 +559,17 @@ def test_config_methods_use_stored_ini_and_reload_config(
     assert upgrader.get_config_items()["common"]["flash_retry"] == "0"
 
 
+def test_inline_config_rejects_config_item_persistence(tmp_path: Path) -> None:
+    config = load_config_text(BASE_CONFIG, source=tmp_path / "script.py", project_root=tmp_path)
+    upgrader = XarmUpgrader(config=config)
+
+    assert upgrader.get_target_versions()["firmware"] == "2.8.2"
+    with pytest.raises(ConfigurationError, match="inline configuration"):
+        upgrader.get_config_items()
+    with pytest.raises(ConfigurationError, match="inline configuration"):
+        upgrader.set_config_item("common", "retry", "2")
+
+
 def test_default_config_path_is_upgrade_config_ini(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -573,6 +587,12 @@ def test_invalid_config_path_or_type_raises(tmp_path: Path) -> None:
         XarmUpgrader(config=tmp_path / "missing.ini")
     with pytest.raises(ConfigurationError):
         XarmUpgrader(config=object())  # type: ignore[arg-type]
+
+
+def test_public_constructor_has_no_device_factory_seam(app_config: AppConfig) -> None:
+    assert "factory" not in inspect.signature(XarmUpgrader).parameters
+    with pytest.raises(TypeError):
+        XarmUpgrader(config=app_config, factory=object())  # type: ignore[call-arg]
 
 
 def test_invalid_log_type_raises(app_config: AppConfig) -> None:

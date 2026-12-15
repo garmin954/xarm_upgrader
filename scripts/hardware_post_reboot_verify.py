@@ -61,7 +61,6 @@ from functools import partial
 from pathlib import Path
 from typing import Any, Protocol
 
-from xarm_upgrader import XarmUpgrader
 from xarm_upgrader.application.cancellation_service import CancellationService
 from xarm_upgrader.application.models import BatchRequest
 from xarm_upgrader.application.ports import DeviceFactory
@@ -83,6 +82,7 @@ from xarm_upgrader.domain.models.upgrade import UpgradePlan
 from xarm_upgrader.domain.ports import DeviceSession
 from xarm_upgrader.exit_codes import ExitCode, exit_code_for_batch, exit_code_for_error
 from xarm_upgrader.infrastructure.logging import logging_run
+from xarm_upgrader.operations import build_xarm_upgrader
 from xarm_upgrader.probes.report import (
     batch_summary,
     identity_dict,
@@ -647,7 +647,7 @@ def _default_runner(
     cancellation: CancellationCheck | None = None,
     factory: DeviceFactory | None = None,
 ) -> BatchResult:
-    return XarmUpgrader(ips, config, factory=factory).run(cancellation=cancellation)
+    return build_xarm_upgrader(ips, config, factory=factory).run(cancellation=cancellation)
 
 
 def _raise_co0(

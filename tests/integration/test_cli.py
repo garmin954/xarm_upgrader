@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from xarm_upgrader import __version__
 from xarm_upgrader.cli import main
 from xarm_upgrader.config.models import AppConfig
 from xarm_upgrader.upgrader import XarmUpgrader
@@ -22,7 +23,7 @@ def test_version_exits_zero(capsys: pytest.CaptureFixture[str]) -> None:
     with pytest.raises(SystemExit) as caught:
         main(["--version"])
     assert caught.value.code == 0
-    assert "0.1.0" in capsys.readouterr().out
+    assert __version__ in capsys.readouterr().out
 
 
 def test_check_passes_with_local_resources(

@@ -12,23 +12,16 @@ import re
 import tempfile
 from collections.abc import Mapping
 from contextlib import suppress
+from dataclasses import replace
 from pathlib import Path
 
 from xarm_upgrader.config.loader import DEFAULT_CONFIG_PATH, load_config, load_config_text
-from xarm_upgrader.domain.enums.modules import UpgradeItemType
+from xarm_upgrader.config.models import AppConfig
 from xarm_upgrader.domain.exceptions import ConfigurationError
 
 ConfigValue = str | int | float | bool | Path
 ConfigSections = dict[str, dict[str, str]]
 
-_TARGET_MODULE_ORDER = (
-    UpgradeItemType.FIRMWARE,
-    UpgradeItemType.STUDIO,
-    UpgradeItemType.SERVO,
-    UpgradeItemType.END_IO,
-    UpgradeItemType.SAFE,
-    UpgradeItemType.PWR,
-)
 _SECTION_LINE = re.compile(r"^\s*\[(?P<name>[^\]]+)\]\s*$")
 _KEY_LINE = re.compile(r"^(?P<indent>\s*)(?P<key>[^=:#]+?)(?P<sep>\s*[=:]\s*)(?P<value>.*)$")
 
@@ -50,11 +43,7 @@ def get_target_versions(
 ) -> dict[str, str]:
     """返回配置 ``[Versions]`` 中按模块名索引的待升级版本。"""
     config = load_config(config_path, project_root=project_root)
-    return {
-        item.value: config.versions.targets[item].normalized
-        for item in _TARGET_MODULE_ORDER
-        if item in config.versions.targets
-    }
+    return config.target_versions()
 
 
 def set_config_item(
@@ -80,6 +69,21 @@ def set_config_items(
     project_root: str | Path | None = None,
 ) -> ConfigSections:
     """事务式修改多个配置项：全部校验通过后才写回原文件。"""
+    sections, _config = apply_config_updates(
+        updates,
+        config_path=config_path,
+        project_root=project_root,
+    )
+    return sections
+
+
+def apply_config_updates(
+    updates: Mapping[str, Mapping[str, ConfigValue]],
+    *,
+    config_path: str | Path = DEFAULT_CONFIG_PATH,
+    project_root: str | Path | None = None,
+) -> tuple[ConfigSections, AppConfig]:
+    """事务式写回配置，并返回写后配置项与对应的已校验快照。"""
     config = load_config(config_path, project_root=project_root)
     normalized = _normalize_updates(updates)
     path = config.config_path
@@ -103,9 +107,10 @@ def set_config_items(
 
     updated = _apply_updates(text, normalized)
     # 校验整个修改后的文件；失败时异常向上抛出，原文件尚未改动。
-    load_config_text(updated, source=path, project_root=config.root)
+    validated = load_config_text(updated, source=path, project_root=config.root)
+    snapshot = replace(validated, file_backed=True)
     _atomic_write(path, updated, bom=has_bom)
-    return _read_sections(path)
+    return _read_sections(path), snapshot
 
 
 def _read_sections(path: Path) -> ConfigSections:
@@ -290,6 +295,7 @@ def _atomic_write(path: Path, text: str, *, bom: bool) -> None:
 __all__ = [
     "ConfigSections",
     "ConfigValue",
+    "apply_config_updates",
     "get_config_items",
     "get_target_versions",
     "set_config_item",

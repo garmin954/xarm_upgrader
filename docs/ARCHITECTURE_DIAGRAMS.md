@@ -59,9 +59,11 @@ flowchart TB
 flowchart TB
     subgraph ENTRY["入口层"]
         CLI["cli.py<br/>参数 / 打印 / 退出码"]
+        CR["cli_runtime.py<br/>入口策略 / 目标 / 日志 / 取消"]
         UP["upgrader.py<br/>XarmUpgrader 唯一公开入口"]
-        OPS["operations.py<br/>build_batch_manager 组合根"]
-        CLI --> UP
+        OPS["operations.py<br/>build_batch_manager / build_xarm_upgrader 组合点"]
+        CLI --> CR
+        CR --> UP
         UP --> OPS
     end
 
@@ -100,15 +102,17 @@ flowchart TB
     subgraph INFRA["Infrastructure"]
         SSH["ssh/<br/>命令 / 上传 / 超时"]
         NET["network/reconnect.py"]
-        LOG["logging/<br/>上下文 / 脱敏"]
+        LOG["logging/<br/>上下文 / 脱敏 / run_output"]
     end
 
     PROG["progress.py<br/>跨层进度端口"]
 
-    CLI --> API
-    API --> BM
-    API --> REG
-    API --> FAC
+    OPS --> BM
+    OPS --> REG
+    OPS --> FAC
+    CR --> PF
+    CR --> LOG
+    UP --> LOG
     BM --> OR
     BM --> RES
     OR --> PF
@@ -143,8 +147,10 @@ flowchart TB
   计划装配”三段；CLI/API/诊断脚本只依赖这两个方法。
 - 四个驱动升级器共享一个 `ControllerFlashTool` 实例；板号与 BIN 名称只在
   `BOARD_SPECS` 维护。
-- 所有层只通过 `progress.py` 的端口输出进度，不直接导入
-  `infrastructure.logging`。
+- Application / Device / Upgrade 层只通过 `progress.py` 的端口输出进度；
+  入口层通过 `RunOutput` 统一适配日志目录、`Logger`、`ProgressReporter` 与默认输出。
+- `cli.py` 只做参数解析、结果渲染和退出码映射；目标策略、日志生命周期、
+  SIGINT 取消与操作调用集中在 `cli_runtime.py`。
 
 ## 3. 依赖规则
 
@@ -152,7 +158,7 @@ flowchart TB
 
 ```mermaid
 flowchart LR
-    ENTRY["cli.py / upgrader.py"] --> OPS["operations.py"]
+    ENTRY["cli.py / cli_runtime.py / upgrader.py"] --> OPS["operations.py"]
     OPS --> APP["application/"]
     OPS --> CFG["config/"]
     OPS --> DEV["devices/"]
@@ -188,7 +194,7 @@ flowchart LR
 
 | 导入方 \ 被导入 | domain | config | application | devices | upgrades | infrastructure | progress |
 |---|---|---|---|---|---|---|---|
-| `cli.py` / `upgrader.py` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅（logging） | ✅ |
+| `cli.py` / `cli_runtime.py` / `upgrader.py` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅（logging / run_output） | ✅ |
 | `operations.py` | ✅ | ✅ | ✅ | ✅（组合根） | ✅（registry） | ✅（logging） | ✅ |
 | `application/` | ✅ | ✅ | — | ❌ | ✅（validation / base） | ❌ | ✅ |
 | `devices/` | ✅ | ❌ | ❌ | — | ❌ | ✅ | ✅ |
@@ -218,12 +224,14 @@ flowchart LR
 
 ## 4. 组合根装配
 
-生产装配只有一个入口：`operations.build_batch_manager()`。所有协作者显式传参，
+批次装配共享同一个生产入口：`operations.build_batch_manager()`；主动重启、解锁与
+版本读取由 `XarmUpgrader` 直接组合对应命令；需要注入替代设备适配器时统一通过
+`operations.build_xarm_upgrader()`。所有协作者显式传参，
 没有全局单例，也没有隐藏的模块级状态。
 
 ```mermaid
 flowchart TD
-    API["operations.build_batch_manager(factory, reporter)"]
+    OPS["operations.build_batch_manager(factory, reporter)"]
 
     REP["LoggingProgressReporter<br/>（或调用方注入的 reporter）"]
     RES["ResultService"]
@@ -245,15 +253,15 @@ flowchart TD
     BM["BatchManager"]
     FAC["XArmControllerFactory<br/>（或测试注入的 factory）"]
 
-    API --> REP
-    API --> RES
-    API --> PRE
-    API --> RUN
-    API --> RB
-    API --> VER
-    API --> OR
-    API --> BM
-    API --> FAC
+    OPS --> REP
+    OPS --> RES
+    OPS --> PRE
+    OPS --> RUN
+    OPS --> RB
+    OPS --> VER
+    OPS --> OR
+    OPS --> BM
+    OPS --> FAC
 
     PRE --> PV
     PRE --> DSR
@@ -276,13 +284,20 @@ flowchart TD
 
 约束：
 
-- 主动重启由 `XarmUpgrader.reboot()` 独立组合：
-  `RebootCommand` + `DeviceSnapshotReader` + `RebootService` +
-  `XArmControllerFactory`；不与升级批次共用 `BatchManager`。
+- 主动重启、解锁与版本读取分别由 `XarmUpgrader.reboot()`、
+  `unlock()`、`get_current_versions()` 组合对应命令：
+  `RebootCommand` / `UnlockCommand` / `CurrentVersionsCommand` +
+  `DeviceSnapshotReader` + `RebootService` / `XArmControllerFactory`；
+  不与升级批次共用 `BatchManager`。
 - 诊断脚本复用同一份装配，只替换 `factory`（例如包一层只读代理），
   不复制 `PreflightService` / `DeviceUpgradeRunner` 的组合。
 - `reporter` 由组合根选择一个落点后贯穿全部协作者；测试注入收集器或
   `NULL_PROGRESS_REPORTER`。
+- `XarmUpgrader` 与 `cli_runtime.py` 通过 `RunOutput` 共用同一套输出适配与
+  handler 生命周期；`ConfigState` 管理配置快照与持久化，`TargetPolicy` /
+  `TargetSet` 管理目标优先级与 held targets。
+- 设备工厂 seam 只在 `operations.py` 组合点注入：`operations.build_xarm_upgrader()`
+  供诊断脚本与测试替换适配器，公开 `XarmUpgrader` 构造器不暴露 `factory`。
 - `RebootService` / `VerificationService` 不知道彼此存在，重启与复检的
   先后顺序只由 `UpgradeOrchestrator` 决定。
 
@@ -390,8 +405,9 @@ flowchart LR
 ```text
 src/xarm_upgrader/
 ├── upgrader.py             # XarmUpgrader 唯一公开入口
-├── operations.py           # build_batch_manager 生产组合根
+├── operations.py           # build_batch_manager / build_xarm_upgrader 组合点
 ├── cli.py                  # 参数、打印、退出码
+├── cli_runtime.py          # CLI 入口策略：目标 / 输出生命周期 / 取消 / 调用
 ├── progress.py             # 跨层进度端口（不属于任何一层）
 ├── exit_codes.py
 ├── application/            # 编排：批次、单设备、预检、执行、重启、复检、结果
@@ -402,12 +418,16 @@ src/xarm_upgrader/
 │   ├── plan_assembler.py
 │   ├── co0_version_window.py
 │   ├── device_upgrade_runner.py
+│   ├── reboot_command.py
 │   ├── reboot_service.py
+│   ├── unlock_command.py
+│   ├── current_versions_command.py
 │   ├── verification_service.py
 │   ├── result_service.py
 │   ├── failure_policy.py
 │   ├── report_projection.py
 │   ├── cancellation_service.py
+│   ├── lock_release.py
 │   ├── models.py
 │   └── ports.py            # 仅 DeviceFactory（依赖 AppConfig）
 ├── domain/                 # 模型、枚举、策略、异常、端口；不依赖第三方 I/O
@@ -435,9 +455,9 @@ src/xarm_upgrader/
 ├── infrastructure/
 │   ├── ssh/                # transport / command / credentials / output
 │   ├── network/reconnect.py
-│   ├── logging/            # context / redaction
+│   ├── logging/            # context / redaction / run_output
 │   └── serial/crc16.py     # 当前未接线的扩展点
-├── config/                 # loader / models / ips
+├── config/                 # loader / models / ips / store / state / targets
 ├── probes/                 # runner.py / report.py（诊断脚本共用）
 └── utils/paths.py
 ```
@@ -452,8 +472,12 @@ src/xarm_upgrader/
 | 调整模块顺序 | `domain/policies/ordering.py::UPGRADE_ORDER` |
 | 调整失败 → 设备状态 | `application/failure_policy.py` |
 | 调整进度日志文本 | `progress.py::TextProgressRenderer` |
-| 新增诊断脚本 | 复用 `probes/runner.py`、`probes/report.py`、`operations.build_batch_manager()` |
+| 新增诊断脚本 | 复用 `probes/runner.py`、`probes/report.py`、`operations.build_batch_manager()`；需要替换设备适配器时用 `operations.build_xarm_upgrader(..., factory=...)` |
 | 新增 CLI 参数 | `cli.py`；业务参数进入 `BatchRequest` / `AppConfig` |
+| 调整目标优先级或默认 IP 文件策略 | `config/targets.py::TargetPolicy` / `TargetSet` |
+| 调整日志输出适配或 handler 生命周期 | `infrastructure/logging/run_output.py::RunOutput` |
+| 调整配置读写/快照刷新 | `config/state.py::ConfigState` + `config/store.py` |
+| 新增 CLI 模式或入口策略 | `cli_runtime.py`；`cli.py` 只加参数解析与渲染 |
 | 新增设备型号 | `devices/xarm_controller/` + `domain/policies/identity.py`；未经硬件验证不得标记为正式支持 |
 
 判断标准：如果一个需求需要同时修改五个以上互不相关的文件，先检查是不是

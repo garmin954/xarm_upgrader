@@ -106,7 +106,6 @@ XarmUpgrader(
     ip_file: str | Path | None = None,
     *,
     project_root: str | Path | None = None,
-    factory: DeviceFactory | None = None,
 )
 ```
 
@@ -115,11 +114,12 @@ XarmUpgrader(
 | 参数 | 说明 |
 | --- | --- |
 | `ips` | 初始目标 IP，支持单个 IP 字符串或 IP 序列；规范化为 IPv4 并去重，保留顺序。 |
-| `config` | 已加载的 `AppConfig`、配置文件路径，或 `None`（默认加载 `upgrade_config.ini`）。配置在构造时完成校验；非法或缺失配置抛出 `ConfigurationError`。 |
+| `config` | 已加载的 `AppConfig`、配置文件路径，或 `None`（默认加载 `upgrade_config.ini`）。配置在构造时完成校验；非法或缺失配置抛出 `ConfigurationError`。来自 `load_config_text()` 的内联 `AppConfig` 可用于升级和版本查询，但没有持久化文件，配置项读写方法会抛出 `ConfigurationError`。 |
 | `log` | 自动兼容多种类型：`logging.Logger` 会转换为 `LoggingProgressReporter`；实现了 `ProgressReporter` 协议的对象直接使用；`str`/`Path` 视为日志目录，每次设备操作通过 `logging_run()` 写入 `upgrade.log`（相对路径相对于配置根目录解析，操作结束移除本次 handler）；`None` 使用包 logger `xarm_upgrader` 默认行为。 |
 | `ip_file` | 可选 IP 文件；仅当未提供有效显式 `ips` 时解析作为初始目标，相对路径相对于配置根目录解析。空行和 `#` 开头的行忽略，格式错误的行报配置错误。 |
 | `project_root` | 仅用于构造时加载配置的路径基准；未传 `config` 或传相对配置路径时生效。 |
-| `factory` | 设备会话工厂覆盖点，仅用于测试或受控扩展；生产接入应省略。 |
+
+公开构造接口不暴露设备工厂 seam；设备适配器只在内部组合点注入，测试、诊断脚本和正式接入不能通过公开 API 替换设备连接实现。
 
 目标规则：
 
@@ -622,14 +622,14 @@ else:
 ## 8. 目标与配置约定
 
 - 构造 `XarmUpgrader` 时，`config` 可为已加载的 `AppConfig`、配置文件路径或 `None`；配置会在构造阶段完成全部结构、键名、数值、路径和版本校验，非法值在任何设备 I/O 之前失败。
-- 构造时未传 `config` 会按 `project_root` 与默认 `upgrade_config.ini` 加载；后续操作全部使用对象持有的配置，配置更新方法成功后自动重新加载。
+- 构造时未传 `config` 会按 `project_root` 与默认 `upgrade_config.ini` 加载；后续操作全部使用对象持有的配置快照，配置更新方法成功写回后直接切换到写后校验的快照。
 - 目标优先级为显式 `ips` > `ip_file` > 空；`add_ip()` 只修改内存目标列表，不写回 `ip_file`，也不会隐式读取配置默认 IP 文件。
-- `get_target_versions()`、`get_config_items()`、`set_config_item()`、`set_config_items()` 读取或修改对象当前配置文件；写入前按完整配置重新校验并原子替换。
+- `get_target_versions()` 从当前配置快照派生；`get_config_items()`、`set_config_item()`、`set_config_items()` 读取或修改对象当前配置文件，写入前按完整配置重新校验并原子替换。通过 `load_config_text()` 加载的内联配置没有配置文件，上述文件读写方法抛出 `ConfigurationError`，但快照查询与升级仍可用。
 - `log=目录` 的相对日志目录相对于配置根目录解析；每次设备操作临时挂载 `upgrade.log` handler，操作结束移除，不覆盖宿主已有 handler。
 - 配置文件内的包目录、烧写工具目录、日志目录和 IP 文件路径相对于项目根目录解析，并受路径逃逸保护。
 - `common.items` 只控制模块启停，不能改变固定升级顺序：Firmware → Studio → Servo → End IO → Safe → PWR。
 - 版本策略、跨 major 阻断、驱动烧写前置条件及配置字段详见 [CONFIGURATION.md](CONFIGURATION.md) 和 [MODULES.md](MODULES.md)。
-- API 调用方不得通过替换工厂、直接调用升级器或修改内部状态绕过设备身份、架构、版本、包校验及设备锁。
+- 公开 API 不提供设备工厂覆盖参数；调用方不得绕过组合点、直接调用升级器或修改内部状态来绕过设备身份、架构、版本、包校验及设备锁。
 
 ## 9. 集成检查清单
 

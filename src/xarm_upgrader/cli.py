@@ -6,18 +6,14 @@ import argparse
 import sys
 import textwrap
 from collections.abc import Sequence
-from pathlib import Path
 
+from xarm_upgrader import cli_runtime
 from xarm_upgrader._version import __version__
-from xarm_upgrader.application.cancellation_service import CancellationService
-from xarm_upgrader.application.preflight_service import PreflightService
 from xarm_upgrader.application.reboot_command import RebootCommandResult
 from xarm_upgrader.application.unlock_command import UnlockCommandResult
-from xarm_upgrader.config.ips import normalize_ip, parse_ip_file
-from xarm_upgrader.config.loader import DEFAULT_CONFIG_PATH, load_config
-from xarm_upgrader.config.models import AppConfig
+from xarm_upgrader.config.loader import DEFAULT_CONFIG_PATH
 from xarm_upgrader.domain.enums.states import DeviceState, ModuleState
-from xarm_upgrader.domain.exceptions import ConfigurationError, UpgradeAbort
+from xarm_upgrader.domain.exceptions import UpgradeAbort
 from xarm_upgrader.domain.models.lock import LockRecord, LockState
 from xarm_upgrader.domain.models.results import (
     BatchResult,
@@ -30,9 +26,6 @@ from xarm_upgrader.exit_codes import (
     exit_code_for_batch,
     exit_code_for_error,
 )
-from xarm_upgrader.infrastructure.logging import logging_run
-from xarm_upgrader.upgrader import XarmUpgrader
-from xarm_upgrader.utils.paths import resolve_input_path
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -92,26 +85,22 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     try:
-        config = load_config(args.config)
         if args.unlock:
-            return _run_unlock(config, args.ip, args.ip_file)
+            unlock_result = cli_runtime.unlock(
+                args.config,
+                args.ip,
+                args.ip_file,
+                confirm=_confirm_stale_lock_removal,
+            )
+            _print_unlock_result(unlock_result)
+            return 0 if unlock_result.succeeded else 1
         if args.reboot:
-            return _run_reboot(config, args.ip, args.ip_file)
+            reboot_result = cli_runtime.reboot(args.config, args.ip, args.ip_file)
+            _print_reboot_result(reboot_result)
+            return 0 if reboot_result.succeeded else 1
         if args.check:
-            return _run_check(config, args.ip, args.ip_file)
-        with logging_run(config.common.log_dir) as run:
-            cancellation = CancellationService(log=run.log_signal)
-            with cancellation.install_sigint_handler() as token:
-                target_file: str | Path | None = args.ip_file
-                if args.ip is None and target_file is None:
-                    target_file = config.common.ip_file
-                upgrader = XarmUpgrader(
-                    ips=[args.ip] if args.ip else None,
-                    config=config,
-                    log=run.reporter,
-                    ip_file=target_file,
-                )
-                result = upgrader.run(cancellation=token)
+            return _print_check_result(cli_runtime.check(args.config, args.ip, args.ip_file))
+        result = cli_runtime.run_upgrade(args.config, args.ip, args.ip_file)
         _print_result(result)
         return int(exit_code_for_batch(result))
     except UpgradeAbort as exc:
@@ -119,80 +108,23 @@ def main(argv: Sequence[str] | None = None) -> int:
         return int(exit_code_for_error(exc))
 
 
-def _run_check(config: AppConfig, ip: str | None, ip_file: str | None) -> int:
+def _print_check_result(outcome: cli_runtime.CheckOutcome) -> int:
     """本地预检：只校验配置与资源，不连接设备。"""
-    preflight = PreflightService()
-    report = preflight.validate_local_resources(config)
-    warnings = list(report.warnings)
-    ip_status = _check_targets(config, ip, ip_file, warnings)
+    config = outcome.config
     print(f"Configuration: {config.config_path}")
     print("Enabled modules: " + ", ".join(item.value for item in config.common.enabled_items))
     for item in config.common.enabled_items:
         print(f"  {item.value} -> {config.versions.target_for(item).normalized}")
-    print(f"Targets: {ip_status}")
-    print(f"Local resources: OK ({len(report.checked)} paths checked)")
+    print(f"Targets: {outcome.target_status}")
+    print(f"Local resources: OK ({len(outcome.local_report.checked)} paths checked)")
     if config.common.preflight_co0:
         print(
             "Preflight CO0 assist: enabled "
             "(CO0 high before identity read, reopened, restored; no motion)"
         )
-    _print_warnings(warnings)
+    _print_warnings(list(outcome.warnings))
     print("No device connection was attempted.")
     return int(ExitCode.SUCCESS)
-
-
-def _run_reboot(config: AppConfig, ip: str | None, ip_file: str | None) -> int:
-    """主动重启：只做设备校验和一次 reboot，不执行升级。
-
-    必须显式给出目标，避免仅写 ``--reboot`` 就重启默认 IP 文件中的设备。
-    """
-    if ip is None and ip_file is None:
-        raise ConfigurationError(
-            "--reboot requires --ip or --ip-file; refusing to reboot the default "
-            "IP file implicitly",
-            stage="targets",
-        )
-    with logging_run(config.common.log_dir) as run:
-        cancellation = CancellationService(log=run.log_signal)
-        with cancellation.install_sigint_handler() as token:
-            upgrader = XarmUpgrader(
-                ips=[ip] if ip is not None else None,
-                config=config,
-                log=run.reporter,
-                ip_file=ip_file,
-            )
-            result = upgrader.reboot(cancellation=token)
-    _print_reboot_result(result)
-    return 0 if result.succeeded else 1
-
-
-def _run_unlock(
-    config: AppConfig,
-    ip: str | None,
-    ip_file: str | None,
-) -> int:
-    """设备锁检查/删除：必须显式给出目标，删除前交互输入 ``remove`` 确认。"""
-    if ip is None and ip_file is None:
-        raise ConfigurationError(
-            "--unlock requires --ip or --ip-file; refusing to inspect or remove "
-            "locks on the default IP file implicitly",
-            stage="targets",
-        )
-    with logging_run(config.common.log_dir) as run:
-        cancellation = CancellationService(log=run.log_signal)
-        with cancellation.install_sigint_handler() as token:
-            upgrader = XarmUpgrader(
-                ips=[ip] if ip is not None else None,
-                config=config,
-                log=run.reporter,
-                ip_file=ip_file,
-            )
-            result = upgrader.unlock(
-                confirm=_confirm_stale_lock_removal,
-                cancellation=token,
-            )
-    _print_unlock_result(result)
-    return 0 if result.succeeded else 1
 
 
 def _confirm_stale_lock_removal(record: LockRecord) -> bool:
@@ -281,34 +213,6 @@ def _print_reboot_result(result: RebootCommandResult) -> None:
         print("\nWarnings:")
         for warning in result.warnings:
             print(f"  - {warning}")
-
-
-def _check_targets(
-    config: AppConfig,
-    ip: str | None,
-    ip_file: str | None,
-    warnings: list[str],
-) -> str:
-    """解析目标来源，并把异常情况记入 warnings。"""
-    if ip is not None:
-        normalized = normalize_ip(ip)
-        if ip_file is not None:
-            warnings.append("--ip was provided; --ip-file is ignored")
-        return f"{normalized} (from --ip)"
-    if ip_file is not None:
-        path = resolve_input_path(config.root, ip_file)
-        ips = parse_ip_file(path)
-        if not ips:
-            warnings.append(f"IP file contains no active addresses: {path}")
-        return f"{len(ips)} address(es) from {path}"
-    path = config.common.ip_file
-    if not path.exists():
-        warnings.append(f"default IP file does not exist: {path}")
-        return f"not checked (missing {path})"
-    ips = parse_ip_file(path)
-    if not ips:
-        warnings.append(f"default IP file contains no active addresses: {path}")
-    return f"{len(ips)} address(es) from {path}"
 
 
 def _print_warnings(warnings: list[str]) -> None:

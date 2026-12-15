@@ -128,8 +128,9 @@ flowchart LR
 
     ROOT --> ENTRY["入口"]
     ENTRY --> E1["cli.py<br/>参数 / 打印 / 退出码"]
+    ENTRY --> E6["cli_runtime.py<br/>目标 / 日志生命周期 / 取消 / 调度"]
     ENTRY --> E4["upgrader.py<br/>XarmUpgrader 唯一公开入口"]
-    ENTRY --> E5["operations.py<br/>build_batch_manager 组合根"]
+    ENTRY --> E5["operations.py<br/>build_batch_manager / build_xarm_upgrader 组合点"]
     ENTRY --> E3["exit_codes.py"]
 
     ROOT --> PROG["progress.py<br/>跨层进度端口"]
@@ -167,13 +168,13 @@ flowchart LR
     INF --> I1["ssh/"]
     INF --> I2["serial/<br/>crc16.py（未接线）"]
     INF --> I4["network/"]
-    INF --> I5["logging/"]
+    INF --> I5["logging/<br/>上下文 / 脱敏 / run_output"]
 
     ROOT --> PROBES["probes/"]
     PROBES --> P1["runner.py<br/>Step / run_step / boot_id"]
     PROBES --> P2["report.py<br/>plan / batch / versions 投影"]
 
-    ROOT --> CFG["config/<br/>loader / models / ips"]
+    ROOT --> CFG["config/<br/>loader / models / ips / store<br/>state / targets"]
     ROOT --> UTIL["utils/<br/>paths"]
 ```
 
