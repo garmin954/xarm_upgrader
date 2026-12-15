@@ -175,7 +175,6 @@ def main() -> int:
 
     # 每台设备结果字典列表（含身份、逐模块前后版本与 Servo 逐轴版本）。
     device_dicts = batch.to_device_dicts()
-    pprint(device_dicts)
     for record in device_dicts:
         print(
             "--------",

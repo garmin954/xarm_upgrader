@@ -336,7 +336,8 @@ def test_run_reports_the_batch_result_and_exit_code(
     assert "192.168.1.101: SUCCESS" in output
     assert seen[0][0] == ("192.168.1.101",)
     assert seen[0][1].config_path == config_file.resolve()
-    assert (config_file.parent / "log" / "upgrade.log").exists()
+    log_dir = config_file.parent / "log"
+    assert list(log_dir.glob("batch_*_summary.log"))
 
 
 def test_run_returns_one_when_a_device_failed(
@@ -482,7 +483,9 @@ def test_ctrl_c_sets_the_token_instead_of_killing_the_run(
     # 按下 Ctrl+C 时立即提示；不能等下一个日志事件才让操作员看到。
     assert "Ctrl+C" in captured.err
     assert "next safe boundary" in captured.err
-    # 同一条提示也必须进入日志文件，供事后审计。
-    log_text = (config_file.parent / "log" / "upgrade.log").read_text(encoding="utf-8")
+    # 同一条提示也必须进入本次批次汇总日志，供事后审计。
+    summaries = list((config_file.parent / "log").glob("batch_*_summary.log"))
+    assert len(summaries) == 1
+    log_text = summaries[0].read_text(encoding="utf-8")
     assert "[Ctrl+C] Cancellation requested" in log_text
     assert "next safe boundary" in log_text

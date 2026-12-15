@@ -9,7 +9,12 @@ from typing import Any
 import pytest
 
 from xarm_upgrader.domain.exceptions import ConfigurationError
-from xarm_upgrader.infrastructure.logging import get_logger
+from xarm_upgrader.infrastructure.logging import (
+    BATCH_LOG_PREFIX,
+    SUMMARY_LOG_SUFFIX,
+    device_log_path,
+    get_logger,
+)
 from xarm_upgrader.infrastructure.logging.run_output import RunOutput
 
 
@@ -81,12 +86,17 @@ def test_directory_log_owns_handlers_and_signal_sink(tmp_path: Path) -> None:
     log_dir = tmp_path / "nested" / "logs"
 
     with RunOutput("nested/logs", base_dir=tmp_path).open() as session:
-        assert (log_dir / "upgrade.log").exists()
+        summaries = list(log_dir.glob(f"{BATCH_LOG_PREFIX}*{SUMMARY_LOG_SUFFIX}"))
+        assert len(summaries) == 1
+        session.reporter.for_device("192.168.1.10").info("device progress line")
         session.log_signal("cancellation requested")
 
     assert tuple(logger.handlers) == before
-    text = (log_dir / "upgrade.log").read_text(encoding="utf-8")
+    text = summaries[0].read_text(encoding="utf-8")
     assert "[Ctrl+C] cancellation requested" in text
+    assert "device progress line" not in text
+    detail = device_log_path(log_dir, "192.168.1.10").read_text(encoding="utf-8")
+    assert "device progress line" in detail
 
 
 def test_invalid_log_sources_raise(tmp_path: Path) -> None:

@@ -6,16 +6,19 @@ import logging
 from pathlib import Path
 
 from xarm_upgrader.infrastructure.logging import (
-    LOG_FILENAME,
+    BATCH_LOG_PREFIX,
     LOG_FORMAT,
+    SUMMARY_LOG_SUFFIX,
     RedactingFilter,
     build_formatter,
+    device_log_path,
     get_logger,
     logging_run,
     progress_logger,
     redact_mapping,
     redact_text,
 )
+from xarm_upgrader.progress import ProgressEvent
 
 
 def test_redact_common_credential_forms() -> None:
@@ -116,18 +119,132 @@ def test_logging_run_silences_paramiko_tracebacks(tmp_path: Path) -> None:
     assert paramiko.level == previous_level
 
 
+def _get_summary_logs(log_dir: Path) -> list[Path]:
+    return sorted(log_dir.glob(f"{BATCH_LOG_PREFIX}*{SUMMARY_LOG_SUFFIX}"))
+
+
 def test_logging_run_redacts_file_output(tmp_path: Path) -> None:
-    with logging_run(tmp_path / "logs", console=False) as run:
+    log_dir = tmp_path / "logs"
+    with logging_run(log_dir, console=False) as run:
         run.reporter.for_device("192.168.1.10", "studio").info("ssh password=%s", "hunter2")
         for handler in run.logger.handlers:
             handler.flush()
         assert run.logger is get_logger()
-    log_file = tmp_path / "logs" / LOG_FILENAME
-    text = log_file.read_text(encoding="utf-8")
-    assert "hunter2" not in text
-    assert "password=***" in text
-    assert "[192.168.1.10] [studio]" in text
+        summary_path = run.summary_path
+    summary_text = summary_path.read_text(encoding="utf-8")
+    assert "hunter2" not in summary_text
+    assert "password=***" not in summary_text
+    detail_file = device_log_path(log_dir, "192.168.1.10")
+    assert detail_file.exists()
+    detail_text = detail_file.read_text(encoding="utf-8")
+    assert "hunter2" not in detail_text
+    assert "password=***" in detail_text
+    assert "[192.168.1.10] [studio]" in detail_text
+    assert "[192.168.1.10] [studio]" not in summary_text
     assert LOG_FORMAT.startswith("[")
+
+
+def test_logging_run_creates_batch_summary_and_per_ip_detail_logs(tmp_path: Path) -> None:
+    """批次级与设备最终结果进入汇总日志，逐模块进度进入对应 IP 明细日志。"""
+    log_dir = tmp_path / "logs"
+    with logging_run(log_dir, console=False) as run:
+        batch_log = run.reporter.for_device("-")
+        batch_log.emit(
+            ProgressEvent(
+                name="batch.start",
+                fields=(("devices", "2"), ("config", "upgrade_config.ini")),
+            )
+        )
+        first = run.reporter.for_device("192.168.1.10")
+        first.emit(ProgressEvent(name="device.start", index=1, total=2))
+        first.emit(
+            ProgressEvent(
+                name="module.start",
+                index=1,
+                total=6,
+                item="firmware",
+                current_version="2.8.1",
+                target_version="2.8.2",
+            )
+        )
+        second = run.reporter.for_device("192.168.1.11")
+        second.emit(ProgressEvent(name="device.start", index=2, total=2))
+        first.emit(
+            ProgressEvent(
+                name="plan",
+                stage="plan",
+                detail="firmware:2.8.1->2.8.2",
+                fields=(("requires_reboot", "True"),),
+            )
+        )
+        first.emit(
+            ProgressEvent(
+                name="device.finish",
+                index=1,
+                total=2,
+                state="SUCCESS",
+                duration_s=12.5,
+            )
+        )
+        second.emit(
+            ProgressEvent(
+                name="device.finish",
+                level="error",
+                index=2,
+                total=2,
+                state="FAILED",
+                duration_s=3.0,
+                error_code="DEVICE_NOT_DISABLED",
+                detail="joint motors are enabled",
+            )
+        )
+        batch_log.emit(
+            ProgressEvent(
+                name="batch.finish",
+                duration_s=15.5,
+                fields=(
+                    ("succeeded", "1"),
+                    ("total", "2"),
+                    ("cancelled", "False"),
+                ),
+            )
+        )
+        for handler in run.logger.handlers:
+            handler.flush()
+        summary_path = run.summary_path
+
+    summary_logs = _get_summary_logs(log_dir)
+    assert summary_logs == [summary_path]
+    summary_text = summary_path.read_text(encoding="utf-8")
+    assert "batch start: 2 device(s)" in summary_text
+    assert "plan: firmware:2.8.1->2.8.2" in summary_text
+    assert "device 1/2: SUCCESS (12.5s)" in summary_text
+    assert "device 2/2: FAILED [DEVICE_NOT_DISABLED]" in summary_text
+    assert "batch finished: 1/2 device(s) succeeded" in summary_text
+    # 逐设备过程明细只进对应 IP 的文件，不污染汇总日志。
+    assert "connecting and building the plan" not in summary_text
+    assert "module 1/6: installing" not in summary_text
+
+    first_text = device_log_path(log_dir, "192.168.1.10").read_text(encoding="utf-8")
+    second_text = device_log_path(log_dir, "192.168.1.11").read_text(encoding="utf-8")
+    assert "connecting and building the plan" in first_text
+    assert "module 1/6: installing 2.8.1 -> 2.8.2" in first_text
+    assert "device 1/2: SUCCESS (12.5s)" in first_text
+    assert "192.168.1.11" not in first_text
+    assert "connecting and building the plan" in second_text
+    assert "device 2/2: FAILED [DEVICE_NOT_DISABLED]" in second_text
+    assert "joint motors are enabled" in second_text
+    assert "192.168.1.10" not in second_text
+
+
+def test_logging_run_generates_unique_summary_file_per_batch(tmp_path: Path) -> None:
+    log_dir = tmp_path / "logs"
+    with logging_run(log_dir, console=False) as first:
+        first_path = first.summary_path
+    with logging_run(log_dir, console=False) as second:
+        second_path = second.summary_path
+    assert first_path != second_path
+    assert len(_get_summary_logs(log_dir)) == 2
 
 
 def test_logging_run_owns_only_its_handlers_and_restores_level(tmp_path: Path) -> None:

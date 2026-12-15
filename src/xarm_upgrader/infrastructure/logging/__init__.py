@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import sys
 from contextlib import suppress
 from datetime import datetime
@@ -30,9 +31,16 @@ from xarm_upgrader.progress import (
 )
 
 LOGGER_NAME = "xarm_upgrader"
-LOG_FILENAME = "upgrade.log"
+BATCH_LOG_PREFIX = "batch_"
+SUMMARY_LOG_SUFFIX = "_summary.log"
+DEVICE_LOG_SUFFIX = ".log"
 LOG_FORMAT = "[%(asctime)s] [%(levelname)s] [%(ip)s] [%(upgrade_module)s] %(message)s"
 LOG_DATE_FORMAT = "%Y-%m-%d %H:%M:%S"
+_MAX_LOG_BYTES = 10 * 1024 * 1024
+_LOG_BACKUP_COUNT = 5
+# 汇总日志只保留批次级记录与设备计划/最终结果，逐模块明细进入各 IP 的明细日志。
+_SUMMARY_EVENTS = frozenset({"plan", "device.finish", "device.not_started", "device.close_failed"})
+_UNSAFE_FILENAME = re.compile(r"[^0-9A-Za-z._-]")
 
 
 def build_formatter() -> logging.Formatter:
@@ -43,6 +51,89 @@ def build_formatter() -> logging.Formatter:
 def get_logger() -> logging.Logger:
     """返回包 logger，不配置 handler。"""
     return logging.getLogger(LOGGER_NAME)
+
+
+def _safe_log_stem(value: str) -> str:
+    """把设备 IP 转成安全的文件名主干，防止路径穿越。"""
+    stem = _UNSAFE_FILENAME.sub("_", value).strip(".")
+    return stem or "unknown"
+
+
+def device_log_path(log_dir: Path, ip: str) -> Path:
+    """返回指定设备 IP 的独立明细日志路径。"""
+    return log_dir / f"{_safe_log_stem(ip)}{DEVICE_LOG_SUFFIX}"
+
+
+def _new_summary_path(log_dir: Path, *, now: datetime | None = None) -> Path:
+    """为本次批次生成唯一的汇总日志路径。"""
+    timestamp = (now or datetime.now()).strftime("%Y%m%d_%H%M%S_%f")
+    path = log_dir / f"{BATCH_LOG_PREFIX}{timestamp}{SUMMARY_LOG_SUFFIX}"
+    index = 1
+    while path.exists():
+        path = log_dir / f"{BATCH_LOG_PREFIX}{timestamp}_{index}{SUMMARY_LOG_SUFFIX}"
+        index += 1
+    return path
+
+
+class BatchSummaryFilter(logging.Filter):
+    """只放行批次级记录与设备计划/最终结果记录。"""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if getattr(record, "ip", "-") == "-":
+            return True
+        return getattr(record, "progress_event", None) in _SUMMARY_EVENTS
+
+
+class PerDeviceFileHandler(logging.Handler):
+    """按日志记录的 IP 路由到独立滚动文件。
+
+    没有 IP（``-``）的批次级记录不写入设备明细；每个 IP 的文件在第一次
+    出现该设备记录时惰性创建，并由本 handler 统一关闭。
+    """
+
+    def __init__(self, log_dir: Path, *, formatter: logging.Formatter) -> None:
+        super().__init__()
+        self._log_dir = log_dir
+        self._formatter = formatter
+        self._handlers: dict[str, RotatingFileHandler] = {}
+
+    def emit(self, record: logging.LogRecord) -> None:
+        ip = getattr(record, "ip", "-")
+        if not isinstance(ip, str) or ip in ("", "-"):
+            return
+        try:
+            handler = self._handlers.get(ip)
+            if handler is None:
+                handler = RotatingFileHandler(
+                    device_log_path(self._log_dir, ip),
+                    maxBytes=_MAX_LOG_BYTES,
+                    backupCount=_LOG_BACKUP_COUNT,
+                    encoding="utf-8",
+                )
+                handler.setFormatter(self._formatter)
+                self._handlers[ip] = handler
+            handler.handle(record)
+        except OSError:
+            # 单个设备日志创建/写入失败不应中断升级流程；按 logging 约定报告。
+            self.handleError(record)
+
+    def flush(self) -> None:
+        self.acquire()
+        try:
+            for handler in self._handlers.values():
+                handler.flush()
+        finally:
+            self.release()
+
+    def close(self) -> None:
+        self.acquire()
+        try:
+            for handler in self._handlers.values():
+                handler.close()
+            self._handlers.clear()
+        finally:
+            self.release()
+        super().close()
 
 
 def progress_logger(ip: str, upgrade_module: str = "-") -> DeviceLoggerAdapter:
@@ -74,14 +165,29 @@ class LoggingProgressLogger:
 
     def emit(self, event: ProgressEvent) -> None:
         text = self._renderer.render(event)
+        # 汇总日志按事件名筛出计划与设备最终结果；明细日志仍保留全部进度。
+        # 仅设备上下文适配器支持 extra 字段；测试替身仍按普通日志方法调用。
+        extra = {"progress_event": event.name}
         if event.level == "debug":
-            self._adapter.debug(text)
+            if isinstance(self._adapter, DeviceLoggerAdapter):
+                self._adapter.debug(text, extra=extra)
+            else:
+                self._adapter.debug(text)
         elif event.level == "warning":
-            self._adapter.warning(text)
+            if isinstance(self._adapter, DeviceLoggerAdapter):
+                self._adapter.warning(text, extra=extra)
+            else:
+                self._adapter.warning(text)
         elif event.level == "error":
-            self._adapter.error(text)
+            if isinstance(self._adapter, DeviceLoggerAdapter):
+                self._adapter.error(text, extra=extra)
+            else:
+                self._adapter.error(text)
         else:
-            self._adapter.info(text)
+            if isinstance(self._adapter, DeviceLoggerAdapter):
+                self._adapter.info(text, extra=extra)
+            else:
+                self._adapter.info(text)
 
     def debug(self, message: str, *args: object) -> None:
         self._adapter.debug(message, *args)
@@ -167,6 +273,11 @@ class LoggingRun:
     def reporter(self) -> LoggingProgressReporter:
         return self._reporter
 
+    @property
+    def summary_path(self) -> Path:
+        """本次批次的汇总日志文件路径。"""
+        return self._log_path
+
     def log_signal(self, message: str) -> None:
         """在信号处理器内把一条 WARNING 追加到日志文件。
 
@@ -213,14 +324,18 @@ def logging_run(
     level: int = logging.INFO,
     console: bool = True,
 ) -> LoggingRun:
-    """为一次运行创建 handler，返回可关闭的句柄。"""
-    log_path = log_dir / LOG_FILENAME
+    """为一次运行创建 handler，返回可关闭的句柄。
+
+    文件输出拆成两份：本次批次一份带时间戳的汇总日志，以及按设备 IP
+    独立写入的明细日志；两者都使用与终端相同的格式与脱敏规则。
+    """
     try:
         log_dir.mkdir(parents=True, exist_ok=True)
-        file_handler = RotatingFileHandler(
-            log_path,
-            maxBytes=10 * 1024 * 1024,
-            backupCount=5,
+        summary_path = _new_summary_path(log_dir)
+        summary_handler = RotatingFileHandler(
+            summary_path,
+            maxBytes=_MAX_LOG_BYTES,
+            backupCount=_LOG_BACKUP_COUNT,
             encoding="utf-8",
         )
     except OSError as exc:
@@ -231,20 +346,29 @@ def logging_run(
         ) from exc
 
     formatter = build_formatter()
-    handlers: list[logging.Handler] = [file_handler]
+    summary_handler.setFormatter(formatter)
+    summary_handler.addFilter(RedactingFilter())
+    summary_handler.addFilter(LogContextFilter())
+    summary_handler.addFilter(BatchSummaryFilter())
+
+    device_handler = PerDeviceFileHandler(log_dir, formatter=formatter)
+    device_handler.addFilter(RedactingFilter())
+    device_handler.addFilter(LogContextFilter())
+
+    handlers: list[logging.Handler] = [summary_handler, device_handler]
     if console:
-        handlers.append(logging.StreamHandler(stream=sys.stderr))
-    for handler in handlers:
-        handler.setFormatter(formatter)
-        handler.addFilter(RedactingFilter())
-        handler.addFilter(LogContextFilter())
+        console_handler = logging.StreamHandler(stream=sys.stderr)
+        console_handler.setFormatter(formatter)
+        console_handler.addFilter(RedactingFilter())
+        console_handler.addFilter(LogContextFilter())
+        handlers.append(console_handler)
 
     logger = get_logger()
     paramiko_logger = logging.getLogger("paramiko")
     run = LoggingRun(
         logger,
         tuple(handlers),
-        log_path=log_path,
+        log_path=summary_path,
         previous_level=logger.level,
         paramiko_level=paramiko_logger.level,
     )
@@ -256,24 +380,30 @@ def logging_run(
     # paramiko 的日志，避免控制台被重复 traceback 淹没。关闭句柄时恢复。
     paramiko_logger.setLevel(logging.CRITICAL)
     logger.info(
-        "logging configured: console=%s file=%s",
+        "logging configured: console=%s summary=%s device_logs=%s",
         console,
-        log_dir / LOG_FILENAME,
+        summary_path,
+        log_dir / f"<ip>{DEVICE_LOG_SUFFIX}",
     )
     return run
 
 
 __all__ = [
+    "BATCH_LOG_PREFIX",
+    "DEVICE_LOG_SUFFIX",
     "LOGGER_NAME",
-    "LOG_FILENAME",
+    "SUMMARY_LOG_SUFFIX",
+    "BatchSummaryFilter",
     "DeviceLoggerAdapter",
     "LogContextFilter",
     "LoggingProgressLogger",
     "LoggingProgressReporter",
     "LoggingRun",
+    "PerDeviceFileHandler",
     "RedactingFilter",
     "RedactingFormatter",
     "build_formatter",
+    "device_log_path",
     "device_logger",
     "get_logger",
     "logging_run",

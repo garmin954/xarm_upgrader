@@ -32,7 +32,12 @@ from xarm_upgrader.domain.models.device import (
 from xarm_upgrader.domain.models.lock import LockEvaluation, LockRecord, LockState
 from xarm_upgrader.domain.models.results import BatchResult
 from xarm_upgrader.domain.models.version import Version
-from xarm_upgrader.infrastructure.logging import get_logger
+from xarm_upgrader.infrastructure.logging import (
+    BATCH_LOG_PREFIX,
+    SUMMARY_LOG_SUFFIX,
+    device_log_path,
+    get_logger,
+)
 from xarm_upgrader.operations import build_xarm_upgrader
 
 
@@ -507,7 +512,7 @@ def test_host_logger_receives_progress(
     assert records
 
 
-def test_log_directory_creates_upgrade_log_and_restores_handlers(
+def test_log_directory_creates_batch_and_device_logs_and_restores_handlers(
     app_config: AppConfig,
     resource_tree: Path,
     tmp_path: Path,
@@ -525,7 +530,12 @@ def test_log_directory_creates_upgrade_log_and_restores_handlers(
 
     upgrader.run()
 
-    assert (log_dir / "upgrade.log").exists()
+    summaries = list(log_dir.glob(f"{BATCH_LOG_PREFIX}*{SUMMARY_LOG_SUFFIX}"))
+    assert len(summaries) == 1
+    assert "device 1/1: FAILED" in summaries[0].read_text(encoding="utf-8")
+    detail = device_log_path(log_dir, "192.168.1.76")
+    assert detail.exists()
+    assert "connecting and building the plan" in detail.read_text(encoding="utf-8")
     assert tuple(logger.handlers) == before
 
 

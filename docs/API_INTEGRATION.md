@@ -171,7 +171,7 @@ XarmUpgrader(
 | --- | --- |
 | `ips` | 初始目标 IP，支持单个 IP 字符串或 IP 序列；规范化为 IPv4 并去重，保留顺序。 |
 | `config` | 已加载的 `AppConfig`、配置文件路径，或 `None`（默认加载 `upgrade_config.ini`）。配置在构造时完成校验；非法或缺失配置抛出 `ConfigurationError`。来自 `load_config_text()` 的内联 `AppConfig` 可用于升级和版本查询，但没有持久化文件，配置项读写方法会抛出 `ConfigurationError`。 |
-| `log` | 自动兼容多种类型：`logging.Logger` 会转换为 `LoggingProgressReporter`；实现了 `ProgressReporter` 协议的对象直接使用；`str`/`Path` 视为日志目录，每次设备操作通过 `logging_run()` 写入 `upgrade.log`（相对路径相对于配置根目录解析，操作结束移除本次 handler）；`None` 使用包 logger `xarm_upgrader` 默认行为。 |
+| `log` | 自动兼容多种类型：`logging.Logger` 会转换为 `LoggingProgressReporter`；实现了 `ProgressReporter` 协议的对象直接使用；`str`/`Path` 视为日志目录，每次设备操作通过 `logging_run()` 写入一份 `batch_<时间戳>_summary.log` 汇总日志和按设备 IP 拆分的 `<ip>.log` 明细日志（相对路径相对于配置根目录解析，操作结束移除本次 handler）；`None` 使用包 logger `xarm_upgrader` 默认行为。 |
 | `ip_file` | 可选 IP 文件；仅当未提供有效显式 `ips` 时解析作为初始目标，相对路径相对于配置根目录解析。空行和 `#` 开头的行忽略，格式错误的行报配置错误。 |
 | `project_root` | 仅用于构造时加载配置的路径基准；未传 `config` 或传相对配置路径时生效。 |
 
@@ -528,7 +528,12 @@ upgrader = XarmUpgrader(
 
 ### 5.3 使用内置文件日志
 
-使用 `XarmUpgrader(log=日志目录)` 时，每次设备操作都会在日志目录创建 `upgrade.log` 并附加控制台/文件 handler，操作结束后自动移除：
+使用 `XarmUpgrader(log=日志目录)` 时，每次操作都会在日志目录生成两类文件，并附加控制台/文件 handler，操作结束后自动移除：
+
+- `batch_<时间戳>_summary.log`：本次批次的汇总日志，包含批次开始/结束/取消、每台设备的计划摘要与最终结果；
+- `<ip>.log`：按设备 IP 独立生成的明细日志，记录该设备的全部进度、版本读取、安装/烧录、重启复检与失败原因（同一 IP 的后续操作追加写入并按大小轮转）。
+
+两类文件均为 `[时间] [级别] [IP] [模块] 具体内容` 格式并经过相同脱敏处理：
 
 ```python
 from xarm_upgrader import XarmUpgrader
@@ -688,7 +693,7 @@ else:
 - 构造时未传 `config` 会按 `project_root` 与默认 `upgrade_config.ini` 加载；后续操作全部使用对象持有的配置快照，配置更新方法成功写回后直接切换到写后校验的快照。
 - 目标优先级为显式 `ips` > `ip_file` > 空；`add_ip()` 只修改内存目标列表，不写回 `ip_file`，也不会隐式读取配置默认 IP 文件。
 - `get_target_versions()` 从当前配置快照派生；`get_config_items()`、`set_config_item()`、`set_config_items()` 读取或修改对象当前配置文件，写入前按完整配置重新校验并原子替换。通过 `load_config_text()` 加载的内联配置没有配置文件，上述文件读写方法抛出 `ConfigurationError`，但快照查询与升级仍可用。
-- `log=目录` 的相对日志目录相对于配置根目录解析；每次设备操作临时挂载 `upgrade.log` handler，操作结束移除，不覆盖宿主已有 handler。
+- `log=目录` 的相对日志目录相对于配置根目录解析；每次操作临时挂载批次汇总与设备明细 handler，操作结束移除，不覆盖宿主已有 handler。
 - 配置文件内的包目录、烧写工具目录、日志目录和 IP 文件路径相对于项目根目录解析，并受路径逃逸保护。
 - `common.items` 只控制模块启停，不能改变固定升级顺序：Firmware → Studio → Servo → End IO → Safe → PWR。
 - 版本策略、跨 major 阻断、驱动烧写前置条件及配置字段详见 [CONFIGURATION.md](CONFIGURATION.md) 和 [MODULES.md](MODULES.md)。

@@ -243,8 +243,11 @@ UPGRADE_ORDER = (
   也不修改 `propagate`。`cli_runtime.py` 打开一次输出生命周期并把 reporter
   传给 `XarmUpgrader(log=...)`；库调用方可通过 `log=` 传入
   `logging.Logger`、`ProgressReporter` 或日志目录，由 `RunOutput` 统一适配。
-  Ctrl+C 的即时提示走 `OutputSession.log_signal()`：直接追加日志文件、不获取
-  logging 锁；批次结束由 `BatchManager` 记录 `batch.cancelled` 作为最终终止审计。
+  日志目录模式按批次生成 `batch_<时间戳>_summary.log` 汇总日志，并按设备 IP
+  生成独立 `<ip>.log` 明细日志：汇总日志保留批次级记录与设备计划/最终结果，
+  明细日志保留该设备全部进度；两者均脱敏并轮转。
+  Ctrl+C 的即时提示走 `OutputSession.log_signal()`：直接追加本次批次汇总日志、
+  不获取 logging 锁；批次结束由 `BatchManager` 记录 `batch.cancelled` 作为最终终止审计。
 - CLI/API 不得绕过 `UpgradeOrchestrator` 直接调用某个升级器。
 
 ## 7. 设备端锁与互斥
