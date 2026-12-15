@@ -71,6 +71,12 @@ class DeviceReadError(UpgradeError):
     code = ErrorCode.DEVICE_READ_FAILED
 
 
+class DeviceControlError(UpgradeError):
+    """设备端控制操作失败，或未满足临时控制的安全前置条件。"""
+
+    code = ErrorCode.DEVICE_CONTROL_FAILED
+
+
 class ArchitectureMismatchError(DeviceIdentityError):
     """SSH 与 SDK 的架构探测结果不一致，或包与架构不匹配。"""
 

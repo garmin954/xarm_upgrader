@@ -8,26 +8,12 @@ Studio 版本通过 WebSocket 读取，协议细节在 ``studio_ws.py``；本模
 from __future__ import annotations
 
 from collections.abc import Callable, Collection
-from dataclasses import dataclass
 
 from xarm_upgrader.devices.sdk.adapter import XArmSdkAdapter
 from xarm_upgrader.domain.enums.modules import UpgradeItemType
 from xarm_upgrader.domain.exceptions import DeviceReadError
-from xarm_upgrader.domain.models.device import DeviceVersions
+from xarm_upgrader.domain.models.device import DeviceVersions, VersionReadResult
 from xarm_upgrader.domain.models.version import Version
-
-
-@dataclass(frozen=True, slots=True)
-class VersionReadResult:
-    """一次读取的结果与警告。
-
-    ``versions`` 包含所有成功读取的项；``warnings`` 记录可选模块的失败
-    （目前只有 Studio）。非严格模式下调用方据此决定是否阻断；严格模式下
-    ``read()`` 不会返回带 warnings 的结果，而是直接抛 ``DeviceReadError``。
-    """
-
-    versions: DeviceVersions
-    warnings: tuple[str, ...] = ()
 
 
 class XArmControllerVersionReader:

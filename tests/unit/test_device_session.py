@@ -29,13 +29,14 @@ from xarm_upgrader.domain.enums.device import Architecture, ArmModel, Controller
 from xarm_upgrader.domain.exceptions import (
     ConfigurationError,
     DeviceBusyError,
+    DeviceControlError,
     DeviceIdentityError,
     DeviceReadError,
     RemoteCommandError,
 )
 from xarm_upgrader.domain.exceptions import ConnectionError as DeviceConnectionError
 from xarm_upgrader.domain.models.commands import RemoteCommandResult
-from xarm_upgrader.domain.models.device import DeviceInfo, DeviceVersions
+from xarm_upgrader.domain.models.device import ControllerStatus, DeviceInfo, DeviceVersions
 from xarm_upgrader.domain.models.version import Version
 from xarm_upgrader.infrastructure.ssh.credentials import (
     LEGACY_FIRMWARE_PASSWORD,
@@ -181,7 +182,7 @@ class FakeTransport:
 
 
 class FakeSdk:
-    """模拟 ``XArmAPI`` 的只读子集。"""
+    """模拟 ``XArmAPI`` 的只读子集与控制写方法。"""
 
     def __init__(self, ip: str = IP, *, fail_connect: bool = False) -> None:
         self.ip = ip
@@ -189,6 +190,12 @@ class FakeSdk:
         self.disconnected = 0
         self.connect_calls = 0
         self.fail_connect = fail_connect
+        self.state = 0
+        self.mode = 0
+        self.error_code = 0
+        self.warn_code = 0
+        self.write_calls: list[tuple[str, object]] = []
+        self.write_error: BaseException | None = None
 
     def connect(self, *, port: str, timeout: float) -> None:
         del port, timeout
@@ -200,6 +207,21 @@ class FakeSdk:
     def disconnect(self) -> None:
         self.connected = False
         self.disconnected += 1
+
+    def motion_enable(self, enable: bool) -> None:
+        self.write_calls.append(("motion_enable", enable))
+        if self.write_error is not None:
+            raise self.write_error
+
+    def set_mode(self, mode: int) -> None:
+        self.write_calls.append(("set_mode", mode))
+        if self.write_error is not None:
+            raise self.write_error
+
+    def set_state(self, state: int) -> None:
+        self.write_calls.append(("set_state", state))
+        if self.write_error is not None:
+            raise self.write_error
 
 
 def _options(**overrides: Any) -> SessionOptions:
@@ -253,6 +275,7 @@ class Harness:
         self.identity_calls = 0
         self.version_calls = 0
         self.version_strict: list[bool] = []
+        self.studio_readers: list[Any] = []
         self.studio_error: BaseException | None = None
         self.session = XArmControllerSession(
             ip=IP,
@@ -278,9 +301,10 @@ class Harness:
         studio_reader: Any,
         strict: bool = False,
     ) -> Any:
-        del adapter, studio_reader
+        del adapter
+        self.studio_readers.append(studio_reader)
         warnings: tuple[str, ...] = ()
-        if self.studio_error is not None:
+        if studio_reader is not None and self.studio_error is not None:
             warnings = (str(self.studio_error),)
         self.version_calls += 1
         self.version_strict.append(strict)
@@ -490,6 +514,68 @@ def test_read_strict_versions_raises_when_studio_fails() -> None:
         harness.session.read_strict_versions()
     assert "studio" in str(caught.value).lower()
     assert harness.version_strict == [True]
+
+
+def test_read_all_versions_can_skip_studio_and_logs_warnings() -> None:
+    recorder = RecordingProgressLogger()
+    harness = Harness(reporter=recorder)
+    harness.studio_error = DeviceReadError("studio ws unavailable")
+    harness.session.connect(timeout_s=10)
+
+    harness.session.read_all_versions(include_studio=False)
+    assert harness.studio_readers[-1] is None
+    assert recorder.warning_messages == []
+
+    harness.session.read_all_versions()
+    assert callable(harness.studio_readers[-1])
+    assert any("studio ws unavailable" in message for message in recorder.warning_messages)
+
+
+def test_session_reads_studio_version_and_controller_status() -> None:
+    harness = Harness()
+    harness.sdk.state = 0
+    harness.sdk.mode = 1
+    harness.sdk.error_code = 0
+    harness.sdk.warn_code = 0
+    harness.session.connect(timeout_s=10)
+
+    assert harness.session.read_studio_version() == Version.parse("2.8.2")
+    assert harness.session.read_controller_status() == ControllerStatus(
+        state=0,
+        mode=1,
+        error_code=0,
+        warn_code=0,
+    )
+
+
+def test_session_control_writes_delegate_to_sdk() -> None:
+    harness = Harness()
+    harness.session.connect(timeout_s=10)
+
+    harness.session.set_motor_enable(True)
+    harness.session.set_arm_mode(0)
+    harness.session.set_arm_state(0)
+
+    assert harness.sdk.write_calls == [
+        ("motion_enable", True),
+        ("set_mode", 0),
+        ("set_state", 0),
+    ]
+
+
+def test_session_control_write_wraps_sdk_errors() -> None:
+    harness = Harness()
+    harness.sdk.write_error = RuntimeError("sdk write failed")
+    harness.session.connect(timeout_s=10)
+
+    with pytest.raises(DeviceControlError):
+        harness.session.set_motor_enable(True)
+
+
+def test_session_control_write_requires_connection() -> None:
+    harness = Harness()
+    with pytest.raises(DeviceConnectionError):
+        harness.session.set_motor_enable(True)
 
 
 # ---------------------------------------------------------------------------

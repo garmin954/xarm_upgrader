@@ -10,6 +10,10 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from xarm_upgrader.application.batch_manager import BatchManager
+from xarm_upgrader.application.current_versions_command import (
+    CurrentVersionsCommand,
+    CurrentVersionsResult,
+)
 from xarm_upgrader.application.device_upgrade_runner import DeviceUpgradeRunner
 from xarm_upgrader.application.models import BatchRequest
 from xarm_upgrader.application.ports import DeviceFactory
@@ -27,6 +31,18 @@ from xarm_upgrader.application.verification_service import VerificationService
 from xarm_upgrader.config.ips import select_target_ips
 from xarm_upgrader.config.loader import DEFAULT_CONFIG_PATH, load_config
 from xarm_upgrader.config.models import AppConfig
+from xarm_upgrader.config.store import (
+    get_config_items as get_config_items,
+)
+from xarm_upgrader.config.store import (
+    get_target_versions as get_target_versions,
+)
+from xarm_upgrader.config.store import (
+    set_config_item as set_config_item,
+)
+from xarm_upgrader.config.store import (
+    set_config_items as set_config_items,
+)
 from xarm_upgrader.devices.device_factory import XArmControllerFactory
 from xarm_upgrader.domain.cancellation import CancellationCheck
 from xarm_upgrader.domain.exceptions import ConfigurationError
@@ -121,6 +137,45 @@ def unlock_controllers(
         reporter=reporter,
     )
     return command.run(targets, app_config, confirm=confirm, cancellation=cancellation)
+
+
+def get_current_versions(
+    ips: Sequence[str] | str | None = None,
+    *,
+    ip_file: str | Path | None = None,
+    config_path: str | Path = DEFAULT_CONFIG_PATH,
+    project_root: str | Path | None = None,
+    config: AppConfig | None = None,
+    allow_temporary_enable: bool = False,
+    cancellation: CancellationCheck | None = None,
+    factory: DeviceFactory | None = None,
+    reporter: ProgressReporter | None = None,
+) -> CurrentVersionsResult:
+    """逐台读取当前六类版本。
+
+    默认只读；仅当调用方显式传入 ``allow_temporary_enable=True`` 时，
+    读取 servo/end_io 失败后才允许临时置高 CO0、使能机械臂并在返回前
+    自动恢复。目标必须显式提供，不会隐式读取默认 IP 文件。
+    """
+    if ips is None and ip_file is None:
+        raise ConfigurationError(
+            "get_current_versions requires explicit ips or ip_file; refusing to "
+            "inspect the default IP file implicitly",
+            stage="targets",
+        )
+    app_config = config or load_config(config_path, project_root=project_root)
+    targets = _resolve_targets(app_config, ips, ip_file)
+    reporter = reporter or LoggingProgressReporter()
+    command = CurrentVersionsCommand(
+        factory or XArmControllerFactory(reporter=reporter),
+        reporter=reporter,
+    )
+    return command.run(
+        targets,
+        app_config,
+        allow_temporary_enable=allow_temporary_enable,
+        cancellation=cancellation,
+    )
 
 
 def build_batch_manager(

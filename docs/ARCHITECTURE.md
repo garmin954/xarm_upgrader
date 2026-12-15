@@ -77,6 +77,7 @@ xarm-batch-upgrader/
 │   │   ├── plan_assembler.py
 │   │   ├── device_snapshot_reader.py
 │   │   ├── co0_version_window.py
+│   │   ├── current_versions_command.py
 │   │   ├── reboot_service.py
 │   │   ├── verification_service.py
 │   │   ├── result_service.py

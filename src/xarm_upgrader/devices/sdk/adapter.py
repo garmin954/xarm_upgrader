@@ -12,7 +12,7 @@ from __future__ import annotations
 from typing import Any, Protocol
 
 from xarm_upgrader.domain.exceptions import DeviceReadError
-from xarm_upgrader.domain.models.device import AxisVersion, DeviceVersions
+from xarm_upgrader.domain.models.device import AxisVersion, ControllerStatus, DeviceVersions
 from xarm_upgrader.domain.models.version import Version
 
 _POWER_BOARD_FIELDS = 6
@@ -201,6 +201,24 @@ class XArmSdkAdapter:
     def read_device_type(self) -> int:
         """读取机型编号，用于固件包内二进制名。"""
         return _require_int(self._sdk.device_type, what="device_type")
+
+    def read_controller_status(self) -> ControllerStatus:
+        """读取控制器状态与错误码；缺失或非整数即视为不可读。"""
+        values: dict[str, int] = {}
+        for name in ("state", "mode", "error_code", "warn_code"):
+            value = getattr(self._sdk, name, None)
+            if isinstance(value, bool) or not isinstance(value, int):
+                raise DeviceReadError(
+                    f"{name} is not an integer: {value!r}",
+                    stage="sdk",
+                )
+            values[name] = value
+        return ControllerStatus(
+            state=values["state"],
+            mode=values["mode"],
+            error_code=values["error_code"],
+            warn_code=values["warn_code"],
+        )
 
     def read_servo_version(self, axis: int) -> AxisVersion:
         """读取单个关节轴的驱动版本。

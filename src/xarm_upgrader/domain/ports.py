@@ -8,8 +8,14 @@ from typing import Protocol
 from xarm_upgrader.domain.cancellation import CancellationCheck
 from xarm_upgrader.domain.enums.device import Architecture
 from xarm_upgrader.domain.models.commands import RemoteCommandResult
-from xarm_upgrader.domain.models.device import DeviceInfo, DeviceVersions
+from xarm_upgrader.domain.models.device import (
+    ControllerStatus,
+    DeviceInfo,
+    DeviceVersions,
+    VersionReadResult,
+)
 from xarm_upgrader.domain.models.lock import LockEvaluation, LockRecord
+from xarm_upgrader.domain.models.version import Version
 
 
 class VerificationOutputControl(Protocol):
@@ -162,6 +168,45 @@ class RebootableSession(DeviceConnection, DeviceRebootControl, Protocol):
     """整机重启所需的窄会话：连接信息 + 重启/等待。"""
 
 
+class VersionSnapshotSession(
+    DeviceConnection,
+    DeviceIdentityReader,
+    MotorStateReader,
+    UpgradeLockOwner,
+    VerificationOutputProvider,
+    Protocol,
+):
+    """读取当前全部版本所需的会话能力。
+
+    默认只读；仅当调用方显式确认临时使能时，才允许临时置高 CO0、使能机械臂、
+    读取版本并在返回前恢复。
+    """
+
+    def read_all_versions(self, *, include_studio: bool = True) -> VersionReadResult:
+        """读取全部六类版本，不受配置启用模块范围限制。"""
+        ...
+
+    def read_studio_version(self) -> Version:
+        """通过 Studio WebSocket 读取 Studio 版本。"""
+        ...
+
+    def read_controller_status(self) -> ControllerStatus:
+        """读取控制器 state/mode/error_code/warn_code。"""
+        ...
+
+    def set_motor_enable(self, enable: bool) -> None:
+        """写入电机使能状态；结果由调用方回读确认。"""
+        ...
+
+    def set_arm_mode(self, mode: int) -> None:
+        """写入控制器模式；结果由调用方回读确认。"""
+        ...
+
+    def set_arm_state(self, state: int) -> None:
+        """写入控制器状态；结果由调用方回读确认。"""
+        ...
+
+
 class DeviceSession(
     DeviceConnection,
     DeviceReads,
@@ -194,4 +239,5 @@ __all__ = [
     "VerificationOutputControl",
     "VerificationOutputProvider",
     "VersionReadSession",
+    "VersionSnapshotSession",
 ]

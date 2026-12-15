@@ -91,8 +91,13 @@ report = PreflightService().validate_local_resources(config)
 ```python
 from xarm_upgrader import (
     __version__,
+    get_config_items,
+    get_current_versions,
+    get_target_versions,
     reboot_controllers,
     run_upgrade,
+    set_config_item,
+    set_config_items,
     unlock_controllers,
 )
 ```
@@ -231,6 +236,159 @@ for device in result.devices:
 ```
 
 > 不要在没有操作员确认的情况下让回调固定返回 `True`。该接口用于清理遗留锁，不应作为并发绕过或自动删除锁的手段。
+
+### 4.4 `get_current_versions()`
+
+逐台读取当前六类版本（`firmware`、`studio`、`servo`、`end_io`、`safe`、`pwr`）。
+
+```python
+get_current_versions(
+    ips: Sequence[str] | str | None = None,
+    *,
+    ip_file: str | Path | None = None,
+    config_path: str | Path = "upgrade_config.ini",
+    project_root: str | Path | None = None,
+    config: AppConfig | None = None,
+    allow_temporary_enable: bool = False,
+    cancellation: CancellationCheck | None = None,
+    factory: DeviceFactory | None = None,
+    reporter: ProgressReporter | None = None,
+) -> CurrentVersionsResult
+```
+
+行为说明：
+
+- `ips` 和 `ip_file` 必须显式提供至少一个；两者都不提供时抛出 `ConfigurationError`。
+- 连接后先校验架构、身份、机型与控制器；读取范围固定为全部六类模块，不受 `common.items` 限制。
+- **默认只读**：`allow_temporary_enable=False` 时不会调用 `motion_enable`、`set_mode`、`set_state` 或写 CO0。
+- 当直接读取失败且调用方显式传入 `allow_temporary_enable=True` 时，才进入受控临时使能流程：
+  1. 读取控制器状态，要求 `error_code == 0`；
+  2. 读取电机使能状态，拒绝混合状态；已全部使能时跳过写入并重试只读；
+  3. 获取设备锁，置高 CO0（校验 GPIO 模块与通用输出配置）；
+  4. 依次执行 `motion_enable(True)`、`set_mode(0)`、`set_state(0)`，逐项回读确认；
+  5. 读取六类版本；
+  6. **无论成功或失败**，先断使能并回读确认，再恢复 CO0 原值；恢复失败记为 `VERIFICATION_FAILED`。
+- 调用方在传入 `allow_temporary_enable=True` 前必须确认机械臂处于安全姿态、急停已释放且触手可及、工作区内无人和障碍物；该参数不能由未确认现场安全的 UI 默认开启。
+- Studio 读取失败按原有约定记录在 `warnings` 中，`versions.studio` 为 `None`。
+- 单台失败不阻止后续设备；取消会停止后续设备，并在结果中标记 `cancelled`。
+- 返回 `CurrentVersionsResult`，详见第 6 节。
+
+示例：
+
+```python
+from xarm_upgrader import get_current_versions
+
+result = get_current_versions(
+    ips=["192.168.1.101"],
+    config=config,
+    allow_temporary_enable=False,  # 默认只读；需要临时使能时先完成现场安全确认
+)
+for device in result.devices:
+    if device.versions is None:
+        print(device.ip, device.error_code, device.message)
+        continue
+    versions = device.versions
+    print(
+        device.ip,
+        versions.firmware,
+        versions.studio,
+        [item.version.raw for item in versions.servo],
+        versions.end_io,
+        versions.safe,
+        versions.pwr,
+        device.temporary_enable_used,
+    )
+```
+
+### 4.5 `get_target_versions()`
+
+读取配置文件 `[Versions]` 中待升级的目标版本，默认读取 `upgrade_config.ini`。
+
+```python
+get_target_versions(
+    config_path: str | Path = "upgrade_config.ini",
+    *,
+    project_root: str | Path | None = None,
+) -> dict[str, str]
+```
+
+返回值按模块名索引，值为规范化后的版本字符串，例如：
+
+```python
+{
+    "firmware": "2.8.2",
+    "studio": "2.8.2",
+    "servo": "5.0.19",
+    "end_io": "3.1.7",
+    "safe": "5.6.15",
+    "pwr": "5.6.11",
+}
+```
+
+配置校验失败（缺少已启用模块的目标版本、版本格式错误等）会抛出 `ConfigurationError`。只返回配置中实际存在的目标项。
+
+### 4.6 `get_config_items()`
+
+读取配置文件的全部配置项，默认读取 `upgrade_config.ini`。
+
+```python
+get_config_items(
+    config_path: str | Path = "upgrade_config.ini",
+    *,
+    project_root: str | Path | None = None,
+) -> dict[str, dict[str, str]]
+```
+
+- 返回 `section -> key -> 原始字符串值` 的嵌套字典，例如 `items["common"]["retry"]`。
+- 返回前先执行完整配置校验；缺失、未知或非法配置会抛出 `ConfigurationError`。
+- 返回值仅包含文件中实际存在的 section 和键；注释不会包含在结果中。
+
+### 4.7 `set_config_item()` / `set_config_items()`
+
+修改或新增配置项，默认修改 `upgrade_config.ini`。
+
+```python
+set_config_item(
+    section: str,
+    key: str,
+    value: str | int | float | bool | Path,
+    *,
+    config_path: str | Path = "upgrade_config.ini",
+    project_root: str | Path | None = None,
+) -> dict[str, dict[str, str]]
+
+set_config_items(
+    updates: Mapping[str, Mapping[str, str | int | float | bool | Path]],
+    *,
+    config_path: str | Path = "upgrade_config.ini",
+    project_root: str | Path | None = None,
+) -> dict[str, dict[str, str]]
+```
+
+行为说明：
+
+- `set_config_items()` 支持一次提交多个 section/key；全部修改先合并，再对完整结果执行与 `load_config()` 相同的校验。
+- 校验失败时不修改原文件；成功后通过同目录临时文件原子替换写回。
+- 修改已有键时保留周围注释、空行和其它 section 内容；新增缺失键时追加到对应 section，新增 section 时追加到文件末尾。
+- 传入额外参数/新键（例如 `common.preflight_co0=true`）仍需通过配置加载器校验；未知键、未知 section、非法版本、`flash_retry != 0` 等都会拒绝写入。
+- 布尔值写为 `true`/`false`；路径与数字转换为字符串。值不能包含换行。
+- 返回修改后的全部配置项，结构与 `get_config_items()` 相同。
+
+示例：
+
+```python
+from xarm_upgrader import set_config_item, set_config_items
+
+set_config_item("common", "reboot_wait_s", "120", config_path="upgrade_config.ini")
+updated = set_config_items(
+    {
+        "common": {"preflight_co0": False},
+        "Versions": {"firmware_xarm": "2.8.2"},
+    },
+    config_path="upgrade_config.ini",
+)
+print(updated["Versions"]["firmware_xarm"])
+```
 
 ## 5. 取消、日志与进度
 
@@ -381,12 +539,35 @@ result = run_upgrade(
 
 `DeviceUnlockResult` 字段：`ip`、`lock_state`、`record`、`removed`、`requires_confirmation`、`error_code`、`message`。`lock_state` 取值来自 `LockState`：`ABSENT`、`HELD`、`STALE`、`UNREADABLE`、`FOREIGN`；只有锁不存在或本机 `STALE` 锁已被确认删除时，`succeeded` 才为真。
 
+### 6.4 当前版本结果 `CurrentVersionsResult`
+
+| 字段/属性 | 说明 |
+| --- | --- |
+| `devices` | `DeviceCurrentVersions` 元组。 |
+| `warnings` | 会话关闭或锁释放失败的批次级警告。 |
+| `cancelled` | 是否被取消。 |
+| `succeeded` | 未取消且所有设备 `succeeded`。 |
+
+`DeviceCurrentVersions` 字段/属性：
+
+| 字段/属性 | 说明 |
+| --- | --- |
+| `ip` | 设备 IP。 |
+| `versions` | 成功时为 `DeviceVersions`（包含 `firmware`、`studio`、`servo`、`end_io`、`safe`、`pwr`）；失败时为 `None`。 |
+| `warnings` | 本次读取警告，例如 Studio 版本读取失败。 |
+| `temporary_enable_used` | 是否执行过临时 CO0/机械臂使能流程（流程结束前已自动恢复）。 |
+| `error_code` | 失败时的稳定错误码；成功时为 `None`。 |
+| `message` | 失败时的可读原因。 |
+| `succeeded` | `error_code is None and versions is not None`。 |
+
+`versions.servo` 是 `AxisVersion` 元组，每项包含 `axis` 与 `Version`；其余五类为单个 `Version | None`。
+
 ## 7. 异常与退出码
 
 SDK 的预期错误分为两类：
 
 1. **批次开始前抛出 `UpgradeAbort` 子类**：例如配置错误 `ConfigurationError`、本地资源错误 `ResourceValidationError`。此时不会进入设备升级流程。
-2. **单台设备失败写入结果**：通过 `DeviceUpgradeResult.state`、`DeviceUpgradeResult.error_code` 或 `ModuleResult.error_code` 获取，不抛出到调用方。
+2. **单台设备失败写入结果**：通过 `DeviceUpgradeResult.state`、`DeviceUpgradeResult.error_code`、`ModuleResult.error_code` 或 `DeviceCurrentVersions.error_code` 获取，不抛出到调用方。当前版本读取的临时控制前置条件失败使用 `DEVICE_CONTROL_FAILED`，恢复失败使用 `VERIFICATION_FAILED`。
 
 如果宿主需要与 CLI 相同的退出码语义，可使用工具提供的映射函数：
 
@@ -407,7 +588,8 @@ else:
 ## 8. 目标与配置约定
 
 - 使用 `config=load_config(...)` 时，配置加载会完成全部结构、键名、数值、路径和版本校验；非法值在任何设备 I/O 之前失败。
-- 未传入 `config` 时，`run_upgrade()`、`reboot_controllers()` 和 `unlock_controllers()` 会按 `config_path`、`project_root` 自动加载配置。
+- 未传入 `config` 时，`run_upgrade()`、`reboot_controllers()`、`unlock_controllers()` 和 `get_current_versions()` 会按 `config_path`、`project_root` 自动加载配置。
+- `get_target_versions()`、`get_config_items()`、`set_config_item()`、`set_config_items()` 默认读取或修改 `upgrade_config.ini`；写入前按完整配置重新校验并原子替换。
 - 配置文件内的包目录、烧写工具目录、日志目录和 IP 文件路径相对于项目根目录解析，并受路径逃逸保护。
 - `common.items` 只控制模块启停，不能改变固定升级顺序：Firmware → Studio → Servo → End IO → Safe → PWR。
 - 版本策略、跨 major 阻断、驱动烧写前置条件及配置字段详见 [CONFIGURATION.md](CONFIGURATION.md) 和 [MODULES.md](MODULES.md)。
@@ -423,4 +605,6 @@ else:
 - [ ] 对 `run_upgrade()` 的配置和本地资源预检错误捕获 `UpgradeAbort`，但对单台设备失败按结果对象处理。
 - [ ] 宿主不会同时对同一台控制器发起多个升级、重启或解锁调用；升级期间禁止其他工具操作该控制器。
 - [ ] 需要删除 `STALE` 设备锁时，由宿主提供明确的交互确认逻辑，不自动确认。
+- [ ] 调用 `get_current_versions()` 时默认保持只读；只有完成现场安全确认后才允许传 `allow_temporary_enable=True`，并检查结果中的 `temporary_enable_used` 与恢复失败错误。
+- [ ] 通过 `set_config_item()` / `set_config_items()` 修改配置前已备份或确认当前配置；写入失败时回读返回值或重新调用 `get_config_items()` 确认状态。
 - [ ] 在目标 Windows/Linux 环境和真实控制器上验证连接、权限、SDK 依赖及升级行为后再投入生产。

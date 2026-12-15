@@ -30,13 +30,13 @@ from xarm_upgrader.devices.xarm_controller.studio_ws import (
 )
 from xarm_upgrader.devices.xarm_controller.verification_output import Co0VerificationOutput
 from xarm_upgrader.devices.xarm_controller.version_reader import (
-    VersionReadResult,
     XArmControllerVersionReader,
 )
 from xarm_upgrader.domain.enums.device import Architecture
 from xarm_upgrader.domain.enums.modules import UpgradeItemType
 from xarm_upgrader.domain.exceptions import (
     ConfigurationError,
+    DeviceControlError,
     DeviceIdentityError,
     DeviceReadError,
     RemoteCommandError,
@@ -44,7 +44,12 @@ from xarm_upgrader.domain.exceptions import (
 )
 from xarm_upgrader.domain.exceptions import ConnectionError as DeviceConnectionError
 from xarm_upgrader.domain.models.commands import RemoteCommandResult
-from xarm_upgrader.domain.models.device import DeviceInfo, DeviceVersions
+from xarm_upgrader.domain.models.device import (
+    ControllerStatus,
+    DeviceInfo,
+    DeviceVersions,
+    VersionReadResult,
+)
 from xarm_upgrader.domain.models.lock import LockEvaluation, LockRecord
 from xarm_upgrader.domain.models.version import Version
 from xarm_upgrader.infrastructure.network.reconnect import wait_until_ready
@@ -420,6 +425,38 @@ class XArmControllerSession:
         """
         return self._require_adapter().read_end_io_version()
 
+    def read_all_versions(self, *, include_studio: bool = True) -> VersionReadResult:
+        """读取全部六类版本，不受配置启用模块范围限制。
+
+        Studio 失败只记 warning 并保留在结果的 warnings 中；SDK 版本失败
+        直接抛 ``DeviceReadError``。``include_studio=False`` 时跳过 Studio，
+        供临时使能后的轮询使用，避免重复建立 WebSocket 连接。
+        """
+        adapter = self._require_adapter()
+        studio_reader = self._studio_reader if include_studio else None
+        if self._version_reader is not None:
+            result = self._version_reader(
+                adapter,
+                studio_reader=studio_reader,
+                strict=False,
+            )
+        else:
+            result = XArmControllerVersionReader(adapter, items=None).read(
+                studio_reader=studio_reader,
+                strict=False,
+            )
+        for warning in result.warnings:
+            self._reporter.for_device(self._ip).warning("version read warning: %s", warning)
+        return result
+
+    def read_studio_version(self) -> Version:
+        """通过 Studio WebSocket 读取 Studio 版本。"""
+        return self._studio_reader()
+
+    def read_controller_status(self) -> ControllerStatus:
+        """读取控制器 state/mode/error_code/warn_code。"""
+        return self._require_adapter().read_controller_status()
+
     def read_motor_enable_states(self) -> tuple[bool, ...]:
         """读取轴 1..N 的电机使能状态；``True`` 表示使能。
 
@@ -479,6 +516,40 @@ class XArmControllerSession:
         """执行一条远程命令；不因非零退出码抛异常。"""
         runner = self._require_runner()
         return runner.run(command, timeout_s=timeout_s, sudo=sudo)
+
+    def set_motor_enable(self, enable: bool) -> None:
+        """写入 ``motion_enable``；成功与否由调用方回读电机状态确认。"""
+        self._call_sdk_writer("motion_enable", enable)
+
+    def set_arm_mode(self, mode: int) -> None:
+        """写入 ``set_mode``；成功与否由调用方回读控制器状态确认。"""
+        self._call_sdk_writer("set_mode", mode)
+
+    def set_arm_state(self, state: int) -> None:
+        """写入 ``set_state``；成功与否由调用方回读控制器状态确认。"""
+        self._call_sdk_writer("set_state", state)
+
+    def _call_sdk_writer(self, method: str, *args: object) -> None:
+        """调用 SDK 写方法；包装 SDK 不稳定异常为 ``DeviceControlError``。"""
+        if self._sdk is None:
+            raise DeviceConnectionError(
+                f"xArm SDK session for {self._ip} is not connected",
+                stage="version-assist",
+            )
+        writer = getattr(self._sdk, method, None)
+        if not callable(writer):
+            raise DeviceControlError(
+                f"xArm SDK does not provide {method}",
+                stage="version-assist",
+            )
+        try:
+            writer(*args)
+        except Exception as exc:
+            raise DeviceControlError(
+                f"xArm SDK {method} failed: {exc}",
+                stage="version-assist",
+                cause=exc,
+            ) from exc
 
     def upload_file(
         self,

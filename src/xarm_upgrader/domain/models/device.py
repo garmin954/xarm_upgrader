@@ -57,3 +57,21 @@ class DeviceVersions:
             UpgradeItemType.SAFE: self.safe,
             UpgradeItemType.PWR: self.pwr,
         }[item]
+
+
+@dataclass(frozen=True, slots=True)
+class VersionReadResult:
+    """一次版本读取的结果与警告。"""
+
+    versions: DeviceVersions
+    warnings: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class ControllerStatus:
+    """控制器当前状态；用于临时使能前的安全检查与回读确认。"""
+
+    state: int
+    mode: int
+    error_code: int
+    warn_code: int

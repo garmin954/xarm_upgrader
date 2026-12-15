@@ -134,6 +134,10 @@ raise SystemExit(int(exit_code_for_batch(result)))
 - 设备锁检查/删除：`from xarm_upgrader import unlock_controllers`，返回
   `UnlockCommandResult`；传入 `confirm=callable(record) -> bool` 才允许删除
   `STALE` 锁，不传则只检查。
+- 当前版本与配置辅助：`get_current_versions()`（默认只读；显式传
+  `allow_temporary_enable=True` 才允许临时置高 CO0/使能并自动恢复）、
+  `get_target_versions()`、`get_config_items()`、`set_config_item()` /
+  `set_config_items()`；后两者校验失败时不修改配置文件。
 - 完整可运行示例见 [`examples/library_usage.py`](examples/library_usage.py)。
 - 详细参数、结果模型、取消与日志接入说明见 [Python API 接入指南](docs/API_INTEGRATION.md)。
 

@@ -12,8 +12,17 @@ from pathlib import Path
 import pytest
 
 from tests.support import BASE_CONFIG, FIRMWARE_PACKAGE, write_firmware_package
-from xarm_upgrader.api import reboot_controllers, run_upgrade
+from xarm_upgrader.api import (
+    get_config_items,
+    get_current_versions,
+    get_target_versions,
+    reboot_controllers,
+    run_upgrade,
+    set_config_item,
+    set_config_items,
+)
 from xarm_upgrader.application.cancellation_service import CancellationToken
+from xarm_upgrader.application.current_versions_command import CurrentVersionsResult
 from xarm_upgrader.application.models import BatchRequest
 from xarm_upgrader.application.reboot_command import RebootCommandResult
 from xarm_upgrader.config.models import AppConfig
@@ -193,3 +202,78 @@ def test_corrupt_package_blocks_the_batch_before_any_device(
 
     assert caught.value.code is ErrorCode.RESOURCE_INVALID
     assert manager.requests == [], "本地预检失败时不得创建批次或连接设备"
+
+
+def test_get_current_versions_requires_explicit_targets(app_config: AppConfig) -> None:
+    with pytest.raises(ConfigurationError):
+        get_current_versions(config=app_config)
+
+
+def test_get_current_versions_forwards_options_to_command(
+    app_config: AppConfig,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    recorded: dict[str, object] = {}
+
+    class Command:
+        def __init__(self, factory=None, *, reporter=None):
+            recorded["factory"] = factory
+            recorded["reporter"] = reporter
+
+        def run(
+            self,
+            ips,
+            config,
+            *,
+            allow_temporary_enable=False,
+            cancellation=None,
+        ):
+            recorded["ips"] = ips
+            recorded["config"] = config
+            recorded["allow_temporary_enable"] = allow_temporary_enable
+            recorded["cancellation"] = cancellation
+            return CurrentVersionsResult(devices=())
+
+    monkeypatch.setattr("xarm_upgrader.api.CurrentVersionsCommand", Command)
+    token = CancellationToken()
+    marker = object()
+
+    result = get_current_versions(
+        "192.168.1.50",
+        config=app_config,
+        allow_temporary_enable=True,
+        cancellation=token,
+        factory=marker,  # type: ignore[arg-type]
+    )
+
+    assert result.devices == ()
+    assert recorded["ips"] == ("192.168.1.50",)
+    assert recorded["config"] is app_config
+    assert recorded["allow_temporary_enable"] is True
+    assert recorded["cancellation"] is token
+    assert recorded["factory"] is marker
+
+
+def test_config_helpers_are_public_and_work_from_package_root(
+    tmp_path: Path,
+) -> None:
+    import xarm_upgrader
+
+    path = tmp_path / "upgrade_config.ini"
+    path.write_text(BASE_CONFIG, encoding="utf-8")
+
+    assert xarm_upgrader.get_config_items(path)["common"]["retry"] == "1"
+    assert xarm_upgrader.get_target_versions(path)["firmware"] == "2.8.2"
+    assert (
+        xarm_upgrader.set_config_item("common", "retry", "2", config_path=path)["common"]["retry"]
+        == "2"
+    )
+    updated = xarm_upgrader.set_config_items(
+        {"common": {"retry": "1"}},
+        config_path=path,
+    )
+    assert updated["common"]["retry"] == "1"
+    assert get_config_items(path)["common"]["retry"] == "1"
+    assert get_target_versions(path)["pwr"] == "5.6.11"
+    assert set_config_item("common", "retry", "0", config_path=path)["common"]["retry"] == "0"
+    assert set_config_items({"common": {"retry": "1"}}, config_path=path)["common"]["retry"] == "1"

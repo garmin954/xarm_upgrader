@@ -47,6 +47,10 @@ class FakeSdk:
         self._tgpio: Any = (0, "3.1.7")
         self._power_board: Any = (0, [5, 6, 11, 5, 6, 15])
         self._motor_enable_states: Any = (0, 0, 0, -1, -1, -1, -1, -1)
+        self._state: Any = 0
+        self._mode: Any = 0
+        self._error_code: Any = 0
+        self._warn_code: Any = 0
         for key, value in overrides.items():
             setattr(self, f"_{key}", value)
         # 模拟版本串解析后的属性值：只有机型
@@ -77,6 +81,22 @@ class FakeSdk:
     @property
     def motor_enable_states(self) -> Any:
         return self._motor_enable_states
+
+    @property
+    def state(self) -> Any:
+        return self._state
+
+    @property
+    def mode(self) -> Any:
+        return self._mode
+
+    @property
+    def error_code(self) -> Any:
+        return self._error_code
+
+    @property
+    def warn_code(self) -> Any:
+        return self._warn_code
 
     @property
     def arm(self) -> FakeArm:
@@ -350,3 +370,23 @@ def test_motor_enable_accepts_booleans() -> None:
     sdk = FakeSdk(motor_enable_states=(False, True, False, -1, -1, -1, -1, -1))
 
     assert XArmSdkAdapter(sdk).read_motor_enable_states() == (False, True, False)
+
+
+def test_read_controller_status_returns_integer_fields() -> None:
+    sdk = FakeSdk(state=4, mode=1, error_code=0, warn_code=2)
+
+    status = XArmSdkAdapter(sdk).read_controller_status()
+
+    assert (status.state, status.mode, status.error_code, status.warn_code) == (
+        4,
+        1,
+        0,
+        2,
+    )
+
+
+def test_read_controller_status_rejects_missing_or_non_integer_field() -> None:
+    with pytest.raises(DeviceReadError):
+        XArmSdkAdapter(FakeSdk(state="0")).read_controller_status()
+    with pytest.raises(DeviceReadError):
+        XArmSdkAdapter(FakeSdk(mode=None)).read_controller_status()
