@@ -14,7 +14,6 @@ from xarm_upgrader.application.upgrade_orchestrator import UpgradeOrchestrator
 from xarm_upgrader.domain.cancellation import CancellationCheck
 from xarm_upgrader.domain.enums.states import DeviceState, ModuleState
 from xarm_upgrader.domain.exceptions import UpgradeAbort
-from xarm_upgrader.domain.models.results import BatchResult, DeviceUpgradeResult
 from xarm_upgrader.domain.ports import DeviceSession
 from xarm_upgrader.progress import (
     DEFAULT_PROGRESS_REPORTER,
@@ -23,6 +22,7 @@ from xarm_upgrader.progress import (
     ProgressLogger,
     ProgressReporter,
 )
+from xarm_upgrader.results import BatchResult, DeviceUpgradeResult
 
 
 class BatchManager:

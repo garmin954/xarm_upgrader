@@ -12,7 +12,7 @@ CLI 用法见 [README](../README.md)；配置项与升级包规范见 [CONFIGURA
 - 设备连接、架构校验、身份/SN/机型/控制器校验、版本校验、包校验和设备锁均由工具内部执行，调用方不能通过 API 绕过。
 - 单台设备在连接、预检、升级、重启或复检阶段的失败会记录在返回结果中，不会让整个批次抛出异常；操作员取消会停止后续设备，并在结果中标记 `cancelled`。
 - 导入 `xarm_upgrader` 不会配置全局日志、不会安装信号处理器，也不会修改解释器的全局设置。
-- 包的公开 API 只导出状态化门面 `XarmUpgrader`（以及 `__version__`）；CLI 与 Python 接入共用同一个门面。除 `XarmUpgrader` 与 `__version__` 外，内部实现不对接入方承诺稳定接口。
+- 包公开导出状态化门面 `XarmUpgrader`、`__version__`，以及结果契约（所有操作结果类型、`Version`/`DeviceVersions`/`AxisVersion` 等值类型、`ErrorCode`/状态枚举、`LockRecord`/`LockState`、`UpgradeAbort`）。结果契约同时由 `xarm_upgrader.results` 拥有并从包根重导出；CLI 与 Python 接入共用同一个门面。除这些公开导出外，内部实现不对接入方承诺稳定接口。
 
 ## 2. 安装
 
@@ -46,9 +46,8 @@ dependencies = [
 ```python
 import logging
 
-from xarm_upgrader import XarmUpgrader
+from xarm_upgrader import UpgradeAbort, XarmUpgrader
 from xarm_upgrader.application.cancellation_service import CancellationToken
-from xarm_upgrader.domain.exceptions import UpgradeAbort
 from xarm_upgrader.exit_codes import exit_code_for_batch, exit_code_for_error
 
 logging.basicConfig(level=logging.INFO)
@@ -88,11 +87,35 @@ report = PreflightService().validate_local_resources(upgrader.config)
 
 ## 4. 公开 API
 
-包根导出：
+包根导出门面、版本与公开结果契约；结果契约也可直接从 `xarm_upgrader.results` 导入：
 
 ```python
-from xarm_upgrader import XarmUpgrader, __version__
+from xarm_upgrader import (
+    AxisVersion,
+    BatchResult,
+    CurrentVersionsResult,
+    DeviceCurrentVersions,
+    DeviceRebootResult,
+    DeviceState,
+    DeviceUnlockResult,
+    DeviceUpgradeResult,
+    DeviceVersions,
+    ErrorCode,
+    LockRecord,
+    LockState,
+    ModuleResult,
+    ModuleState,
+    RebootCommandResult,
+    UnlockCommandResult,
+    UpgradeAbort,
+    UpgradeItemType,
+    Version,
+    XarmUpgrader,
+    __version__,
+)
 ```
+
+旧的内部结果路径（如 `xarm_upgrader.domain.models.results` 与各 `application/*_command` 模块）保留 re-export 兼容，但新接入应使用包根或 `xarm_upgrader.results`。
 
 ### 4.1 `XarmUpgrader` 构造
 
@@ -216,7 +239,7 @@ upgrader.unlock(
 示例：让宿主界面或交互终端确认删除：
 
 ```python
-from xarm_upgrader.domain.models.lock import LockRecord
+from xarm_upgrader import LockRecord
 
 
 def confirm(record: LockRecord) -> bool:
@@ -384,8 +407,7 @@ print(upgrader.get_target_versions())
 ```python
 import logging
 
-from xarm_upgrader import XarmUpgrader
-from xarm_upgrader.domain.models.lock import LockRecord
+from xarm_upgrader import LockRecord, XarmUpgrader
 
 logging.basicConfig(level=logging.INFO)
 
@@ -510,6 +532,8 @@ upgrader = XarmUpgrader(
 
 ## 6. 结果模型
 
+本节的公开结果类型均从 `xarm_upgrader` 或 `xarm_upgrader.results` 导入；旧内部路径仅作兼容保留。
+
 ### 6.1 升级结果 `BatchResult`
 
 | 字段/属性 | 说明 |
@@ -606,8 +630,8 @@ API 的预期错误分为两类：
 如果宿主需要与 CLI 相同的退出码语义，可使用工具提供的映射函数：
 
 ```python
+from xarm_upgrader import UpgradeAbort
 from xarm_upgrader.exit_codes import exit_code_for_batch, exit_code_for_error
-from xarm_upgrader.domain.exceptions import UpgradeAbort
 
 try:
     result = upgrader.run()

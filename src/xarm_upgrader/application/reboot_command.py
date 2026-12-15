@@ -13,7 +13,6 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass
 
 from xarm_upgrader.application.cancellation_service import CancellationToken
 from xarm_upgrader.application.device_snapshot_reader import DeviceSnapshotReader
@@ -22,7 +21,6 @@ from xarm_upgrader.application.ports import DeviceFactory
 from xarm_upgrader.application.reboot_service import RebootService
 from xarm_upgrader.config.models import AppConfig
 from xarm_upgrader.domain.cancellation import CancellationCheck
-from xarm_upgrader.domain.enums.errors import ErrorCode
 from xarm_upgrader.domain.exceptions import UpgradeAbort, UpgradeCancelled
 from xarm_upgrader.domain.ports import DeviceSession
 from xarm_upgrader.progress import (
@@ -30,39 +28,7 @@ from xarm_upgrader.progress import (
     ProgressEvent,
     ProgressReporter,
 )
-
-
-@dataclass(frozen=True, slots=True)
-class DeviceRebootResult:
-    """一台控制器的主动重启结果。"""
-
-    ip: str
-    attempted: bool = False
-    ready: bool = False
-    waited_s: float = 0.0
-    error_code: ErrorCode | None = None
-    message: str | None = None
-
-    @property
-    def succeeded(self) -> bool:
-        return self.attempted and self.ready and self.error_code is None
-
-
-@dataclass(frozen=True, slots=True)
-class RebootCommandResult:
-    """一次主动重启发起的汇总。"""
-
-    devices: tuple[DeviceRebootResult, ...]
-    warnings: tuple[str, ...] = ()
-    cancelled: bool = False
-
-    @property
-    def succeeded(self) -> bool:
-        return not self.cancelled and all(device.succeeded for device in self.devices)
-
-    @property
-    def ready_devices(self) -> tuple[DeviceRebootResult, ...]:
-        return tuple(device for device in self.devices if device.succeeded)
+from xarm_upgrader.results import DeviceRebootResult, RebootCommandResult
 
 
 class RebootCommand:

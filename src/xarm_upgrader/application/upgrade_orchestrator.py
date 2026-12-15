@@ -35,7 +35,6 @@ from xarm_upgrader.domain.exceptions import (
     UpgradeCancelled,
     VerificationError,
 )
-from xarm_upgrader.domain.models.results import DeviceUpgradeResult, ModuleResult
 from xarm_upgrader.domain.models.upgrade import UpgradeItem, UpgradePlan
 from xarm_upgrader.domain.ports import DeviceSession
 from xarm_upgrader.progress import (
@@ -44,6 +43,7 @@ from xarm_upgrader.progress import (
     ProgressLogger,
     ProgressReporter,
 )
+from xarm_upgrader.results import DeviceUpgradeResult, ModuleResult
 
 T = TypeVar("T")
 

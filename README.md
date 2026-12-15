@@ -88,9 +88,8 @@ python -m pip install "/path/to/xarm-batch-upgrader[device]"
 ```python
 import logging
 
-from xarm_upgrader import XarmUpgrader
+from xarm_upgrader import UpgradeAbort, XarmUpgrader
 from xarm_upgrader.application.cancellation_service import CancellationToken
-from xarm_upgrader.domain.exceptions import UpgradeAbort
 from xarm_upgrader.exit_codes import exit_code_for_batch, exit_code_for_error
 
 logging.basicConfig(level=logging.INFO)
@@ -116,7 +115,8 @@ raise SystemExit(int(exit_code_for_batch(result)))
 
 要点：
 
-- `XarmUpgrader` 是唯一公开入口；可用 `XarmUpgrader(ips, config, log, ip_file)`
+- 公开入口是 `XarmUpgrader`，公开结果契约（结果类型、状态、错误码及依赖值类型）
+  由 `xarm_upgrader.results` 拥有并从包根导出；可用 `XarmUpgrader(ips, config, log, ip_file)`
   初始化并复用配置、目标 IP 与日志设置。单台设备的失败不会抛异常，而是记录在
   `result.devices[*].state` / `error_code`。只有批次开始前的配置、本地资源、
   参数类错误会抛 `UpgradeAbort`。

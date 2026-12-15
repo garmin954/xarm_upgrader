@@ -9,22 +9,24 @@ from collections.abc import Sequence
 
 from xarm_upgrader import cli_runtime
 from xarm_upgrader._version import __version__
-from xarm_upgrader.application.reboot_command import RebootCommandResult
-from xarm_upgrader.application.unlock_command import UnlockCommandResult
 from xarm_upgrader.config.loader import DEFAULT_CONFIG_PATH
-from xarm_upgrader.domain.enums.states import DeviceState, ModuleState
 from xarm_upgrader.domain.exceptions import UpgradeAbort
-from xarm_upgrader.domain.models.lock import LockRecord, LockState
-from xarm_upgrader.domain.models.results import (
-    BatchResult,
-    DeviceUpgradeResult,
-    ModuleResult,
-)
-from xarm_upgrader.domain.models.version import Version
 from xarm_upgrader.exit_codes import (
     ExitCode,
     exit_code_for_batch,
     exit_code_for_error,
+)
+from xarm_upgrader.results import (
+    BatchResult,
+    DeviceState,
+    DeviceUpgradeResult,
+    LockRecord,
+    LockState,
+    ModuleResult,
+    ModuleState,
+    RebootCommandResult,
+    UnlockCommandResult,
+    Version,
 )
 
 

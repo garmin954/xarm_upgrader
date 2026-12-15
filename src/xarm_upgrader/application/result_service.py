@@ -12,7 +12,7 @@ from xarm_upgrader.config.models import AppConfig
 from xarm_upgrader.domain.enums.errors import ErrorCode
 from xarm_upgrader.domain.enums.states import DeviceState, ModuleState
 from xarm_upgrader.domain.exceptions import UpgradeAbort
-from xarm_upgrader.domain.models.results import (
+from xarm_upgrader.results import (
     BatchResult,
     DeviceUpgradeResult,
     ModuleResult,

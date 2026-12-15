@@ -4,14 +4,13 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from typing import TypeVar, cast
 
 from xarm_upgrader.application.cancellation_service import CancellationToken
 from xarm_upgrader.application.ports import DeviceFactory
 from xarm_upgrader.config.models import AppConfig
 from xarm_upgrader.domain.cancellation import CancellationCheck
-from xarm_upgrader.domain.enums.errors import ErrorCode
 from xarm_upgrader.domain.exceptions import (
     DeviceControlError,
     DeviceIdentityError,
@@ -22,13 +21,13 @@ from xarm_upgrader.domain.exceptions import (
     VerificationError,
 )
 from xarm_upgrader.domain.models.device import (
-    DeviceVersions,
     VersionReadResult,
 )
 from xarm_upgrader.domain.policies.architecture import ensure_supported_architecture
 from xarm_upgrader.domain.policies.identity import ensure_upgrade_supported
 from xarm_upgrader.domain.ports import VersionSnapshotSession
 from xarm_upgrader.progress import DEFAULT_PROGRESS_REPORTER, ProgressLogger, ProgressReporter
+from xarm_upgrader.results import CurrentVersionsResult, DeviceCurrentVersions
 
 #: 等待电机使能状态上报的默认时限。
 MOTOR_STATE_TIMEOUT_S = 10.0
@@ -40,35 +39,6 @@ VERSION_TIMEOUT_S = 30.0
 POLL_S = 0.5
 
 _T = TypeVar("_T")
-
-
-@dataclass(frozen=True, slots=True)
-class DeviceCurrentVersions:
-    """一台控制器的当前版本读取结果。"""
-
-    ip: str
-    versions: DeviceVersions | None = None
-    error_code: ErrorCode | None = None
-    message: str | None = None
-    warnings: tuple[str, ...] = ()
-    temporary_enable_used: bool = False
-
-    @property
-    def succeeded(self) -> bool:
-        return self.error_code is None and self.versions is not None
-
-
-@dataclass(frozen=True, slots=True)
-class CurrentVersionsResult:
-    """一次当前版本读取的汇总结果。"""
-
-    devices: tuple[DeviceCurrentVersions, ...]
-    warnings: tuple[str, ...] = ()
-    cancelled: bool = False
-
-    @property
-    def succeeded(self) -> bool:
-        return not self.cancelled and all(device.succeeded for device in self.devices)
 
 
 class CurrentVersionsCommand:

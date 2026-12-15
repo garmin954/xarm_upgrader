@@ -10,9 +10,9 @@ from __future__ import annotations
 from typing import Any
 
 from xarm_upgrader.domain.models.device import DeviceInfo, DeviceVersions
-from xarm_upgrader.domain.models.results import BatchResult
 from xarm_upgrader.domain.models.upgrade import UpgradeItem, UpgradePlan
 from xarm_upgrader.domain.models.version import Version
+from xarm_upgrader.results import BatchResult
 
 
 def version_text(version: Version | None, *, missing: str | None = None) -> str | None:

@@ -32,12 +32,16 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
+from pprint import
 
 from xarm_upgrader import XarmUpgrader, __version__
-from xarm_upgrader.domain.exceptions import UpgradeAbort
-from xarm_upgrader.domain.models.results import BatchResult, DeviceUpgradeResult
-from xarm_upgrader.domain.models.version import Version
 from xarm_upgrader.exit_codes import exit_code_for_batch, exit_code_for_error
+from xarm_upgrader.results import (
+    BatchResult,
+    DeviceUpgradeResult,
+    UpgradeAbort,
+    Version,
+)
 
 LOGGER = logging.getLogger("host-app.xarm")
 
@@ -51,15 +55,21 @@ TARGET_IPS = ("192.168.1.76",)
 def report_batch(result: BatchResult) -> None:
     """把 SDK 返回的不可变批次结果投影到宿主自己的日志。"""
     duration = "-" if result.duration_s is None else f"{result.duration_s:.1f}s"
+    print("------------------------------------------------------")
+
     LOGGER.info(
-        "batch: succeeded=%s cancelled=%s devices=%d duration=%s",
+        "batch: succeeded=%s cancelled=%s devices=%d successful=%d failed=%d duration=%s",
         result.succeeded,
         result.cancelled,
         len(result.devices),
+        len(result.successful_devices),
+        len(result.failed_devices),
         duration,
     )
     for device in result.devices:
         _report_device(device)
+    for warning in result.warnings:
+        LOGGER.warning("batch warning: %s", warning)
 
 
 def _report_device(device: DeviceUpgradeResult) -> None:

@@ -8,7 +8,6 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
 
 from xarm_upgrader.application.cancellation_service import CancellationToken
 from xarm_upgrader.application.device_snapshot_reader import DeviceSnapshotReader
@@ -20,43 +19,10 @@ from xarm_upgrader.domain.exceptions import UpgradeAbort, UpgradeCancelled
 from xarm_upgrader.domain.models.lock import LockRecord, LockState
 from xarm_upgrader.domain.ports import DeviceSession
 from xarm_upgrader.progress import DEFAULT_PROGRESS_REPORTER, ProgressLogger, ProgressReporter
+from xarm_upgrader.results import DeviceUnlockResult, UnlockCommandResult
 
 #: 删除 STALE 锁前的人工确认回调；返回 ``True`` 才允许删除。
 LockRemovalConfirmation = Callable[[LockRecord], bool]
-
-
-@dataclass(frozen=True, slots=True)
-class DeviceUnlockResult:
-    """一台控制器的锁检查/删除结果。"""
-
-    ip: str
-    lock_state: LockState | None = None
-    record: LockRecord | None = None
-    removed: bool = False
-    requires_confirmation: bool = False
-    error_code: ErrorCode | None = None
-    message: str | None = None
-
-    @property
-    def succeeded(self) -> bool:
-        if self.error_code is not None:
-            return False
-        if self.lock_state is LockState.ABSENT:
-            return True
-        return self.removed
-
-
-@dataclass(frozen=True, slots=True)
-class UnlockCommandResult:
-    """一次解锁命令的汇总。"""
-
-    devices: tuple[DeviceUnlockResult, ...]
-    warnings: tuple[str, ...] = ()
-    cancelled: bool = False
-
-    @property
-    def succeeded(self) -> bool:
-        return not self.cancelled and all(device.succeeded for device in self.devices)
 
 
 class UnlockCommand:

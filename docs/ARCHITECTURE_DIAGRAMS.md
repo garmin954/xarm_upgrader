@@ -60,7 +60,8 @@ flowchart TB
     subgraph ENTRY["入口层"]
         CLI["cli.py<br/>参数 / 打印 / 退出码"]
         CR["cli_runtime.py<br/>入口策略 / 目标 / 日志 / 取消"]
-        UP["upgrader.py<br/>XarmUpgrader 唯一公开入口"]
+        UP["upgrader.py<br/>XarmUpgrader 唯一公开操作入口"]
+        RESULT["results.py<br/>公开 SDK 结果契约"]
         OPS["operations.py<br/>build_batch_manager / build_xarm_upgrader 组合点"]
         CLI --> CR
         CR --> UP
@@ -158,7 +159,7 @@ flowchart TB
 
 ```mermaid
 flowchart LR
-    ENTRY["cli.py / cli_runtime.py / upgrader.py"] --> OPS["operations.py"]
+    ENTRY["cli.py / cli_runtime.py / upgrader.py / results.py"] --> OPS["operations.py"]
     OPS --> APP["application/"]
     OPS --> CFG["config/"]
     OPS --> DEV["devices/"]
@@ -194,7 +195,7 @@ flowchart LR
 
 | 导入方 \ 被导入 | domain | config | application | devices | upgrades | infrastructure | progress |
 |---|---|---|---|---|---|---|---|
-| `cli.py` / `cli_runtime.py` / `upgrader.py` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅（logging / run_output） | ✅ |
+| `cli.py` / `cli_runtime.py` / `upgrader.py` / `results.py` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅（logging / run_output） | ✅ |
 | `operations.py` | ✅ | ✅ | ✅ | ✅（组合根） | ✅（registry） | ✅（logging） | ✅ |
 | `application/` | ✅ | ✅ | — | ❌ | ✅（validation / base） | ❌ | ✅ |
 | `devices/` | ✅ | ❌ | ❌ | — | ❌ | ✅ | ✅ |
@@ -404,7 +405,8 @@ flowchart LR
 
 ```text
 src/xarm_upgrader/
-├── upgrader.py             # XarmUpgrader 唯一公开入口
+├── upgrader.py             # XarmUpgrader 唯一公开操作入口
+├── results.py              # 公开 SDK 结果契约（结果模型/状态/错误码）
 ├── operations.py           # build_batch_manager / build_xarm_upgrader 组合点
 ├── cli.py                  # 参数、打印、退出码
 ├── cli_runtime.py          # CLI 入口策略：目标 / 输出生命周期 / 取消 / 调用

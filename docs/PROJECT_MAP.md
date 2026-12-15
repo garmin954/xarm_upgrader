@@ -28,7 +28,7 @@
 flowchart TB
     subgraph ENTRY["入口层"]
         CLI["CLI<br/>upgrade.py / cli.py"]
-        API["Public API<br/>upgrader.py::XarmUpgrader"]
+        API["Public API<br/>upgrader.py::XarmUpgrader<br/>results.py::结果契约"]
         CFG["配置与 IP 解析<br/>config/loader.py / config/ips.py"]
     end
 
@@ -129,7 +129,8 @@ flowchart LR
     ROOT --> ENTRY["入口"]
     ENTRY --> E1["cli.py<br/>参数 / 打印 / 退出码"]
     ENTRY --> E6["cli_runtime.py<br/>目标 / 日志生命周期 / 取消 / 调度"]
-    ENTRY --> E4["upgrader.py<br/>XarmUpgrader 唯一公开入口"]
+    ENTRY --> E4["upgrader.py<br/>XarmUpgrader 唯一公开操作入口"]
+    ENTRY --> E7["results.py<br/>公开 SDK 结果契约"]
     ENTRY --> E5["operations.py<br/>build_batch_manager / build_xarm_upgrader 组合点"]
     ENTRY --> E3["exit_codes.py"]
 

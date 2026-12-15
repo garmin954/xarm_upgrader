@@ -9,7 +9,7 @@ from xarm_upgrader.domain.exceptions import (
     ResourceValidationError,
     UpgradeAbort,
 )
-from xarm_upgrader.domain.models.results import BatchResult
+from xarm_upgrader.results import BatchResult
 
 
 class ExitCode(IntEnum):

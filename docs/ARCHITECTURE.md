@@ -31,7 +31,7 @@ Infrastructure (SSH, SDK, Serial, FS, Process, Logging)
 `cli.py` 只解析参数、渲染结果、映射退出码；目标策略、日志生命周期、取消与具体操作调用集中在 `cli_runtime.py`，统一通过 `XarmUpgrader` 执行。不得包含升级业务逻辑。
 
 ### Public API
-`upgrader.py` 的 `XarmUpgrader` 是唯一公开 Python 入口，持有配置、目标 IP 与日志/进度设置，并直接构造升级、重启、解锁与版本读取命令；CLI 与 Python 接入共用 `XarmUpgrader`。`config/state.py` 的 `ConfigState` 统一管理配置快照与持久化，`config/targets.py` 的 `TargetPolicy`/`TargetSet` 统一目标规则，`infrastructure/logging/run_output.py` 的 `RunOutput` 统一输出生命周期。`operations.py` 保留诊断脚本与门面共享的 `build_batch_manager()` 与 `build_xarm_upgrader()` 组合点；设备工厂 seam 只在这些组合点注入，不进入 `XarmUpgrader` 公开构造接口。
+`upgrader.py` 的 `XarmUpgrader` 是唯一公开操作入口，持有配置、目标 IP 与日志/进度设置，并直接构造升级、重启、解锁与版本读取命令；CLI 与 Python 接入共用 `XarmUpgrader`。`results.py` 是公开 SDK 结果契约的唯一归属：所有操作结果模型、依赖值类型、状态/错误枚举与异常基类在这里统一导出，并从包根重导出；旧内部结果路径保留 re-export 兼容。`config/state.py` 的 `ConfigState` 统一管理配置快照与持久化，`config/targets.py` 的 `TargetPolicy`/`TargetSet` 统一目标规则，`infrastructure/logging/run_output.py` 的 `RunOutput` 统一输出生命周期。`operations.py` 保留诊断脚本与门面共享的 `build_batch_manager()` 与 `build_xarm_upgrader()` 组合点；设备工厂 seam 只在这些组合点注入，不进入 `XarmUpgrader` 公开构造接口。
 
 ### Application Layer
 编排批次、单设备升级、前置检查、重启、复检、取消和结果汇总。
@@ -65,7 +65,8 @@ xarm-batch-upgrader/
 ├── scripts/                  # 诊断与联调脚本（共用 probes/）
 ├── src/xarm_upgrader/
 │   ├── __init__.py
-│   ├── upgrader.py           # XarmUpgrader 唯一公开入口
+│   ├── upgrader.py           # XarmUpgrader 唯一公开操作入口
+│   ├── results.py            # 公开 SDK 结果契约（结果模型/状态/错误码）
 │   ├── operations.py         # build_batch_manager / build_xarm_upgrader 组合点
 │   ├── cli.py                # 参数解析、结果渲染、退出码映射
 │   ├── cli_runtime.py        # CLI 入口策略：目标/日志/取消/操作调用

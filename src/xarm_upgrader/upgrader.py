@@ -10,18 +10,14 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
-from xarm_upgrader.application.current_versions_command import (
-    CurrentVersionsCommand,
-    CurrentVersionsResult,
-)
+from xarm_upgrader.application.current_versions_command import CurrentVersionsCommand
 from xarm_upgrader.application.models import BatchRequest
 from xarm_upgrader.application.ports import DeviceFactory
 from xarm_upgrader.application.preflight_service import PreflightService
-from xarm_upgrader.application.reboot_command import RebootCommand, RebootCommandResult
+from xarm_upgrader.application.reboot_command import RebootCommand
 from xarm_upgrader.application.unlock_command import (
     LockRemovalConfirmation,
     UnlockCommand,
-    UnlockCommandResult,
 )
 from xarm_upgrader.config.models import AppConfig
 from xarm_upgrader.config.state import ConfigState
@@ -29,10 +25,15 @@ from xarm_upgrader.config.store import ConfigSections, ConfigValue
 from xarm_upgrader.config.targets import TargetPolicy
 from xarm_upgrader.devices.device_factory import XArmControllerFactory
 from xarm_upgrader.domain.cancellation import CancellationCheck
-from xarm_upgrader.domain.models.results import BatchResult
 from xarm_upgrader.infrastructure.logging.run_output import LogSource, RunOutput
 from xarm_upgrader.operations import build_batch_manager
 from xarm_upgrader.progress import ProgressReporter
+from xarm_upgrader.results import (
+    BatchResult,
+    CurrentVersionsResult,
+    RebootCommandResult,
+    UnlockCommandResult,
+)
 
 
 class XarmUpgrader:

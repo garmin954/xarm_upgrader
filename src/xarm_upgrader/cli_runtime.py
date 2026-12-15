@@ -12,17 +12,13 @@ from xarm_upgrader.application.cancellation_service import (
     CancellationToken,
 )
 from xarm_upgrader.application.preflight_service import LocalResourceReport, PreflightService
-from xarm_upgrader.application.reboot_command import RebootCommandResult
-from xarm_upgrader.application.unlock_command import (
-    LockRemovalConfirmation,
-    UnlockCommandResult,
-)
+from xarm_upgrader.application.unlock_command import LockRemovalConfirmation
 from xarm_upgrader.config.loader import load_config
 from xarm_upgrader.config.models import AppConfig
 from xarm_upgrader.config.targets import TargetPolicy
-from xarm_upgrader.domain.models.results import BatchResult
 from xarm_upgrader.infrastructure.logging.run_output import RunOutput
 from xarm_upgrader.progress import ProgressReporter
+from xarm_upgrader.results import BatchResult, RebootCommandResult, UnlockCommandResult
 from xarm_upgrader.upgrader import XarmUpgrader
 
 
