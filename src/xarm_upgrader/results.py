@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
-from xarm_upgrader.domain.enums.device import ArmModel, ControllerModel
+from xarm_upgrader.domain.enums.device import ArmModel
 from xarm_upgrader.domain.enums.errors import ErrorCode
 from xarm_upgrader.domain.enums.modules import UpgradeItemType
 from xarm_upgrader.domain.enums.states import DeviceState, ModuleState
@@ -80,11 +80,12 @@ class DeviceUpgradeResult:
     message: str | None = None
     started_at: datetime | None = None
     finished_at: datetime | None = None
-    #: 身份在预检成功生成计划后才写入结果；预检未完成时为 ``None``。
+    #: 预检读到身份后即使后续校验失败也会回填；连接或读取身份前失败时为 ``None``。
     arm_sn: str | None = None
     arm_model: ArmModel | None = None
+    #: 按 SDK 轴数得到的机型，例如 ``xarm5`` / ``xarm6`` / ``xarm7``。
+    xarm_type: str | None = None
     controller_sn: str | None = None
-    controller_model: ControllerModel | None = None
 
     @property
     def succeeded(self) -> bool:
@@ -104,10 +105,8 @@ class DeviceUpgradeResult:
             "succeeded": self.succeeded,
             "arm_sn": self.arm_sn,
             "arm_model": None if self.arm_model is None else self.arm_model.value,
+            "xarm_type": self.xarm_type,
             "controller_sn": self.controller_sn,
-            "controller_model": (
-                None if self.controller_model is None else self.controller_model.value
-            ),
             "error_code": None if self.error_code is None else self.error_code.value,
             "message": self.message,
             "started_at": _datetime_text(self.started_at),
@@ -265,7 +264,6 @@ __all__ = [
     "ArmModel",
     "AxisVersion",
     "BatchResult",
-    "ControllerModel",
     "CurrentVersionsResult",
     "DeviceCurrentVersions",
     "DeviceRebootResult",

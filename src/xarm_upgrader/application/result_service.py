@@ -49,8 +49,8 @@ class ResultService:
             finished_at=utcnow(),
             arm_sn=None if identity is None else identity.arm_sn,
             arm_model=None if identity is None else identity.arm_model,
+            xarm_type=None if identity is None else f"xarm{identity.axis_count}",
             controller_sn=None if identity is None else identity.controller_sn,
-            controller_model=None if identity is None else identity.controller_model,
         )
 
     def failure_device(

@@ -13,6 +13,7 @@ from xarm_upgrader.application.device_snapshot_reader import DeviceSnapshotReade
 from xarm_upgrader.application.models import BatchRequest
 from xarm_upgrader.application.plan_assembler import PlanAssembler
 from xarm_upgrader.config.models import AppConfig
+from xarm_upgrader.domain.exceptions import UpgradeAbort
 from xarm_upgrader.domain.models.upgrade import UpgradePlan
 from xarm_upgrader.domain.ports import DeviceSession
 from xarm_upgrader.progress import DEFAULT_PROGRESS_REPORTER, ProgressReporter
@@ -62,7 +63,12 @@ class PreflightService:
     def build_plan(self, session: DeviceSession, request: BatchRequest) -> UpgradePlan:
         """读取设备快照并装配完整计划；默认只读。"""
         snapshot = self._snapshot_reader.read(session, request.config)
-        return self._plan_assembler.build(snapshot, request.config)
+        try:
+            return self._plan_assembler.build(snapshot, request.config)
+        except UpgradeAbort as exc:
+            # 版本策略/包解析等计划装配失败时快照已包含身份，带回结果便于定位设备。
+            exc.device = snapshot.device
+            raise
 
 
 __all__ = ["LocalResourceReport", "PreflightService"]

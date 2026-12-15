@@ -12,7 +12,7 @@ CLI 用法见 [README](../README.md)；配置项与升级包规范见 [CONFIGURA
 - 设备连接、架构校验、身份/SN/机型/控制器校验、版本校验、包校验和设备锁均由工具内部执行，调用方不能通过 API 绕过。
 - 单台设备在连接、预检、升级、重启或复检阶段的失败会记录在返回结果中，不会让整个批次抛出异常；操作员取消会停止后续设备，并在结果中标记 `cancelled`。
 - 导入 `xarm_upgrader` 不会配置全局日志、不会安装信号处理器，也不会修改解释器的全局设置。
-- 包公开导出状态化门面 `XarmUpgrader`、函数式 `run_upgrade()`、`__version__`，以及结果契约（所有操作结果类型、`Version`/`DeviceVersions`/`AxisVersion` 等值类型、`ArmModel`/`ControllerModel`、`ErrorCode`/状态枚举、`LockRecord`/`LockState`、`UpgradeAbort`）。结果契约同时由 `xarm_upgrader.results` 拥有并从包根重导出；CLI 与 Python 接入共用同一个门面。除这些公开导出外，内部实现不对接入方承诺稳定接口。
+- 包公开导出状态化门面 `XarmUpgrader`、函数式 `run_upgrade()`、`__version__`，以及结果契约（所有操作结果类型、`Version`/`DeviceVersions`/`AxisVersion` 等值类型、`ArmModel`、`ErrorCode`/状态枚举、`LockRecord`/`LockState`、`UpgradeAbort`）。结果契约同时由 `xarm_upgrader.results` 拥有并从包根重导出；CLI 与 Python 接入共用同一个门面。除这些公开导出外，内部实现不对接入方承诺稳定接口。
 
 ## 2. 安装
 
@@ -94,7 +94,6 @@ from xarm_upgrader import (
     ArmModel,
     AxisVersion,
     BatchResult,
-    ControllerModel,
     CurrentVersionsResult,
     DeviceCurrentVersions,
     DeviceRebootResult,
@@ -141,7 +140,7 @@ result = run_upgrade("upgrade_config.ini", ip="192.168.1.101")
 
 - 目标优先级与 CLI 一致：显式 `ip` > `ip_file` > 配置中的 `common.ip_file`。
 - 每个设备字典由 `DeviceUpgradeResult.to_dict()` 生成，包含 `ip`、`arm_sn`、
-  `arm_model`、`controller_sn`、`controller_model`、`state`、`duration_s`、
+  `arm_model`、`xarm_type`、`controller_sn`、`state`、`duration_s`、
   `error_code`、`message`、`modules` 等字段；每个模块字典包含 `current_version`、
   `target_version`、`verified_version` 以及 Servo 的逐轴前后版本
   `current_axis_versions` / `verified_axis_versions`。
@@ -591,8 +590,9 @@ upgrader = XarmUpgrader(
 | `started_at` / `finished_at` | 该设备处理的起止时间。 |
 | `duration_s` | 该设备耗时（秒）。 |
 | `succeeded` | 只有 `SUCCESS` 与 `NO_UPGRADE_REQUIRED` 为真。 |
-| `arm_sn` / `arm_model` | 机械臂 SN 与机型；预检未成功生成计划（如连接、身份或版本/包校验失败）时为 `None`。 |
-| `controller_sn` / `controller_model` | 控制器 SN 与型号；预检未成功生成计划时为 `None`。 |
+| `arm_sn` / `arm_model` | 机械臂 SN 与机型；预检读到身份后即使后续校验失败也会回填，连接或读取身份前失败时为 `None`。 |
+| `xarm_type` | 按 SDK 轴数生成的机型字符串，例如 `xarm5` / `xarm6` / `xarm7`；尚未读取身份时为 `None`。 |
+| `controller_sn` | 控制器 SN；同样在读取身份后回填，尚未读取时为 `None`。 |
 
 `ModuleResult` 字段：
 

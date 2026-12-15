@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from datetime import datetime, timedelta, timezone
 
-from xarm_upgrader.domain.enums.device import ArmModel, ControllerModel
+from xarm_upgrader.domain.enums.device import ArmModel
 from xarm_upgrader.domain.enums.errors import ErrorCode
 from xarm_upgrader.domain.enums.modules import UpgradeItemType
 from xarm_upgrader.domain.enums.states import DeviceState, ModuleState
@@ -48,8 +48,8 @@ def _device_result() -> DeviceUpgradeResult:
         ),
         arm_sn="XS130512345678",
         arm_model=ArmModel.XS1305,
+        xarm_type="xarm5",
         controller_sn="DG100022050L01",
-        controller_model=ControllerModel.DG1000,
         started_at=started,
         finished_at=started + timedelta(seconds=12.5),
     )
@@ -61,8 +61,10 @@ def test_device_result_to_dict_includes_identity_versions_duration_and_reason() 
     assert record["ip"] == "192.168.1.101"
     assert record["arm_sn"] == "XS130512345678"
     assert record["arm_model"] == "XS1305"
+    assert record["xarm_type"] == "xarm5"
     assert record["controller_sn"] == "DG100022050L01"
-    assert record["controller_model"] == "DG1000"
+    assert "controller_model" not in record
+    assert "device_type" not in record
     assert record["state"] == "SUCCESS"
     assert record["succeeded"] is True
     assert record["duration_s"] == 12.5
@@ -139,18 +141,16 @@ def test_failure_result_serializes_error_code_and_missing_identity() -> None:
 
     assert record["arm_sn"] is None
     assert record["arm_model"] is None
+    assert record["xarm_type"] is None
     assert record["controller_sn"] is None
-    assert record["controller_model"] is None
     assert record["error_code"] == "DEVICE_IDENTITY_INVALID"
     assert record["message"] == "arm SN is invalid (stage: identity)"
     assert record["duration_s"] is None
 
 
-def test_public_results_export_device_model_enums() -> None:
+def test_public_results_export_arm_model_enum() -> None:
     import xarm_upgrader as sdk
     from xarm_upgrader import results as public_results
 
     assert public_results.ArmModel is ArmModel
-    assert public_results.ControllerModel is ControllerModel
     assert sdk.ArmModel is ArmModel
-    assert sdk.ControllerModel is ControllerModel

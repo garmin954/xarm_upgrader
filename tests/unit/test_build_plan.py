@@ -520,6 +520,34 @@ def test_cross_major_firmware_blocks(
     with pytest.raises(VersionPolicyError) as caught:
         PreflightService().build_plan(_session(versions), _request(app_config))
     assert caught.value.stage == "firmware"
+    assert caught.value.device is not None
+    assert caught.value.device.arm_sn == "XS130512345678"
+
+
+def test_version_read_failure_after_identity_attaches_identity(
+    resource_tree: Path,
+    app_config: AppConfig,
+) -> None:
+    """版本读取失败发生在身份读取之后，异常仍应携带已读到的身份。"""
+    del resource_tree
+
+    class FailingVersionsSession(ReadOnlyDeviceSession):
+        def read_versions(self) -> DeviceVersions:
+            self.calls.append("read_versions")
+            raise DeviceReadError("get_servo_version(1) failed with code 10", stage="versions")
+
+    session = FailingVersionsSession(
+        ip=IP,
+        architecture=Architecture.AARCH64,
+        identity=_device(),
+        versions=_outdated_versions(),
+    )
+    with pytest.raises(DeviceReadError) as caught:
+        PreflightService().build_plan(session, _request(app_config))
+
+    assert caught.value.device is not None
+    assert caught.value.device.arm_model is ArmModel.XS1305
+    assert caught.value.device.controller_sn == "DG100022050L01"
 
 
 def test_missing_firmware_version_blocks(

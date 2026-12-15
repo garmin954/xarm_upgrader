@@ -26,6 +26,7 @@ from xarm_upgrader.domain.exceptions import ConnectionError as DeviceConnectionE
 from xarm_upgrader.domain.exceptions import (
     DeviceBusyError,
     DeviceIdentityError,
+    DeviceReadError,
     FlashProtocolError,
     UpgradeCancelled,
 )
@@ -298,8 +299,8 @@ def test_success_acquires_lock_reboots_once_and_verifies(config_file: Path) -> N
     assert all(module.state is ModuleState.VERIFIED for module in result.modules)
     assert result.arm_sn == "XS130512345678"
     assert result.arm_model is ArmModel.XS1305
+    assert result.xarm_type == "xarm7"
     assert result.controller_sn == "DG100022050L01"
-    assert result.controller_model is ControllerModel.DG1000
 
 
 def test_no_upgrade_result_carries_device_identity(config_file: Path) -> None:
@@ -315,7 +316,6 @@ def test_no_upgrade_result_carries_device_identity(config_file: Path) -> None:
     assert result.arm_sn == "XS130512345678"
     assert result.arm_model is ArmModel.XS1305
     assert result.controller_sn == "DG100022050L01"
-    assert result.controller_model is ControllerModel.DG1000
 
 
 def test_failure_after_preflight_keeps_device_identity(config_file: Path) -> None:
@@ -331,7 +331,6 @@ def test_failure_after_preflight_keeps_device_identity(config_file: Path) -> Non
     assert result.arm_sn == "XS130512345678"
     assert result.arm_model is ArmModel.XS1305
     assert result.controller_sn == "DG100022050L01"
-    assert result.controller_model is ControllerModel.DG1000
 
 
 def test_servo_planned_axis_versions_survive_lock_failure(config_file: Path) -> None:
@@ -495,6 +494,25 @@ def test_preflight_identity_error_blocks_without_lock(config_file: Path) -> None
     assert all(module.state is ModuleState.PENDING for module in result.modules)
     assert result.modules[0].target_version is not None
     assert result.modules[0].target_version.normalized == "2.8.2"
+
+
+def test_preflight_failure_keeps_identity_read_before_the_error(config_file: Path) -> None:
+    """预检已读到身份后失败时，结果仍应带上 SN/机型/控制器信息。"""
+    error = DeviceReadError("servo versions unavailable", stage="versions")
+    error.device = _device()
+    orchestrator, _, _, _, _ = _orchestrator(
+        preflight=FakePreflight(error=error),
+    )
+
+    result = orchestrator.upgrade_device(
+        FakeSession(), _request(config_file), cancellation=RecordingCancellation()
+    )
+
+    assert result.state is DeviceState.BLOCKED
+    assert result.arm_sn == "XS130512345678"
+    assert result.arm_model is ArmModel.XS1305
+    assert result.xarm_type == "xarm7"
+    assert result.controller_sn == "DG100022050L01"
 
 
 def test_connection_error_is_failed_not_blocked(config_file: Path) -> None:

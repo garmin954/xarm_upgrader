@@ -77,13 +77,13 @@ def report_batch(result: BatchResult) -> None:
 
 def _report_device(device: DeviceUpgradeResult) -> None:
     LOGGER.info(
-        "%s: %s arm_sn=%s arm_model=%s controller_sn=%s controller_model=%s duration=%s",
+        "%s: %s arm_sn=%s arm_model=%s xarm_type=%s controller_sn=%s duration=%s",
         device.ip,
         device.state.value,
         device.arm_sn or "-",
         "-" if device.arm_model is None else device.arm_model.value,
+        device.xarm_type or "-",
         device.controller_sn or "-",
-        "-" if device.controller_model is None else device.controller_model.value,
         "-" if device.duration_s is None else f"{device.duration_s:.1f}s",
     )
     for module in device.modules:
@@ -132,7 +132,7 @@ def main() -> int:
             log=LOG_DIR,
         )
 
-        # upgrader.add_ip("192.168.1.86")
+        upgrader.add_ip("192.168.1.86")
         print("------ get_target_versions ---------")
 
         target_v = upgrader.get_target_versions()
@@ -182,6 +182,7 @@ def main() -> int:
             record["ip"],
             record["arm_sn"],
             record["arm_model"],
+            record["xarm_type"],
             record["controller_sn"],
             record["state"],
             record["duration_s"],

@@ -361,7 +361,7 @@ class UpgradeOrchestrator:
                 phase=phase,
                 modules=modules,
                 started_at=state.started,
-                identity=None if state.plan is None else state.plan.device,
+                identity=state.plan.device if state.plan is not None else error.device,
             )
         )
 

@@ -12,7 +12,7 @@ from typing import Any, ClassVar
 import pytest
 
 from tests.support import BASE_CONFIG
-from xarm_upgrader import ArmModel, ControllerModel, DeviceState, run_upgrade
+from xarm_upgrader import ArmModel, DeviceState, run_upgrade
 from xarm_upgrader.api import run_upgrade as api_run_upgrade
 from xarm_upgrader.application.cancellation_service import CancellationToken
 from xarm_upgrader.config.models import AppConfig
@@ -30,8 +30,8 @@ class FakeUpgrader:
                 state=DeviceState.SUCCESS,
                 arm_sn="XS130512345678",
                 arm_model=ArmModel.XS1305,
+                xarm_type="xarm5",
                 controller_sn="DG100022050L01",
-                controller_model=ControllerModel.DG1000,
             ),
         )
     )
@@ -86,8 +86,10 @@ def test_run_upgrade_returns_per_device_dict_list(
     assert records[0]["ip"] == "192.168.1.101"
     assert records[0]["arm_sn"] == "XS130512345678"
     assert records[0]["arm_model"] == "XS1305"
+    assert records[0]["xarm_type"] == "xarm5"
     assert records[0]["controller_sn"] == "DG100022050L01"
-    assert records[0]["controller_model"] == "DG1000"
+    assert "controller_model" not in records[0]
+    assert "device_type" not in records[0]
     instance = fake_upgrader.instances[0]
     assert instance.ips == ("192.168.1.101",)
     assert isinstance(instance.config, AppConfig)

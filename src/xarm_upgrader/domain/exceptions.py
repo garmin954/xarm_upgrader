@@ -5,7 +5,12 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 from xarm_upgrader.domain.enums.errors import ErrorCode
+
+if TYPE_CHECKING:
+    from xarm_upgrader.domain.models.device import DeviceInfo
 
 
 class UpgradeAbort(Exception):
@@ -30,6 +35,8 @@ class UpgradeAbort(Exception):
         self.message = message
         self.stage = stage
         self.cause = cause
+        #: 预检读取身份后失败时附带，供设备结果回填身份；尚未读取时为 ``None``。
+        self.device: DeviceInfo | None = None
 
     def __str__(self) -> str:
         if self.stage:

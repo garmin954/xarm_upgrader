@@ -168,7 +168,7 @@ raise SystemExit(int(exit_code_for_batch(result)))
   （结果类型、状态、错误码及依赖值类型）由 `xarm_upgrader.results` 拥有并从包根导出。
   `run_upgrade()` 返回每台设备一个 dict 的列表，`BatchResult.to_dict()` /
   `to_device_dicts()` 也可把结果投影为 JSON 友好字典；设备结果包含 `arm_sn`、
-  `arm_model`、`controller_sn`、`controller_model`，Servo 模块包含逐轴前后版本
+  `arm_model`、`xarm_type`、`controller_sn`，Servo 模块包含逐轴前后版本
   `current_axis_versions` / `verified_axis_versions`。
 - 可用 `XarmUpgrader(ips, config, log, ip_file)` 初始化并复用配置、目标 IP 与日志设置。
   单台设备的失败不会抛异常，而是记录在 `result.devices[*].state` / `error_code`。

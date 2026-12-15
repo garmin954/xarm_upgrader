@@ -21,6 +21,7 @@ from xarm_upgrader.domain.exceptions import (
     ArchitectureMismatchError,
     ConfigurationError,
     DeviceIdentityError,
+    UpgradeAbort,
 )
 from xarm_upgrader.domain.models.device import DeviceInfo
 from xarm_upgrader.domain.models.version import Version
@@ -93,43 +94,50 @@ class DeviceSnapshotReader:
             if output is not None
             else nullcontext(None)
         )
-        with window_context as window:
-            device = session.read_identity()
-            device_log.info(
-                "identity: arm_sn=%s model=%s controller_sn=%s controller=%s "
-                "axes=%d device_type=%s",
-                device.arm_sn,
-                device.arm_model.value,
-                device.controller_sn,
-                device.controller_model.value,
-                device.axis_count,
-                device.device_type,
-            )
-            _ensure_identity_matches_session(
-                device,
-                architecture=architecture,
-                ip=session.ip,
-            )
-            # 识别与可升级使用同一组 1305 机型；``allow_arm_models`` 只对
-            # 未来机型生效，当前 XF/XI/XS 三种正式支持机型不需要它。
-            ensure_upgrade_supported(
-                device,
-                allowed_arm_models=config.common.allow_arm_models,
-            )
-            if (
-                device.arm_model not in SUPPORTED_UPGRADE_ARM_MODELS
-                and device.arm_model in config.common.allow_arm_models
-            ):
-                warnings.append(
-                    f"arm model {device.arm_model.value} is allowed by explicit "
-                    "allow_arm_models; official models are XF1305/XI1305/XS1305"
+        device: DeviceInfo | None = None
+        try:
+            with window_context as window:
+                device = session.read_identity()
+                device_log.info(
+                    "identity: arm_sn=%s model=%s controller_sn=%s controller=%s "
+                    "axes=%d device_type=%s",
+                    device.arm_sn,
+                    device.arm_model.value,
+                    device.controller_sn,
+                    device.controller_model.value,
+                    device.axis_count,
+                    device.device_type,
                 )
-            if window is not None:
-                # 读取身份会关闭 servo/end_io 版本窗口；必须低→高重新打开。
-                window.reopen()
-                versions = window.read()
-            else:
-                versions = session.read_versions()
+                _ensure_identity_matches_session(
+                    device,
+                    architecture=architecture,
+                    ip=session.ip,
+                )
+                # 识别与可升级使用同一组 1305 机型；``allow_arm_models`` 只对
+                # 未来机型生效，当前 XF/XI/XS 三种正式支持机型不需要它。
+                ensure_upgrade_supported(
+                    device,
+                    allowed_arm_models=config.common.allow_arm_models,
+                )
+                if (
+                    device.arm_model not in SUPPORTED_UPGRADE_ARM_MODELS
+                    and device.arm_model in config.common.allow_arm_models
+                ):
+                    warnings.append(
+                        f"arm model {device.arm_model.value} is allowed by explicit "
+                        "allow_arm_models; official models are XF1305/XI1305/XS1305"
+                    )
+                if window is not None:
+                    # 读取身份会关闭 servo/end_io 版本窗口；必须低→高重新打开。
+                    window.reopen()
+                    versions = window.read()
+                else:
+                    versions = session.read_versions()
+        except UpgradeAbort as exc:
+            # 身份已读出后任何失败都要带回身份，否则操作员只看到 IP 无法核对设备。
+            if device is not None and exc.device is None:
+                exc.device = device
+            raise
 
         device_log.info(
             "versions: firmware=%s studio=%s end_io=%s safe=%s pwr=%s servo_axes=%d",

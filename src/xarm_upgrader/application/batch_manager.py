@@ -117,6 +117,7 @@ class BatchManager:
                     phase=FailurePhase.DEVICE_SETUP,
                     modules=modules,
                     started_at=started,
+                    identity=exc.device,
                 )
             finally:
                 # 始终关闭会话并释放锁；失败不覆盖结果。
