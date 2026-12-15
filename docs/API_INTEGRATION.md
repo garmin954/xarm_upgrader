@@ -1,6 +1,6 @@
 # API_INTEGRATION.md — Python API 接入指南
 
-本文面向需要把 `xarm-batch-upgrader` 集成到自有 Python 程序、服务或平台中的开发者，说明公开 API、调用方式、取消、日志、结果结构和设备锁处理边界。
+本文面向需要把 `xarm-upgrader` 集成到自有 Python 程序、服务或平台中的开发者，说明公开 API、调用方式、取消、日志、结果结构和设备锁处理边界。
 
 CLI 用法见 [README](../README.md)；配置项与升级包规范见 [CONFIGURATION.md](CONFIGURATION.md)；完整升级流程见 [UPGRADE_FLOW.md](UPGRADE_FLOW.md)。
 
@@ -19,7 +19,7 @@ CLI 用法见 [README](../README.md)；配置项与升级包规范见 [CONFIGURA
 在宿主项目中安装工具并启用真实设备所需的额外依赖：
 
 ```bash
-python -m pip install "/path/to/xarm-batch-upgrader[device]"
+python -m pip install "/path/to/xarm-upgrader[device]"
 ```
 
 本地开发可使用可编辑安装：
@@ -33,7 +33,7 @@ python -m pip install -e ".[device]"
 ```toml
 [project]
 dependencies = [
-    "xarm-batch-upgrader @ file:///path/to/xarm-batch-upgrader",
+    "xarm-upgrader @ file:///path/to/xarm-upgrader",
 ]
 ```
 

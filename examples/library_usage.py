@@ -1,9 +1,9 @@
-"""把 ``xarm-batch-upgrader`` 当作 Python SDK 使用的 ``run()`` 示例。
+"""把 ``xarm-upgrader`` 当作 Python SDK 使用的 ``run()`` 示例。
 
 安装到宿主项目（推荐带 ``device`` 额外依赖）：
 
 ```bash
-python -m pip install "/path/to/xarm-batch-upgrader[device]"
+python -m pip install "/path/to/xarm-upgrader[device]"
 ```
 
 如果宿主用 ``pyproject.toml`` 管理依赖：
@@ -11,7 +11,7 @@ python -m pip install "/path/to/xarm-batch-upgrader[device]"
 ```toml
 [project]
 dependencies = [
-    "xarm-batch-upgrader @ file:///path/to/xarm-batch-upgrader",
+    "xarm-upgrader @ file:///path/to/xarm-upgrader",
 ]
 ```
 
@@ -97,7 +97,7 @@ def main() -> int:
         level=logging.INFO,
         format="[%(asctime)s] [%(levelname)s] %(message)s",
     )
-    LOGGER.info("xarm-batch-upgrader version: %s", __version__)
+    LOGGER.info("xarm-upgrader version: %s", __version__)
 
     try:
         upgrader = XarmUpgrader(

@@ -1,4 +1,4 @@
-# xarm-batch-upgrader
+# xarm-upgrader
 
 面向 xArm 控制器与驱动板的批量升级工具。采用同步、逐台、逐模块串行执行方式，提供 CLI 与 Python API。
 
@@ -29,9 +29,46 @@ python upgrade.py --ip-file ips.txt
 python upgrade.py --ip 192.168.1.101 --reboot
 ```
 
+安装后也可在 cmd/PowerShell 直接使用已注册命令（`xarm-upgrader` 与 `xarm_upgrader` 等价）：
+
+```bash
+xarm_upgrader -h
+xarm_upgrader --check
+xarm_upgrader --ip 192.168.1.101
+```
+
 `--ip` 与 `--ip-file` 同时提供时，以 `--ip` 为准。默认 IP 文件为 `ips.txt`。
 
 真实固件/Studio/驱动包放在 `packages/`，烧写工具归档放在 `tools/`；两者不纳入版本库（体积大且为厂商制品），请按 [配置规范](docs/CONFIGURATION.md) 在本地放置；`--check` 会报告缺失路径。
+
+## 从 GitHub 直接安装
+
+已安装 Python 3.10+ 的目标机器可直接从 GitHub 安装（真实设备操作需要 `device` 额外依赖）：
+
+```bash
+python -m pip install "xarm-upgrader[device] @ git+https://github.com/garmin954/xarm_update.git@main"
+```
+
+正式使用建议固定 tag（例如 `v0.1.8`）：
+
+```bash
+python -m pip install "xarm-upgrader[device] @ git+https://github.com/garmin954/xarm_update.git@v0.1.8"
+```
+
+私有仓库需先完成 GitHub 认证，或改用 SSH：
+
+```bash
+python -m pip install "xarm-upgrader[device] @ git+ssh://git@github.com/garmin954/xarm_update.git@main"
+```
+
+安装后可直接运行：
+
+```bash
+xarm_upgrader -h
+xarm_upgrader --check --config /path/to/upgrade_config.ini
+```
+
+从 GitHub 安装只包含程序本身；`packages/`、`tools/` 和 `upgrade_config.ini` 仍需按现场环境单独准备，`--config` 建议使用绝对路径。
 
 ## 主动重启控制器
 
@@ -80,7 +117,7 @@ python upgrade.py --ip-file ips.txt --unlock
 安装到宿主项目（真实设备操作需要 `device` 额外依赖）：
 
 ```bash
-python -m pip install "/path/to/xarm-batch-upgrader[device]"
+python -m pip install "/path/to/xarm-upgrader[device]"
 ```
 
 最小调用：

@@ -1,4 +1,4 @@
-"""Command-line entry point for xarm-batch-upgrader."""
+"""Command-line entry point for xarm-upgrader."""
 
 import sys
 

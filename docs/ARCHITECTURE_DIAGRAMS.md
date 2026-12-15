@@ -19,7 +19,7 @@
 flowchart TB
     OP["操作员 / 产线工程师"]
 
-    subgraph SYS["xarm-batch-upgrader"]
+    subgraph SYS["xarm-upgrader"]
         ENTRY["CLI / Python API"]
         CORE["批次编排<br/>设备适配<br/>六类升级模块"]
     end

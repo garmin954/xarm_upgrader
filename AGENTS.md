@@ -2,7 +2,7 @@
 
 ## 项目目标
 
-开发 `xarm-batch-upgrader`：Python 工业设备升级工具，支持 CLI 与 Python API。目标设备为 xArm 机械臂及 DG1000 控制器，严格逐台、逐模块、逐轴串行。
+开发 `xarm-upgrader`：Python 工业设备升级工具，支持 CLI 与 Python API。目标设备为 xArm 机械臂及 DG1000 控制器，严格逐台、逐模块、逐轴串行。
 
 ## 不可违反的规则
 

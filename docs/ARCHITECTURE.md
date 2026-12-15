@@ -51,7 +51,7 @@ SSH/SFTP、命令执行、文件系统、进程、串口协议适配、日志和
 ## 3. 目录结构
 
 ```text
-xarm-batch-upgrader/
+xarm-upgrader/
 ├── README.md
 ├── AGENTS.md
 ├── pyproject.toml
