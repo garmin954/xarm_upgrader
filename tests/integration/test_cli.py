@@ -7,6 +7,8 @@ from pathlib import Path
 import pytest
 
 from xarm_upgrader.cli import main
+from xarm_upgrader.config.models import AppConfig
+from xarm_upgrader.upgrader import XarmUpgrader
 
 
 def test_help_exits_zero(capsys: pytest.CaptureFixture[str]) -> None:
@@ -149,9 +151,15 @@ def test_unlock_prompts_and_removes_only_after_remove(
     record = LockRecord(pid=1, started_at="t", client_id="c", task_id="task")
     seen: list[dict[str, object]] = []
 
-    def fake_unlock(**kwargs: object) -> UnlockCommandResult:
-        seen.append(kwargs)
-        confirm = kwargs["confirm"]
+    def fake_unlock(
+        self: XarmUpgrader,
+        ips: object = None,
+        *,
+        confirm: object = None,
+        cancellation: object = None,
+    ) -> UnlockCommandResult:
+        del ips, cancellation
+        seen.append({"ips": self.ips, "config": self.config, "confirm": confirm})
         assert callable(confirm)
         removed = bool(confirm(record))
         return UnlockCommandResult(
@@ -173,7 +181,7 @@ def test_unlock_prompts_and_removes_only_after_remove(
         print(prompt, end="")
         return "remove"
 
-    monkeypatch.setattr("xarm_upgrader.cli.unlock_controllers", fake_unlock)
+    monkeypatch.setattr(XarmUpgrader, "unlock", fake_unlock)
     monkeypatch.setattr("builtins.input", fake_input)
     code = main(["--config", str(config_file), "--ip", "192.168.1.101", "--unlock"])
 
@@ -182,7 +190,8 @@ def test_unlock_prompts_and_removes_only_after_remove(
     assert "Type 'remove' to delete this stale lock" in output
     assert "Unlock result: 1/1 controller(s) clear" in output
     assert "192.168.1.101: REMOVED" in output
-    assert seen[0]["ips"] == ["192.168.1.101"]
+    assert seen[0]["ips"] == ("192.168.1.101",)
+    assert seen[0]["config"] is not None
     assert callable(seen[0]["confirm"])
 
 
@@ -199,8 +208,9 @@ def test_unlock_declined_confirmation_returns_one(
 
     record = LockRecord(pid=1, started_at="t", client_id="c", task_id="task")
     monkeypatch.setattr(
-        "xarm_upgrader.cli.unlock_controllers",
-        lambda **_: UnlockCommandResult(
+        XarmUpgrader,
+        "unlock",
+        lambda self, *args, **kwargs: UnlockCommandResult(
             devices=(
                 DeviceUnlockResult(
                     ip="192.168.1.101",
@@ -232,8 +242,14 @@ def test_reboot_calls_the_api_and_reports_ready(
 
     seen: list[dict[str, object]] = []
 
-    def fake_reboot(**kwargs: object) -> RebootCommandResult:
-        seen.append(kwargs)
+    def fake_reboot(
+        self: XarmUpgrader,
+        ips: object = None,
+        *,
+        cancellation: object = None,
+    ) -> RebootCommandResult:
+        del ips, cancellation
+        seen.append({"ips": self.ips})
         return RebootCommandResult(
             devices=(
                 DeviceRebootResult(
@@ -245,14 +261,14 @@ def test_reboot_calls_the_api_and_reports_ready(
             )
         )
 
-    monkeypatch.setattr("xarm_upgrader.cli.reboot_controllers", fake_reboot)
+    monkeypatch.setattr(XarmUpgrader, "reboot", fake_reboot)
     code = main(["--config", str(config_file), "--ip", "192.168.1.101", "--reboot"])
 
     assert code == 0
     output = capsys.readouterr().out
     assert "Reboot result: 1/1 controller(s) reachable" in output
     assert "192.168.1.101: READY (12.5s)" in output
-    assert seen[0]["ips"] == ["192.168.1.101"]
+    assert seen[0]["ips"] == ("192.168.1.101",)
 
 
 def test_reboot_returns_one_when_not_ready(
@@ -266,8 +282,9 @@ def test_reboot_returns_one_when_not_ready(
     )
 
     monkeypatch.setattr(
-        "xarm_upgrader.cli.reboot_controllers",
-        lambda **_: RebootCommandResult(
+        XarmUpgrader,
+        "reboot",
+        lambda self, *args, **kwargs: RebootCommandResult(
             devices=(
                 DeviceRebootResult(
                     ip="192.168.1.101",
@@ -297,21 +314,27 @@ def test_run_reports_the_batch_result_and_exit_code(
     from xarm_upgrader.domain.enums.states import DeviceState
     from xarm_upgrader.domain.models.results import BatchResult, DeviceUpgradeResult
 
-    class Manager:
-        def run(self, request, *, cancellation=None):
-            del request, cancellation
-            return BatchResult(
-                devices=(DeviceUpgradeResult(ip="192.168.1.101", state=DeviceState.SUCCESS),)
-            )
+    seen: list[tuple[tuple[str, ...], AppConfig]] = []
 
-    monkeypatch.setattr(
-        "xarm_upgrader.api.build_batch_manager",
-        lambda factory=None, **_: Manager(),
-    )
+    def fake_run(
+        self: XarmUpgrader,
+        ips: object = None,
+        *,
+        cancellation: object = None,
+    ) -> BatchResult:
+        del ips, cancellation
+        seen.append((self.ips, self.config))
+        return BatchResult(
+            devices=(DeviceUpgradeResult(ip="192.168.1.101", state=DeviceState.SUCCESS),)
+        )
+
+    monkeypatch.setattr(XarmUpgrader, "run", fake_run)
     assert main(["--config", str(config_file)]) == 0
     output = capsys.readouterr().out
     assert "1/1 device(s) successful" in output
     assert "192.168.1.101: SUCCESS" in output
+    assert seen[0][0] == ("192.168.1.101",)
+    assert seen[0][1].config_path == config_file.resolve()
     assert (config_file.parent / "log" / "upgrade.log").exists()
 
 
@@ -326,23 +349,24 @@ def test_run_returns_one_when_a_device_failed(
 
     del resource_tree
 
-    class Manager:
-        def run(self, request, *, cancellation=None):
-            del request, cancellation
-            return BatchResult(
-                devices=(
-                    DeviceUpgradeResult(
-                        ip="192.168.1.101",
-                        state=DeviceState.FAILED,
-                        message="flash failed",
-                    ),
-                )
+    def fake_run(
+        self: XarmUpgrader,
+        ips: object = None,
+        *,
+        cancellation: object = None,
+    ) -> BatchResult:
+        del self, ips, cancellation
+        return BatchResult(
+            devices=(
+                DeviceUpgradeResult(
+                    ip="192.168.1.101",
+                    state=DeviceState.FAILED,
+                    message="flash failed",
+                ),
             )
+        )
 
-    monkeypatch.setattr(
-        "xarm_upgrader.api.build_batch_manager",
-        lambda factory=None, **_: Manager(),
-    )
+    monkeypatch.setattr(XarmUpgrader, "run", fake_run)
     assert main(["--config", str(config_file), "--ip", "192.168.1.101"]) == 1
     assert "192.168.1.101: FAILED" in capsys.readouterr().out
 
@@ -366,42 +390,43 @@ def test_failure_summary_is_split_into_device_module_and_reason(
 
     del resource_tree
 
-    class Manager:
-        def run(self, request, *, cancellation=None):
-            del request, cancellation
-            return BatchResult(
-                devices=(
-                    DeviceUpgradeResult(
-                        ip="192.168.1.76",
-                        state=DeviceState.FAILED,
-                        modules=(
-                            ModuleResult(
-                                item=UpgradeItemType.SERVO,
-                                state=ModuleState.FAILED,
-                                current_version=Version.parse("5.0.19"),
-                                target_version=Version.parse("5.0.18"),
-                                error_code=ErrorCode.DEVICE_NOT_DISABLED,
-                            ),
-                            ModuleResult(
-                                item=UpgradeItemType.END_IO,
-                                state=ModuleState.PENDING,
-                                current_version=Version.parse("3.1.7"),
-                                target_version=Version.parse("3.1.6"),
-                            ),
+    def fake_run(
+        self: XarmUpgrader,
+        ips: object = None,
+        *,
+        cancellation: object = None,
+    ) -> BatchResult:
+        del self, ips, cancellation
+        return BatchResult(
+            devices=(
+                DeviceUpgradeResult(
+                    ip="192.168.1.76",
+                    state=DeviceState.FAILED,
+                    modules=(
+                        ModuleResult(
+                            item=UpgradeItemType.SERVO,
+                            state=ModuleState.FAILED,
+                            current_version=Version.parse("5.0.19"),
+                            target_version=Version.parse("5.0.18"),
+                            error_code=ErrorCode.DEVICE_NOT_DISABLED,
                         ),
-                        error_code=ErrorCode.DEVICE_NOT_DISABLED,
-                        message=(
-                            "joint motors are enabled on axes [1, 2, 3]; "
-                            "the production procedure requires the arm to be disabled"
+                        ModuleResult(
+                            item=UpgradeItemType.END_IO,
+                            state=ModuleState.PENDING,
+                            current_version=Version.parse("3.1.7"),
+                            target_version=Version.parse("3.1.6"),
                         ),
                     ),
-                )
+                    error_code=ErrorCode.DEVICE_NOT_DISABLED,
+                    message=(
+                        "joint motors are enabled on axes [1, 2, 3]; "
+                        "the production procedure requires the arm to be disabled"
+                    ),
+                ),
             )
+        )
 
-    monkeypatch.setattr(
-        "xarm_upgrader.api.build_batch_manager",
-        lambda factory=None, **_: Manager(),
-    )
+    monkeypatch.setattr(XarmUpgrader, "run", fake_run)
     assert main(["--config", str(config_file), "--ip", "192.168.1.76"]) == 1
 
     output = capsys.readouterr().out
@@ -429,20 +454,22 @@ def test_ctrl_c_sets_the_token_instead_of_killing_the_run(
     previous = signal.getsignal(signal.SIGINT)
     seen: list[bool] = []
 
-    class Manager:
-        def run(self, request, *, cancellation=None):
-            del request
-            signal.raise_signal(signal.SIGINT)
-            seen.append(cancellation.is_cancelled)
-            return BatchResult(
-                devices=(DeviceUpgradeResult(ip="192.168.1.101", state=DeviceState.STOPPED),),
-                cancelled=True,
-            )
+    def fake_run(
+        self: XarmUpgrader,
+        ips: object = None,
+        *,
+        cancellation: object = None,
+    ) -> BatchResult:
+        del self, ips
+        assert cancellation is not None
+        signal.raise_signal(signal.SIGINT)
+        seen.append(cancellation.is_cancelled)
+        return BatchResult(
+            devices=(DeviceUpgradeResult(ip="192.168.1.101", state=DeviceState.STOPPED),),
+            cancelled=True,
+        )
 
-    monkeypatch.setattr(
-        "xarm_upgrader.api.build_batch_manager",
-        lambda factory=None, **_: Manager(),
-    )
+    monkeypatch.setattr(XarmUpgrader, "run", fake_run)
 
     assert main(["--config", str(config_file), "--ip", "192.168.1.101"]) == 1
 

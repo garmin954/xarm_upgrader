@@ -1,6 +1,6 @@
 """H19 末端板（End IO，板号 9）烧写联调脚本。
 
-复用生产 ``run_upgrade()``：只启用 end_io，预检构建计划后由生产
+复用生产 ``XarmUpgrader.run()``：只启用 end_io，预检构建计划后由生产
 ``EndIOUpgrader`` → ``ControllerFlashTool`` 烧写 9 号板，成功后最多重启一次
 并复检末端版本。脚本不复制锁、上传、烧写、重启或复检逻辑。
 
@@ -49,7 +49,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any, Protocol
 
-from xarm_upgrader.api import run_upgrade
+from xarm_upgrader import XarmUpgrader
 from xarm_upgrader.application.cancellation_service import (
     CancellationService,
     CancellationToken,
@@ -146,7 +146,7 @@ class PlanBuilder(Protocol):
     def build_plan(self, session: DeviceSession, request: BatchRequest) -> UpgradePlan: ...
 
 
-#: 生产 ``run_upgrade()`` 的可注入替身；关键字参数与生产签名保持一致。
+#: 生产 ``XarmUpgrader.run()`` 的可注入替身；关键字参数与生产签名保持一致。
 Runner = Callable[..., BatchResult]
 
 
@@ -456,7 +456,7 @@ def _run_batch(
     steps: list[Step],
     codes: list[int],
 ) -> BatchResult | None:
-    """调用生产 ``run_upgrade()`` 执行 End IO 模块。"""
+    """调用生产 ``XarmUpgrader.run()`` 执行 End IO 模块。"""
     try:
         batch = runner(ips=(ip,), config=config, cancellation=cancellation)
     except (ModuleNotFoundError, ImportError) as exc:
@@ -492,7 +492,7 @@ def _default_runner(
     cancellation: CancellationCheck | None = None,
 ) -> BatchResult:
     """生产入口：复用完整批次/编排逻辑。"""
-    return run_upgrade(ips=ips, config=config, cancellation=cancellation)
+    return XarmUpgrader(ips, config).run(cancellation=cancellation)
 
 
 def _report(

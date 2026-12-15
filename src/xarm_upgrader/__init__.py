@@ -5,25 +5,9 @@
 """
 
 from xarm_upgrader._version import __version__
-from xarm_upgrader.api import (
-    get_config_items,
-    get_current_versions,
-    get_target_versions,
-    reboot_controllers,
-    run_upgrade,
-    set_config_item,
-    set_config_items,
-    unlock_controllers,
-)
+from xarm_upgrader.upgrader import XarmUpgrader
 
 __all__ = [
+    "XarmUpgrader",
     "__version__",
-    "get_config_items",
-    "get_current_versions",
-    "get_target_versions",
-    "reboot_controllers",
-    "run_upgrade",
-    "set_config_item",
-    "set_config_items",
-    "unlock_controllers",
 ]

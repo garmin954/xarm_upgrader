@@ -1,6 +1,6 @@
 """Safe（安全板，板号 10）/ PWR（电源板，板号 11）烧写联调脚本。
 
-复用生产 ``run_upgrade()``：一次只启用 safe 或 pwr 之一，由生产
+复用生产 ``XarmUpgrader.run()``：一次只启用 safe 或 pwr 之一，由生产
 ``SafeUpgrader`` / ``PwrUpgrader`` → ``ControllerFlashTool`` 烧写对应板卡；
 成功后最多重启一次并复检该模块版本。脚本不复制锁、上传、烧写、重启或
 复检逻辑。
@@ -48,7 +48,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any, Protocol
 
-from xarm_upgrader.api import run_upgrade
+from xarm_upgrader import XarmUpgrader
 from xarm_upgrader.application.cancellation_service import (
     CancellationService,
     CancellationToken,
@@ -167,7 +167,7 @@ class PlanBuilder(Protocol):
     def build_plan(self, session: DeviceSession, request: BatchRequest) -> UpgradePlan: ...
 
 
-#: 生产 ``run_upgrade()`` 的可注入替身；关键字参数与生产签名保持一致。
+#: 生产 ``XarmUpgrader.run()`` 的可注入替身；关键字参数与生产签名保持一致。
 Runner = Callable[..., BatchResult]
 
 
@@ -473,7 +473,7 @@ def _run_batch(
     steps: list[Step],
     codes: list[int],
 ) -> BatchResult | None:
-    """调用生产 ``run_upgrade()`` 执行指定模块。"""
+    """调用生产 ``XarmUpgrader.run()`` 执行指定模块。"""
     try:
         batch = runner(ips=(ip,), config=config, cancellation=cancellation)
     except (ModuleNotFoundError, ImportError) as exc:
@@ -509,7 +509,7 @@ def _default_runner(
     cancellation: CancellationCheck | None = None,
 ) -> BatchResult:
     """生产入口：复用完整批次/编排逻辑。"""
-    return run_upgrade(ips=ips, config=config, cancellation=cancellation)
+    return XarmUpgrader(ips, config).run(cancellation=cancellation)
 
 
 def _report(

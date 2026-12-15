@@ -1,6 +1,6 @@
 """Servo 全轴烧写联调。
 
-用途：在单轴验证通过后，用生产 ``run_upgrade()`` 执行完整的 Servo 模块，
+用途：在单轴验证通过后，用生产 ``XarmUpgrader.run()`` 执行完整的 Servo 模块，
 按 ``ServoUpgrader`` 的 ``1..axis_count`` 顺序逐轴烧写，任一轴失败立即停止，
 全部成功后整机重启一次并复检全部轴。
 
@@ -8,7 +8,7 @@
 
 * ``scripts/hardware_servo_single_axis.py`` 是测试专用入口，只烧 1 轴，用于
   缩小首次真机烧写的爆炸半径；
-* 本脚本直接复用生产 ``run_upgrade()``，不复制锁、安装、重启、复检逻辑。
+* 本脚本直接复用生产 ``XarmUpgrader.run()``，不复制锁、安装、重启、复检逻辑。
   当模块判定为 ``READY`` 时，生产 ``ServoUpgrader`` 按 ``1..axis_count``
   烧写全部关节，不做同版本跳过。真机已确认：此前烧写失败的真实原因是机械
   臂仍处于使能状态；生产要求烧写前断使能，烧写器会在上传前校验并拒绝。
@@ -58,7 +58,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any, Protocol
 
-from xarm_upgrader.api import run_upgrade
+from xarm_upgrader import XarmUpgrader
 from xarm_upgrader.application.cancellation_service import (
     CancellationService,
     CancellationToken,
@@ -152,7 +152,7 @@ class PlanBuilder(Protocol):
     def build_plan(self, session: DeviceSession, request: BatchRequest) -> UpgradePlan: ...
 
 
-#: 生产 ``run_upgrade()`` 的可注入替身；关键字参数与生产签名保持一致。
+#: 生产 ``XarmUpgrader.run()`` 的可注入替身；关键字参数与生产签名保持一致。
 Runner = Callable[..., BatchResult]
 
 
@@ -480,7 +480,7 @@ def _run_batch(
     steps: list[Step],
     codes: list[int],
 ) -> BatchResult | None:
-    """调用生产 ``run_upgrade()`` 执行完整 Servo 模块。"""
+    """调用生产 ``XarmUpgrader.run()`` 执行完整 Servo 模块。"""
     try:
         batch = runner(ips=(ip,), config=config, cancellation=cancellation)
     except (ModuleNotFoundError, ImportError) as exc:
@@ -516,7 +516,7 @@ def _default_runner(
     cancellation: CancellationCheck | None = None,
 ) -> BatchResult:
     """生产入口：复用完整批次/编排逻辑。"""
-    return run_upgrade(ips=ips, config=config, cancellation=cancellation)
+    return XarmUpgrader(ips, config).run(cancellation=cancellation)
 
 
 def _report(

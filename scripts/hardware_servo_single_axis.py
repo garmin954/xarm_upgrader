@@ -5,7 +5,7 @@ Boot 进入、Ymodem 传输、驱动切换与成功标记解析。生产 ``Servo
 不变，仍按 1..axis_count 逐轴烧写；本脚本是测试专用入口，只把单个
 ``BoardRequest`` 交给 ``ControllerFlashTool.flash()``。
 
-为什么需要单独的入口：``run_upgrade()`` 会执行整个 Servo 模块，当前设备
+为什么需要单独的入口：``XarmUpgrader.run()`` 会执行整个 Servo 模块，当前设备
 7 轴都是 ``5.0.19``，目标 ``5.0.18``，因此生产路径会连续烧写 7 轴。单轴
 验证把爆炸半径缩小到 1 块驱动板；通过后再评估是否执行完整 7 轴路径。
 

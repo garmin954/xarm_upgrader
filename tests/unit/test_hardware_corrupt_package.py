@@ -56,7 +56,7 @@ def test_truncated_package_is_rejected_by_local_preflight(tmp_path: Path) -> Non
 
 
 def test_truncated_package_is_blocked_before_any_connection(tmp_path: Path) -> None:
-    """H30 用例 1：run_upgrade 必须在 SpyFactory 记录连接前抛资源错误。"""
+    """H30 用例 1：XarmUpgrader.run 必须在 SpyFactory 记录连接前抛资源错误。"""
     _root, package, config, _sha = _valid_case(tmp_path, "blocked")
     h30.write_truncated_package(package, package)
 
@@ -90,7 +90,7 @@ def test_modified_package_is_accepted_by_resolver(tmp_path: Path) -> None:
 
 
 def test_modified_package_would_connect(tmp_path: Path) -> None:
-    """本地预检通过后，run_upgrade 会尝试连接设备——探针必须阻止真实连接。"""
+    """本地预检通过后，XarmUpgrader.run 会尝试连接设备——探针必须阻止真实连接。"""
     _root, package, config, _sha = _valid_case(tmp_path, "connect")
     h30.write_modified_package(package, package)
 

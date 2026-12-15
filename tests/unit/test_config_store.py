@@ -1,4 +1,4 @@
-"""配置项公开 API 的单元测试。"""
+"""配置项读写实现的单元测试。"""
 
 from __future__ import annotations
 

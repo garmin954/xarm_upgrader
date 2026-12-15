@@ -7,8 +7,8 @@
 * 设备结果为 ``NO_UPGRADE_REQUIRED``，退出码 ``0``；
 * **不获取设备锁、不写设备、不重启、不复检**。
 
-为了在真机上证明"没有写操作"，本脚本不会直接调用 ``run_upgrade()``，
-而是用与 ``api.build_batch_manager()`` 相同的生产组件（``BatchManager`` /
+为了在真机上证明"没有写操作"，本脚本不会直接调用 ``XarmUpgrader.run()``，
+而是用与 ``operations.build_batch_manager()`` 相同的生产组件（``BatchManager`` /
 ``UpgradeOrchestrator`` / ``DeviceUpgradeRunner``）组装批次，并把真实会话包进
 一个只读代理：
 
@@ -54,7 +54,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
-from xarm_upgrader.api import build_batch_manager
 from xarm_upgrader.application.batch_manager import BatchManager
 from xarm_upgrader.application.cancellation_service import CancellationService
 from xarm_upgrader.application.models import BatchRequest
@@ -74,6 +73,7 @@ from xarm_upgrader.domain.models.results import BatchResult
 from xarm_upgrader.domain.models.upgrade import UpgradePlan
 from xarm_upgrader.domain.ports import DeviceSession
 from xarm_upgrader.exit_codes import ExitCode, exit_code_for_error
+from xarm_upgrader.operations import build_batch_manager
 from xarm_upgrader.probes.report import batch_summary as _batch_summary
 from xarm_upgrader.probes.report import plan_summary as _plan_summary
 from xarm_upgrader.probes.runner import Step

@@ -6,9 +6,9 @@ import argparse
 import sys
 import textwrap
 from collections.abc import Sequence
+from pathlib import Path
 
 from xarm_upgrader._version import __version__
-from xarm_upgrader.api import reboot_controllers, run_upgrade, unlock_controllers
 from xarm_upgrader.application.cancellation_service import CancellationService
 from xarm_upgrader.application.preflight_service import PreflightService
 from xarm_upgrader.application.reboot_command import RebootCommandResult
@@ -31,6 +31,7 @@ from xarm_upgrader.exit_codes import (
     exit_code_for_error,
 )
 from xarm_upgrader.infrastructure.logging import logging_run
+from xarm_upgrader.upgrader import XarmUpgrader
 from xarm_upgrader.utils.paths import resolve_input_path
 
 
@@ -101,13 +102,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         with logging_run(config.common.log_dir) as run:
             cancellation = CancellationService(log=run.log_signal)
             with cancellation.install_sigint_handler() as token:
-                result = run_upgrade(
+                target_file: str | Path | None = args.ip_file
+                if args.ip is None and target_file is None:
+                    target_file = config.common.ip_file
+                upgrader = XarmUpgrader(
                     ips=[args.ip] if args.ip else None,
-                    ip_file=args.ip_file,
                     config=config,
-                    cancellation=token,
-                    reporter=run.reporter,
+                    log=run.reporter,
+                    ip_file=target_file,
                 )
+                result = upgrader.run(cancellation=token)
         _print_result(result)
         return int(exit_code_for_batch(result))
     except UpgradeAbort as exc:
@@ -151,13 +155,13 @@ def _run_reboot(config: AppConfig, ip: str | None, ip_file: str | None) -> int:
     with logging_run(config.common.log_dir) as run:
         cancellation = CancellationService(log=run.log_signal)
         with cancellation.install_sigint_handler() as token:
-            result = reboot_controllers(
+            upgrader = XarmUpgrader(
                 ips=[ip] if ip is not None else None,
-                ip_file=ip_file,
                 config=config,
-                cancellation=token,
-                reporter=run.reporter,
+                log=run.reporter,
+                ip_file=ip_file,
             )
+            result = upgrader.reboot(cancellation=token)
     _print_reboot_result(result)
     return 0 if result.succeeded else 1
 
@@ -177,13 +181,15 @@ def _run_unlock(
     with logging_run(config.common.log_dir) as run:
         cancellation = CancellationService(log=run.log_signal)
         with cancellation.install_sigint_handler() as token:
-            result = unlock_controllers(
+            upgrader = XarmUpgrader(
                 ips=[ip] if ip is not None else None,
-                ip_file=ip_file,
                 config=config,
+                log=run.reporter,
+                ip_file=ip_file,
+            )
+            result = upgrader.unlock(
                 confirm=_confirm_stale_lock_removal,
                 cancellation=token,
-                reporter=run.reporter,
             )
     _print_unlock_result(result)
     return 0 if result.succeeded else 1

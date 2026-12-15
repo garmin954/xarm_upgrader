@@ -9,7 +9,7 @@
 1. **只读预览**：连接设备、识别身份、读取版本、构建计划。此阶段不获取
    设备锁、不上传、不执行安装命令、不重启。
 2. **实际安装**：仅当预览确认固件项为 ``READY`` 且操作员显式授权时，调用
-   生产 ``run_upgrade()``；它会在新会话中重新读取设备，再按固定流程执行。
+   生产 ``XarmUpgrader.run()``；它会在新会话中重新读取设备，再按固定流程执行。
 
 安全边界：
 
@@ -52,7 +52,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any, Protocol
 
-from xarm_upgrader.api import run_upgrade
+from xarm_upgrader import XarmUpgrader
 from xarm_upgrader.application.cancellation_service import CancellationService
 from xarm_upgrader.application.models import BatchRequest
 from xarm_upgrader.application.ports import DeviceFactory as SessionFactory
@@ -138,7 +138,7 @@ class PlanBuilder(Protocol):
     def build_plan(self, session: DeviceSession, request: BatchRequest) -> UpgradePlan: ...
 
 
-#: 生产 ``run_upgrade()`` 的可注入替身；关键字参数与生产签名保持一致。
+#: 生产 ``XarmUpgrader.run()`` 的可注入替身；关键字参数与生产签名保持一致。
 Runner = Callable[..., BatchResult]
 
 
@@ -372,7 +372,7 @@ def _default_runner(
     cancellation: CancellationCheck | None = None,
 ) -> BatchResult:
     """生产入口：复用完整批次/编排逻辑。"""
-    return run_upgrade(ips=ips, config=config, cancellation=cancellation)
+    return XarmUpgrader(ips, config).run(cancellation=cancellation)
 
 
 def _report(

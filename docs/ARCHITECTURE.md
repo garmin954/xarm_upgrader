@@ -28,10 +28,10 @@ Infrastructure (SSH, SDK, Serial, FS, Process, Logging)
 ```
 
 ### CLI Layer
-解析参数、打印结果、映射退出码。不得包含升级业务逻辑。
+解析参数、打印结果、映射退出码；升级/重启/解锁统一通过 `XarmUpgrader` 执行。不得包含升级业务逻辑。
 
 ### Public API
-对外暴露 `run_upgrade()`，负责参数校验并调用批次应用服务。
+`upgrader.py` 的 `XarmUpgrader` 是唯一公开 Python 入口，持有配置、目标 IP 与日志/进度设置，并直接构造升级、重启、解锁与版本读取命令；CLI 与 Python 接入共用 `XarmUpgrader`。`operations.py` 只保留诊断脚本与门面共享的 `build_batch_manager()` 生产组合根。
 
 ### Application Layer
 编排批次、单设备升级、前置检查、重启、复检、取消和结果汇总。
@@ -65,7 +65,8 @@ xarm-batch-upgrader/
 ├── scripts/                  # 诊断与联调脚本（共用 probes/）
 ├── src/xarm_upgrader/
 │   ├── __init__.py
-│   ├── api.py                # 组合根（run_upgrade / build_batch_manager）
+│   ├── upgrader.py           # XarmUpgrader 唯一公开入口
+│   ├── operations.py         # build_batch_manager 生产组合根
 │   ├── cli.py
 │   ├── exit_codes.py
 │   ├── progress.py           # 跨层进度端口（不属于任何一层）
@@ -195,15 +196,15 @@ UPGRADE_ORDER = (
   只维护一份。脚本保留自己的报告外壳、人类可读输出、退出码和探测流程；
   需要不同报告形状时用关键字参数表达，不再复制第二份投影。会话工厂统一
   使用 `application.ports.DeviceFactory`，不再各自声明 `SessionFactory`。
-- `api.build_batch_manager()` 是唯一的生产组合根；诊断脚本复用同一份
+- `operations.build_batch_manager()` 是唯一的生产组合根；诊断脚本复用同一份
   装配，只替换 `factory`（例如包一层只读代理），不复制
   `PreflightService` / `DeviceUpgradeRunner` 的组合。
 - Infrastructure 实现接口，不决定业务升级顺序。
 - 进度日志通过包根 `progress.py` 的 `ProgressReporter` 端口注入：
   Application / Device / Upgrade 层只调用 `for_device(ip, module)`，不直接
   导入 `infrastructure.logging`。该模块是跨层共享模块（与 `exit_codes.py`
-  同级），设备与升级模块不再反向依赖 `application`。生产组合根 `api.py`
-  注入 `LoggingProgressReporter`；测试可注入收集器或
+  同级），设备与升级模块不再反向依赖 `application`。生产组合根
+  `operations.py` 注入 `LoggingProgressReporter`；测试可注入收集器或
   `NULL_PROGRESS_REPORTER`。默认 `DEFAULT_PROGRESS_REPORTER` 只保留一个
   惰性委托，日志适配器实现只在 Infrastructure 维护一份。
 - 主链路（批次、设备、阶段、模块、复检）以 `ProgressEvent` 表达结构化
@@ -215,8 +216,8 @@ UPGRADE_ORDER = (
   固定。
 - 日志 handler 的生命周期由 `logging_run()` 返回的 `LoggingRun` 句柄持有：
   只附加/移除本次运行的 handler，不替换其它 handler，也不修改
-  `propagate`。CLI 把句柄的 reporter 传给 `run_upgrade()`；库调用方也可
-  通过 `reporter=` 注入自己的实现。Ctrl+C 的即时提示走
+  `propagate`。CLI 把句柄的 reporter 传给 `XarmUpgrader(log=...)`；库调用方
+  也可通过 `reporter=` / `log=` 注入自己的实现。Ctrl+C 的即时提示走
   `LoggingRun.log_signal()`：直接追加日志文件、不获取 logging 锁；批次
   结束由 `BatchManager` 记录 `batch.cancelled` 作为最终终止审计。
 - CLI/API 不得绕过 `UpgradeOrchestrator` 直接调用某个升级器。
@@ -227,7 +228,7 @@ UPGRADE_ORDER = (
 
 重启前释放锁失败会在日志和设备结果中记录 WARNING；会话保留待释放记录，设备重连成功后自动重试删除。仍无法删除时锁可能留在设备上，需人工检查后处理。
 
-`--unlock` / `unlock_controllers()` 用于检查设备锁；CLI 发现 `STALE` 锁时要求操作员输入 `remove`，API 通过 `confirm(record) -> bool` 回调确认。只有确认且锁为同一客户端的 `STALE` 记录、检查后内容未变化时才会删除，`HELD`、`FOREIGN`、`UNREADABLE` 一律拒绝。删除前同样执行架构、身份和版本校验，不解析升级包。
+`--unlock` / `XarmUpgrader.unlock()` 用于检查设备锁；CLI 发现 `STALE` 锁时要求操作员输入 `remove`，API 通过 `confirm(record) -> bool` 回调确认。只有确认且锁为同一客户端的 `STALE` 记录、检查后内容未变化时才会删除，`HELD`、`FOREIGN`、`UNREADABLE` 一律拒绝。删除前同样执行架构、身份和版本校验，不解析升级包。
 
 该锁只能约束遵守同一锁协议的工具，不能保证阻止第三方程序或人工直接访问串口。应同时在 README 和运行日志中明确“升级期间禁止其他工具操作”。
 

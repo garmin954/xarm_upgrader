@@ -28,7 +28,7 @@
 flowchart TB
     subgraph ENTRY["入口层"]
         CLI["CLI<br/>upgrade.py / cli.py"]
-        API["Public API<br/>api.py::run_upgrade()"]
+        API["Public API<br/>upgrader.py::XarmUpgrader"]
         CFG["配置与 IP 解析<br/>config/loader.py / config/ips.py"]
     end
 
@@ -128,7 +128,8 @@ flowchart LR
 
     ROOT --> ENTRY["入口"]
     ENTRY --> E1["cli.py<br/>参数 / 打印 / 退出码"]
-    ENTRY --> E2["api.py<br/>run_upgrade() / build_batch_manager()"]
+    ENTRY --> E4["upgrader.py<br/>XarmUpgrader 唯一公开入口"]
+    ENTRY --> E5["operations.py<br/>build_batch_manager 组合根"]
     ENTRY --> E3["exit_codes.py"]
 
     ROOT --> PROG["progress.py<br/>跨层进度端口"]
@@ -180,7 +181,7 @@ flowchart LR
 
 ```mermaid
 flowchart TD
-    START["CLI/API 调用 run_upgrade()"] --> LOAD["加载配置、IP 列表"]
+    START["CLI/API 调用 XarmUpgrader.run()"] --> LOAD["加载配置、IP 列表"]
     LOAD --> LOCAL{"本地资源预检<br/>包/工具/目录是否完整?"}
     LOCAL -->|失败| EXIT2["ConfigurationError<br/>退出码 2"]
     LOCAL -->|通过| NEXT{"还有下一个 IP?"}

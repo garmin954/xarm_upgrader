@@ -88,24 +88,23 @@ python -m pip install "/path/to/xarm-batch-upgrader[device]"
 ```python
 import logging
 
-from xarm_upgrader import run_upgrade
+from xarm_upgrader import XarmUpgrader
 from xarm_upgrader.application.cancellation_service import CancellationToken
-from xarm_upgrader.config.loader import load_config
 from xarm_upgrader.domain.exceptions import UpgradeAbort
 from xarm_upgrader.exit_codes import exit_code_for_batch, exit_code_for_error
 
 logging.basicConfig(level=logging.INFO)
 
-config = load_config("upgrade_config.ini")
+upgrader = XarmUpgrader(
+    ips=["192.168.1.101"],
+    config="upgrade_config.ini",
+    log=None,
+)
 token = CancellationToken()  # 宿主的取消入口调用 token.cancel("...")
 
 
 try:
-    result = run_upgrade(
-        ips=["192.168.1.101"],
-        config=config,
-        cancellation=token,
-    )
+    result = upgrader.run(cancellation=token)
 except UpgradeAbort as exc:
     # 批次开始前的配置/资源错误；单台设备的失败记录在 result 里，不抛异常。
     raise SystemExit(int(exit_code_for_error(exc)))
@@ -117,27 +116,29 @@ raise SystemExit(int(exit_code_for_batch(result)))
 
 要点：
 
-- `run_upgrade()` 是唯一入口；单台设备的失败不会抛异常，而是记录在
+- `XarmUpgrader` 是唯一公开入口；可用 `XarmUpgrader(ips, config, log, ip_file)`
+  初始化并复用配置、目标 IP 与日志设置。单台设备的失败不会抛异常，而是记录在
   `result.devices[*].state` / `error_code`。只有批次开始前的配置、本地资源、
   参数类错误会抛 `UpgradeAbort`。
+- `upgrader.add_ip()` 向内存目标追加 IP；`upgrader.run()`、`upgrader.reboot()`、
+  `upgrader.unlock()`、`upgrader.get_current_versions()` 不传目标时处理全部持有目标，
+  也可传入单个或多个 IP。
 - 进度默认写入包 logger `xarm_upgrader`，宿主用标准 `logging` 配置即可接收；
-  需要接管输出时传入 `reporter=`（实现 `ProgressReporter` 协议），或传
-  `NULL_PROGRESS_REPORTER` 静默运行。
+  `log=` 支持 `logging.Logger`、`ProgressReporter`、日志目录路径或 `None`；
+  传入 `NULL_PROGRESS_REPORTER` 可静默运行。
 - 取消由宿主令牌驱动；工具只在模块边界、重启前等安全边界停止。CLI 可用
-  `CancellationService(token).install_sigint_handler()` 获得 Ctrl+C 即时提示；
-  若还要把提示写进宿主日志，传入 `log=` 一个不取锁的追加函数，
-  `logging_run(...).log_signal` 就是 SDK 提供的实现。
+  `CancellationService(token).install_sigint_handler()` 获得 Ctrl+C 即时提示。
 - 导入 `xarm_upgrader` 不会修改宿主的解释器全局设置，也不会自动安装信号
   处理器或配置全局日志。
-- 主动重启：`from xarm_upgrader import reboot_controllers`，返回
-  `RebootCommandResult`；门禁、锁与等待语义与 CLI `--reboot` 一致。
-- 设备锁检查/删除：`from xarm_upgrader import unlock_controllers`，返回
-  `UnlockCommandResult`；传入 `confirm=callable(record) -> bool` 才允许删除
-  `STALE` 锁，不传则只检查。
-- 当前版本与配置辅助：`get_current_versions()`（默认只读；显式传
+- 主动重启：`upgrader.reboot()` 返回 `RebootCommandResult`；门禁、锁与等待
+  语义与 CLI `--reboot` 一致。
+- 设备锁检查/删除：`upgrader.unlock(confirm=callable(record) -> bool)` 返回
+  `UnlockCommandResult`；传入 `confirm` 才允许删除 `STALE` 锁，不传则只检查。
+- 当前版本与配置：`upgrader.get_current_versions()`（默认只读；显式传
   `allow_temporary_enable=True` 才允许临时置高 CO0/使能并自动恢复）、
-  `get_target_versions()`、`get_config_items()`、`set_config_item()` /
-  `set_config_items()`；后两者校验失败时不修改配置文件。
+  `upgrader.get_target_versions()`、`upgrader.get_config_items()`、
+  `upgrader.set_config_item()` / `upgrader.set_config_items()`；后两者校验失败时
+  不修改配置文件。
 - 完整可运行示例见 [`examples/library_usage.py`](examples/library_usage.py)。
 - 详细参数、结果模型、取消与日志接入说明见 [Python API 接入指南](docs/API_INTEGRATION.md)。
 

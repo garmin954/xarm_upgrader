@@ -1,9 +1,9 @@
-"""H11 生产 ``run_upgrade()`` 重启后六类复检真机联调。
+"""H11 生产 ``XarmUpgrader.run()`` 重启后六类复检真机联调。
 
 用途：在维护窗口内，用真实包让生产编排完成一次完整流程：
 
 1. 真实 ``PreflightService.build_plan()`` 构建计划；
-2. 生产 ``run_upgrade()`` 执行唯一 READY 模块（当前测试配置为
+2. 生产 ``XarmUpgrader.run()`` 执行唯一 READY 模块（当前测试配置为
    studio 2.8.2 → 2.8.0）；
 3. 全部模块成功后控制器整机重启一次；
 4. 重启后 ``VerificationService`` 重新读取六类版本，并自动走
@@ -24,7 +24,7 @@
 * 实际运行必须同时提供 ``--allow-write``、``--ack-co0-preflight`` 与
   ``--confirm-version``，且确认值必须等于配置中的 studio 目标；
 * ``--preview-only`` 只做身份读取、CO0 置高/恢复和计划构建，不调用
-  ``run_upgrade()``，不安装、不重启；
+  ``XarmUpgrader.run()``，不安装、不重启；
 * CO0 写入是否成功以 rich 上报回读为准，不信任 ``set_cgpio_digital``
   返回码；
 * 失败即停，不重试、不自动恢复驱动、不额外重启；
@@ -33,7 +33,7 @@
 
 用法::
 
-    # 预览：身份 + CO0 置高 + 构建计划 + 恢复 CO0；不调用 run_upgrade()
+    # 预览：身份 + CO0 置高 + 构建计划 + 恢复 CO0；不调用 XarmUpgrader.run()
     python scripts/hardware_post_reboot_verify.py \\
         --ack-co0-preflight --preview-only
 
@@ -61,7 +61,7 @@ from functools import partial
 from pathlib import Path
 from typing import Any, Protocol
 
-from xarm_upgrader.api import run_upgrade
+from xarm_upgrader import XarmUpgrader
 from xarm_upgrader.application.cancellation_service import CancellationService
 from xarm_upgrader.application.models import BatchRequest
 from xarm_upgrader.application.ports import DeviceFactory
@@ -166,7 +166,7 @@ class Co0Controller(Protocol):
 
 
 class Runner(Protocol):
-    """生产 ``run_upgrade()`` 的可注入替身。"""
+    """生产 ``XarmUpgrader.run()`` 的可注入替身。"""
 
     def __call__(
         self,
@@ -647,12 +647,7 @@ def _default_runner(
     cancellation: CancellationCheck | None = None,
     factory: DeviceFactory | None = None,
 ) -> BatchResult:
-    return run_upgrade(
-        ips=ips,
-        config=config,
-        cancellation=cancellation,
-        factory=factory,
-    )
+    return XarmUpgrader(ips, config, factory=factory).run(cancellation=cancellation)
 
 
 def _raise_co0(
@@ -776,7 +771,7 @@ def _run_upgrade(
     steps: list[Step],
     codes: list[int],
 ) -> BatchResult | None:
-    """调用生产 ``run_upgrade()``；异常转为步骤。"""
+    """调用生产 ``XarmUpgrader.run()``；异常转为步骤。"""
     try:
         batch = runner(
             ips=(ip,),
@@ -1187,7 +1182,7 @@ def _report(
 
 def _print_human(report: dict[str, Any]) -> None:
     print("=" * 72)
-    print(f"H11 生产 run_upgrade() 重启后六类复检：{report['ip']}")
+    print(f"H11 生产 XarmUpgrader.run() 重启后六类复检：{report['ip']}")
     print("=" * 72)
     for step in report["steps"]:
         marker = "OK  " if step["ok"] else "FAIL"
@@ -1211,7 +1206,7 @@ def _print_human(report: dict[str, Any]) -> None:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="H11 生产 run_upgrade() 重启后六类复检真机联调。",
+        description="H11 生产 XarmUpgrader.run() 重启后六类复检真机联调。",
     )
     parser.add_argument("--ip", default=DEFAULT_IP, help=f"控制器 IP（默认 {DEFAULT_IP}）")
     parser.add_argument("--confirm-version", help="实际执行时必填；必须等于 studio 目标版本")
@@ -1228,7 +1223,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--preview-only",
         action="store_true",
-        help="只做身份读取、CO0 置高/恢复和计划构建，不调用 run_upgrade()",
+        help="只做身份读取、CO0 置高/恢复和计划构建，不调用 XarmUpgrader.run()",
     )
     parser.add_argument("--json", action="store_true", help="以 JSON 输出")
     return parser

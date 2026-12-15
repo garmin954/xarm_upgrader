@@ -36,7 +36,7 @@ import sys
 from dataclasses import replace
 from pathlib import Path
 
-from xarm_upgrader.api import run_upgrade
+from xarm_upgrader import XarmUpgrader
 from xarm_upgrader.application.models import BatchRequest
 from xarm_upgrader.application.preflight_service import PreflightService
 from xarm_upgrader.config.loader import load_config_text
@@ -387,7 +387,7 @@ def main(argv: list[str] | None = None) -> int:
             return _run_dry_run(args.ip, config, factory)
 
         try:
-            batch = run_upgrade(ips=(args.ip,), config=config, factory=factory)
+            batch = XarmUpgrader((args.ip,), config, factory=factory).run()
         except UpgradeError as exc:
             print(f"error: [{exc.code.value}] {exc}", file=sys.stderr)
             return int(ExitCode.FAILURE)

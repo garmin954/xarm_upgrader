@@ -59,7 +59,10 @@ flowchart TB
 flowchart TB
     subgraph ENTRY["入口层"]
         CLI["cli.py<br/>参数 / 打印 / 退出码"]
-        API["api.py<br/>run_upgrade()<br/>build_batch_manager()"]
+        UP["upgrader.py<br/>XarmUpgrader 唯一公开入口"]
+        OPS["operations.py<br/>build_batch_manager 组合根"]
+        CLI --> UP
+        UP --> OPS
     end
 
     subgraph APP["Application 编排层"]
@@ -149,11 +152,15 @@ flowchart TB
 
 ```mermaid
 flowchart LR
-    ENTRY["cli.py / api.py"] --> APP["application/"]
-    ENTRY --> CFG["config/"]
-    ENTRY --> DEV["devices/"]
-    ENTRY --> REG["upgrades/registry"]
-    ENTRY --> LOG["infrastructure/logging"]
+    ENTRY["cli.py / upgrader.py"] --> OPS["operations.py"]
+    OPS --> APP["application/"]
+    OPS --> CFG["config/"]
+    OPS --> DEV["devices/"]
+    OPS --> REG["upgrades/registry"]
+    OPS --> LOG["infrastructure/logging"]
+    ENTRY --> CFG
+    ENTRY --> APP
+    ENTRY --> LOG
     APP --> DOM["domain/"]
     APP --> SHARED["progress.py"]
     APP --> VAL["upgrades/package_validation<br/>upgrades/base"]
@@ -181,7 +188,8 @@ flowchart LR
 
 | 导入方 \ 被导入 | domain | config | application | devices | upgrades | infrastructure | progress |
 |---|---|---|---|---|---|---|---|
-| `cli.py` / `api.py` | ✅ | ✅ | ✅ | ✅（仅组合根） | ✅（registry / validation） | ✅（logging） | ✅ |
+| `cli.py` / `upgrader.py` | ✅ | ✅ | ✅ | ❌ | ❌ | ✅（logging） | ✅ |
+| `operations.py` | ✅ | ✅ | ✅ | ✅（组合根） | ✅（registry） | ✅（logging） | ✅ |
 | `application/` | ✅ | ✅ | — | ❌ | ✅（validation / base） | ❌ | ✅ |
 | `devices/` | ✅ | ❌ | ❌ | — | ❌ | ✅ | ✅ |
 | `upgrades/` | ✅ | ❌ | ❌ | ❌ | — | ✅（纯函数） | ✅ |
@@ -210,12 +218,12 @@ flowchart LR
 
 ## 4. 组合根装配
 
-生产装配只有一个入口：`api.build_batch_manager()`。所有协作者显式传参，
+生产装配只有一个入口：`operations.build_batch_manager()`。所有协作者显式传参，
 没有全局单例，也没有隐藏的模块级状态。
 
 ```mermaid
 flowchart TD
-    API["api.build_batch_manager(factory, reporter)"]
+    API["operations.build_batch_manager(factory, reporter)"]
 
     REP["LoggingProgressReporter<br/>（或调用方注入的 reporter）"]
     RES["ResultService"]
@@ -268,7 +276,7 @@ flowchart TD
 
 约束：
 
-- `api.reboot_controllers()` 是主动重启的独立组合入口：
+- 主动重启由 `XarmUpgrader.reboot()` 独立组合：
   `RebootCommand` + `DeviceSnapshotReader` + `RebootService` +
   `XArmControllerFactory`；不与升级批次共用 `BatchManager`。
 - 诊断脚本复用同一份装配，只替换 `factory`（例如包一层只读代理），
@@ -381,7 +389,8 @@ flowchart LR
 
 ```text
 src/xarm_upgrader/
-├── api.py                  # 组合根：run_upgrade / build_batch_manager
+├── upgrader.py             # XarmUpgrader 唯一公开入口
+├── operations.py           # build_batch_manager 生产组合根
 ├── cli.py                  # 参数、打印、退出码
 ├── progress.py             # 跨层进度端口（不属于任何一层）
 ├── exit_codes.py
@@ -443,7 +452,7 @@ src/xarm_upgrader/
 | 调整模块顺序 | `domain/policies/ordering.py::UPGRADE_ORDER` |
 | 调整失败 → 设备状态 | `application/failure_policy.py` |
 | 调整进度日志文本 | `progress.py::TextProgressRenderer` |
-| 新增诊断脚本 | 复用 `probes/runner.py`、`probes/report.py`、`api.build_batch_manager()` |
+| 新增诊断脚本 | 复用 `probes/runner.py`、`probes/report.py`、`operations.build_batch_manager()` |
 | 新增 CLI 参数 | `cli.py`；业务参数进入 `BatchRequest` / `AppConfig` |
 | 新增设备型号 | `devices/xarm_controller/` + `domain/policies/identity.py`；未经硬件验证不得标记为正式支持 |
 

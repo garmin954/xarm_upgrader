@@ -7,7 +7,7 @@
 两个用例：
 
 1. ``truncated``：把真实固件包截断成不可读归档；本地预检必须失败，
-   ``run_upgrade()`` 不得创建批次或连接设备；真实 CLI ``--check`` 返回
+   ``XarmUpgrader.run()`` 不得创建批次或连接设备；真实 CLI ``--check`` 返回
    资源错误。
 2. ``modified``：重新打包并修改控制器二进制，归档结构合法但文件
    SHA256 与原件不同。该用例只作行为记录：当前会被接受，与生产工具
@@ -45,8 +45,8 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
-import xarm_upgrader.api as api_module
-from xarm_upgrader.api import run_upgrade
+import xarm_upgrader.operations as operations_module
+from xarm_upgrader import XarmUpgrader
 from xarm_upgrader.application.preflight_service import PreflightService
 from xarm_upgrader.config.loader import load_config
 from xarm_upgrader.domain.enums.device import Architecture, ArmModel, ControllerModel
@@ -169,12 +169,12 @@ def local_validation(config: Any) -> dict[str, Any]:
 
 
 def run_upgrade_with_spy(config: Any, ip: str) -> dict[str, Any]:
-    """调用真实 ``run_upgrade``，但用 SpyFactory 阻止任何连接。"""
+    """调用真实 ``XarmUpgrader.run()``，但用 SpyFactory 阻止任何连接。"""
     spy = SpyFactory()
     outcome: dict[str, Any] = {"raised": None, "open_calls": 0}
-    with patch.object(api_module, "XArmControllerFactory", lambda **_: spy):
+    with patch.object(operations_module, "XArmControllerFactory", lambda **_: spy):
         try:
-            run_upgrade(ips=[ip], config=config)
+            XarmUpgrader([ip], config).run()
         except UpgradeError as exc:
             outcome["raised"] = _error(exc)
         finally:

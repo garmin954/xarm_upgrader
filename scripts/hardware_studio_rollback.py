@@ -57,7 +57,7 @@ from functools import partial
 from pathlib import Path
 from typing import Any, Protocol
 
-from xarm_upgrader.api import run_upgrade
+from xarm_upgrader import XarmUpgrader
 from xarm_upgrader.application.cancellation_service import CancellationService
 from xarm_upgrader.application.models import BatchRequest
 from xarm_upgrader.application.ports import DeviceFactory as SessionFactory
@@ -147,7 +147,7 @@ class PlanBuilder(Protocol):
     def build_plan(self, session: DeviceSession, request: BatchRequest) -> UpgradePlan: ...
 
 
-#: 生产 ``run_upgrade()`` 的可注入替身；关键字参数与生产签名保持一致。
+#: 生产 ``XarmUpgrader.run()`` 的可注入替身；关键字参数与生产签名保持一致。
 Runner = Callable[..., BatchResult]
 
 
@@ -659,7 +659,7 @@ def _default_runner(
     cancellation: CancellationCheck | None = None,
 ) -> BatchResult:
     """生产入口：复用完整批次/编排逻辑。"""
-    return run_upgrade(ips=ips, config=config, cancellation=cancellation)
+    return XarmUpgrader(ips, config).run(cancellation=cancellation)
 
 
 def _report(

@@ -30,7 +30,7 @@ python examples/library_usage.py --config upgrade_config.ini --ip 192.168.1.101
 python examples/library_usage.py --config upgrade_config.ini --ip-file ips.txt
 ```
 
-示例覆盖：加载配置、本地预检、``run_upgrade()``、宿主自己的取消令牌、
+示例覆盖：加载配置、本地预检、``XarmUpgrader.run()``、宿主自己的取消令牌、
 Ctrl+C 处理器、结果检查与退出码映射。设备连接、身份校验、包校验、写操作
 门禁仍由 SDK 内部完成，示例不绕过任何一步。
 """
@@ -42,7 +42,7 @@ import logging
 from collections.abc import Sequence
 from pathlib import Path
 
-from xarm_upgrader import run_upgrade
+from xarm_upgrader import XarmUpgrader
 from xarm_upgrader.application.cancellation_service import (
     CancellationService,
     CancellationToken,
@@ -102,16 +102,15 @@ def _run_upgrade(
     token: CancellationToken,
 ) -> BatchResult:
     config = load_config(config_path)
-    # run_upgrade() 内部还会再做一次本地资源预检；这里复用已加载的配置，
+    # XarmUpgrader.run() 内部还会再做一次本地资源预检；这里复用已加载的配置，
     # 避免宿主重复解析同一个 ini。
-    return run_upgrade(
+    return XarmUpgrader(
         ips=ips or None,
-        ip_file=ip_file,
         config=config,
-        cancellation=token,
-        # reporter=... 可注入宿主自己的进度实现；缺省写入包 logger，
+        ip_file=ip_file,
+        # log=... 可注入宿主自己的进度实现或日志目录；缺省写入包 logger，
         # 由宿主通过 logging.basicConfig() 配置的 handler 接收。
-    )
+    ).run(cancellation=token)
 
 
 def main(argv: Sequence[str] | None = None) -> int:

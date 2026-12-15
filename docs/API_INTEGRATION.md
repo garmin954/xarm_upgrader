@@ -7,11 +7,12 @@ CLI 用法见 [README](../README.md)；配置项与升级包规范见 [CONFIGURA
 ## 1. 接入边界
 
 - Python 版本要求：`>=3.10`。
-- 工具提供**同步、阻塞**的 Python API；调用方等待函数返回，工具内部严格逐台、逐模块、逐轴串行，不启动线程或 asyncio 事件循环。
+- 工具提供**同步、阻塞**的 Python API；调用方等待方法返回，工具内部严格逐台、逐模块、逐轴串行，不启动线程或 asyncio 事件循环。
 - 升级前必须准备配置文件、升级包目录和驱动烧写工具目录；缺失或不匹配会在连接设备前失败。
 - 设备连接、架构校验、身份/SN/机型/控制器校验、版本校验、包校验和设备锁均由工具内部执行，调用方不能通过 API 绕过。
 - 单台设备在连接、预检、升级、重启或复检阶段的失败会记录在返回结果中，不会让整个批次抛出异常；操作员取消会停止后续设备，并在结果中标记 `cancelled`。
 - 导入 `xarm_upgrader` 不会配置全局日志、不会安装信号处理器，也不会修改解释器的全局设置。
+- 包的公开 API 只导出状态化门面 `XarmUpgrader`（以及 `__version__`）；CLI 与 Python 接入共用同一个门面。除 `XarmUpgrader` 与 `__version__` 外，内部实现不对接入方承诺稳定接口。
 
 ## 2. 安装
 
@@ -40,28 +41,29 @@ dependencies = [
 
 ## 3. 快速开始
 
-以下示例展示最小可用的升级接入流程：
+使用状态化门面 `XarmUpgrader` 初始化配置、目标 IP 和日志设置：
 
 ```python
 import logging
 
-from xarm_upgrader import run_upgrade
+from xarm_upgrader import XarmUpgrader
 from xarm_upgrader.application.cancellation_service import CancellationToken
-from xarm_upgrader.config.loader import load_config
 from xarm_upgrader.domain.exceptions import UpgradeAbort
 from xarm_upgrader.exit_codes import exit_code_for_batch, exit_code_for_error
 
 logging.basicConfig(level=logging.INFO)
 
-config = load_config("upgrade_config.ini")
+upgrader = XarmUpgrader(
+    ips=["192.168.1.101"],
+    config="upgrade_config.ini",
+    log="log",  # 日志目录；也可传 logging.Logger 或 ProgressReporter
+)
+upgrader.add_ip("192.168.1.102")
+
 token = CancellationToken()  # 宿主取消入口调用 token.cancel("...")
 
 try:
-    result = run_upgrade(
-        ips=["192.168.1.101"],
-        config=config,
-        cancellation=token,
-    )
+    result = upgrader.run(cancellation=token)
 except UpgradeAbort as exc:
     # 批次开始前的配置、目标或本地资源错误。
     raise SystemExit(int(exit_code_for_error(exc)))
@@ -72,96 +74,106 @@ for device in result.devices:
 raise SystemExit(int(exit_code_for_batch(result)))
 ```
 
-如果希望调用前单独检查本地资源，可使用与 `run_upgrade()` 相同的预检服务：
+如果希望调用前单独检查本地资源，可使用与 `upgrader.run()` 相同的预检服务：
 
 ```python
 from xarm_upgrader.application.preflight_service import PreflightService
 
-report = PreflightService().validate_local_resources(config)
+report = PreflightService().validate_local_resources(upgrader.config)
 ```
 
-`run_upgrade()` 内部仍会再次执行本地资源预检，这一步不会连接设备。
+`upgrader.run()` 内部仍会再次执行本地资源预检，这一步不会连接设备。
 
 完整可运行示例见 [`examples/library_usage.py`](../examples/library_usage.py)。
 
 ## 4. 公开 API
 
-包根导出以下接口：
+包根导出：
 
 ```python
-from xarm_upgrader import (
-    __version__,
-    get_config_items,
-    get_current_versions,
-    get_target_versions,
-    reboot_controllers,
-    run_upgrade,
-    set_config_item,
-    set_config_items,
-    unlock_controllers,
+from xarm_upgrader import XarmUpgrader, __version__
+```
+
+### 4.1 `XarmUpgrader` 构造
+
+将配置、目标 IP、日志/进度输出收敛到一个对象中。前四个构造参数支持按 `XarmUpgrader(ips, config, log, ip_file)` 的位置顺序传入，也支持关键字传入：
+
+```python
+XarmUpgrader(
+    ips: Sequence[str] | str | None = None,
+    config: AppConfig | str | Path | None = None,
+    log: logging.Logger | ProgressReporter | str | Path | None = None,
+    ip_file: str | Path | None = None,
+    *,
+    project_root: str | Path | None = None,
+    factory: DeviceFactory | None = None,
 )
 ```
 
-### 4.1 `run_upgrade()`
-
-执行一次串行升级批次。
-
-```python
-run_upgrade(
-    ips: Sequence[str] | str | None = None,
-    *,
-    ip_file: str | Path | None = None,
-    config_path: str | Path = "upgrade_config.ini",
-    project_root: str | Path | None = None,
-    config: AppConfig | None = None,
-    cancellation: CancellationCheck | None = None,
-    factory: DeviceFactory | None = None,
-    reporter: ProgressReporter | None = None,
-) -> BatchResult
-```
-
-参数说明：
+构造参数：
 
 | 参数 | 说明 |
 | --- | --- |
-| `ips` | 显式目标 IP 列表；也可以传入单个 IP 字符串。提供了 `ips` 时优先于 `ip_file` 和配置中的默认 IP 文件。 |
-| `ip_file` | IP 文件路径；相对路径相对于配置根目录解析，绝对路径允许使用。空行和以 `#` 开头的行会被忽略，格式错误的行会报配置错误。 |
-| `config_path` | 配置文件路径，仅在未传入 `config` 时加载。默认值为 `upgrade_config.ini`。 |
-| `project_root` | 配置路径、IP 文件及配置内相对路径的基准目录；仅影响配置加载。未提供时按 `load_config()` 规则解析。 |
-| `config` | 已加载并校验的 `AppConfig`；提供后忽略 `config_path` 与 `project_root`。 |
-| `cancellation` | 取消检查对象，通常为 `CancellationToken`；不提供时永不取消。 |
-| `factory` | 设备会话工厂覆盖点，仅用于测试、诊断或受控扩展；生产接入应省略。自定义实现不得绕过身份、版本、包和设备锁门禁。 |
-| `reporter` | 进度输出接口；不提供时写入包 logger `xarm_upgrader`，详见第 5 节。 |
+| `ips` | 初始目标 IP，支持单个 IP 字符串或 IP 序列；规范化为 IPv4 并去重，保留顺序。 |
+| `config` | 已加载的 `AppConfig`、配置文件路径，或 `None`（默认加载 `upgrade_config.ini`）。配置在构造时完成校验；非法或缺失配置抛出 `ConfigurationError`。 |
+| `log` | 自动兼容多种类型：`logging.Logger` 会转换为 `LoggingProgressReporter`；实现了 `ProgressReporter` 协议的对象直接使用；`str`/`Path` 视为日志目录，每次设备操作通过 `logging_run()` 写入 `upgrade.log`（相对路径相对于配置根目录解析，操作结束移除本次 handler）；`None` 使用包 logger `xarm_upgrader` 默认行为。 |
+| `ip_file` | 可选 IP 文件；仅当未提供有效显式 `ips` 时解析作为初始目标，相对路径相对于配置根目录解析。空行和 `#` 开头的行忽略，格式错误的行报配置错误。 |
+| `project_root` | 仅用于构造时加载配置的路径基准；未传 `config` 或传相对配置路径时生效。 |
+| `factory` | 设备会话工厂覆盖点，仅用于测试或受控扩展；生产接入应省略。 |
+
+目标规则：
+
+- 构造时目标来源：显式非空 `ips` → `ip_file` → 空列表；两者同时提供时以 `ips` 为准，`ip_file` 仅记录路径不解析。
+- `add_ip(ip)` 规范化并追加到内存目标列表，重复 IP 不重复添加，**不会写回 `ip_file`**；非法 IP 抛出 `ConfigurationError`。
+- `run()`、`reboot()`、`unlock()`、`get_current_versions()` 不传目标参数（或传空字符串/空序列）时，使用对象持有的全部目标 IP。
+- 显式传入一个 IP 或 IP 序列时，仅本次操作使用该子集，不修改对象的内部目标列表。
+- 对象没有任何目标时调用设备操作会抛出 `ConfigurationError`，不会隐式读取配置默认 IP 文件。
+- 目标 IP 仍是每次操作重新连接、重新识别和校验，不缓存设备连接或版本状态。
+
+### 4.2 `run()` 升级
+
+执行一次串行升级批次：
+
+```python
+upgrader.run(
+    ips: Sequence[str] | str | None = None,
+    *,
+    cancellation: CancellationCheck | None = None,
+) -> BatchResult
+```
 
 行为说明：
 
-- 目标解析顺序：`ips` → `ip_file` 参数 → `config.common.ip_file`。如果三者都无法提供目标，抛出 `ConfigurationError`。
-- 批次开始前完成配置、目标与本地资源检查；发现问题时抛出 `UpgradeAbort` 的子类（例如 `ConfigurationError`、`ResourceValidationError`），此时不会连接设备。
+- 不传 `ips`（或传空字符串/空序列）时使用对象持有的全部目标；传入单个 IP 或 IP 序列时只处理该子集，不修改对象目标列表。
+- 使用构造时加载的配置；本地资源预检先于任何设备连接，坏包、缺包或路径错误抛出 `ResourceValidationError` 等 `UpgradeAbort` 子类，此时不会连接设备。
 - 每台设备按输入顺序逐台执行，单台失败不阻止后续设备；只有取消会阻止尚未开始的设备。
 - 返回 `BatchResult`，详见第 6 节。
-- 单台设备失败不会从 `run_upgrade()` 抛出；不要把 `try/except UpgradeAbort` 当成单台失败的处理方式，应检查 `result.devices` 中的状态和错误码。
+- 单台设备失败不会从 `run()` 抛出；不要把 `try/except UpgradeAbort` 当成单台失败的处理方式，应检查 `result.devices` 中的状态和错误码。
 
-### 4.2 `reboot_controllers()`
-
-逐台校验控制器、获取设备锁、下发一次重启并等待设备重新可达。
+示例：
 
 ```python
-reboot_controllers(
+result = upgrader.run()
+result = upgrader.run("192.168.1.101")
+result = upgrader.run(["192.168.1.101", "192.168.1.102"], cancellation=token)
+```
+
+### 4.3 `reboot()` 主动重启
+
+逐台校验控制器、获取设备锁、下发一次重启并等待设备重新可达：
+
+```python
+upgrader.reboot(
     ips: Sequence[str] | str | None = None,
     *,
-    ip_file: str | Path | None = None,
-    config_path: str | Path = "upgrade_config.ini",
-    project_root: str | Path | None = None,
-    config: AppConfig | None = None,
     cancellation: CancellationCheck | None = None,
-    factory: DeviceFactory | None = None,
-    reporter: ProgressReporter | None = None,
 ) -> RebootCommandResult
 ```
 
 行为说明：
 
-- `ips` 和 `ip_file` 必须显式提供至少一个；两者都不提供时抛出 `ConfigurationError`，不会隐式使用默认 IP 文件。
+- 不传 `ips` 时处理对象持有的全部目标；传入单个 IP 或 IP 序列时只处理该子集。
+- 对象没有任何目标，且本次也未传入 `ips` 时抛出 `ConfigurationError`，不会隐式使用配置默认 IP 文件。
 - 与升级流程共用架构、身份、SN/机型/控制器、版本校验门禁，但**不解析升级包**，因为本命令不安装任何内容。
 - 校验通过后才获取设备锁；每台设备只下发一次 `sudo reboot`，不重试、不自动再次重启。
 - 在 `config.common.reboot_wait_s` 内等待 TCP 22、SSH、Studio 端口和 SDK 重新可达。
@@ -171,38 +183,29 @@ reboot_controllers(
 最小调用：
 
 ```python
-from xarm_upgrader import reboot_controllers
-
-result = reboot_controllers(
-    ips=["192.168.1.101"],
-    config=config,
-)
+result = upgrader.reboot()  # 重启构造/添加的全部目标
+result = upgrader.reboot("192.168.1.101")
 for device in result.devices:
     print(device.ip, device.attempted, device.ready, device.error_code)
 ```
 
-### 4.3 `unlock_controllers()`
+### 4.4 `unlock()` 设备锁检查与删除
 
-逐台检查设备锁；仅在显式确认后删除同一客户端的 `STALE` 锁。
+逐台检查设备锁；仅在显式确认后删除同一客户端的 `STALE` 锁：
 
 ```python
-unlock_controllers(
+upgrader.unlock(
     ips: Sequence[str] | str | None = None,
     *,
-    ip_file: str | Path | None = None,
-    config_path: str | Path = "upgrade_config.ini",
-    project_root: str | Path | None = None,
-    config: AppConfig | None = None,
     confirm: Callable[[LockRecord], bool] | None = None,
     cancellation: CancellationCheck | None = None,
-    factory: DeviceFactory | None = None,
-    reporter: ProgressReporter | None = None,
 ) -> UnlockCommandResult
 ```
 
 行为说明：
 
-- 与 `reboot_controllers()` 一样，必须显式提供 `ips` 或 `ip_file`；两者都没有时抛出 `ConfigurationError`。
+- 不传 `ips` 时处理对象持有的全部目标；传入单个 IP 或 IP 序列时只处理该子集。
+- 对象没有任何目标，且本次也未传入 `ips` 时抛出 `ConfigurationError`。
 - 删除前先执行架构、身份和版本校验；不解析升级包。
 - 传入 `confirm` 时，对 `STALE` 锁调用 `confirm(record)`；只有返回真才尝试删除。不传 `confirm` 时只检查，不删除任何锁。
 - `HELD`、`FOREIGN`、`UNREADABLE` 一律拒绝删除，结果中返回 `DEVICE_BUSY`。
@@ -213,7 +216,6 @@ unlock_controllers(
 示例：让宿主界面或交互终端确认删除：
 
 ```python
-from xarm_upgrader import unlock_controllers
 from xarm_upgrader.domain.models.lock import LockRecord
 
 
@@ -226,39 +228,31 @@ def confirm(record: LockRecord) -> bool:
     return answer.strip().lower() == "remove"
 
 
-result = unlock_controllers(
-    ips=["192.168.1.101"],
-    config=config,
-    confirm=confirm,
-)
+result = upgrader.unlock(confirm=confirm)
+result = upgrader.unlock("192.168.1.101", confirm=confirm)
 for device in result.devices:
     print(device.ip, device.lock_state, device.removed, device.message)
 ```
 
 > 不要在没有操作员确认的情况下让回调固定返回 `True`。该接口用于清理遗留锁，不应作为并发绕过或自动删除锁的手段。
 
-### 4.4 `get_current_versions()`
+### 4.5 `get_current_versions()` 当前版本
 
-逐台读取当前六类版本（`firmware`、`studio`、`servo`、`end_io`、`safe`、`pwr`）。
+逐台读取当前六类版本（`firmware`、`studio`、`servo`、`end_io`、`safe`、`pwr`）：
 
 ```python
-get_current_versions(
+upgrader.get_current_versions(
     ips: Sequence[str] | str | None = None,
     *,
-    ip_file: str | Path | None = None,
-    config_path: str | Path = "upgrade_config.ini",
-    project_root: str | Path | None = None,
-    config: AppConfig | None = None,
     allow_temporary_enable: bool = False,
     cancellation: CancellationCheck | None = None,
-    factory: DeviceFactory | None = None,
-    reporter: ProgressReporter | None = None,
 ) -> CurrentVersionsResult
 ```
 
 行为说明：
 
-- `ips` 和 `ip_file` 必须显式提供至少一个；两者都不提供时抛出 `ConfigurationError`。
+- 不传 `ips` 时读取对象持有的全部目标；传入单个 IP 或 IP 序列时只读取该子集。
+- 对象没有任何目标，且本次也未传入 `ips` 时抛出 `ConfigurationError`。
 - 连接后先校验架构、身份、机型与控制器；读取范围固定为全部六类模块，不受 `common.items` 限制。
 - **默认只读**：`allow_temporary_enable=False` 时不会调用 `motion_enable`、`set_mode`、`set_state` 或写 CO0。
 - 当直接读取失败且调用方显式传入 `allow_temporary_enable=True` 时，才进入受控临时使能流程：
@@ -276,11 +270,7 @@ get_current_versions(
 示例：
 
 ```python
-from xarm_upgrader import get_current_versions
-
-result = get_current_versions(
-    ips=["192.168.1.101"],
-    config=config,
+result = upgrader.get_current_versions(
     allow_temporary_enable=False,  # 默认只读；需要临时使能时先完成现场安全确认
 )
 for device in result.devices:
@@ -300,19 +290,19 @@ for device in result.devices:
     )
 ```
 
-### 4.5 `get_target_versions()`
+### 4.6 配置读取与修改
 
-读取配置文件 `[Versions]` 中待升级的目标版本，默认读取 `upgrade_config.ini`。
+以下方法均使用对象构造时持有的配置文件，不需要再传入 `config_path` 或 `project_root`；修改成功后重新加载对象配置。
+
+#### `get_target_versions()`
+
+返回当前配置 `[Versions]` 中待升级的目标版本，按模块名索引：
 
 ```python
-get_target_versions(
-    config_path: str | Path = "upgrade_config.ini",
-    *,
-    project_root: str | Path | None = None,
-) -> dict[str, str]
+targets = upgrader.get_target_versions()
 ```
 
-返回值按模块名索引，值为规范化后的版本字符串，例如：
+返回值示例：
 
 ```python
 {
@@ -325,50 +315,43 @@ get_target_versions(
 }
 ```
 
-配置校验失败（缺少已启用模块的目标版本、版本格式错误等）会抛出 `ConfigurationError`。只返回配置中实际存在的目标项。
+值已规范化；只返回配置中实际存在的目标项。配置校验失败会抛出 `ConfigurationError`。
 
-### 4.6 `get_config_items()`
+#### `get_config_items()`
 
-读取配置文件的全部配置项，默认读取 `upgrade_config.ini`。
-
-```python
-get_config_items(
-    config_path: str | Path = "upgrade_config.ini",
-    *,
-    project_root: str | Path | None = None,
-) -> dict[str, dict[str, str]]
-```
-
-- 返回 `section -> key -> 原始字符串值` 的嵌套字典，例如 `items["common"]["retry"]`。
-- 返回前先执行完整配置校验；缺失、未知或非法配置会抛出 `ConfigurationError`。
-- 返回值仅包含文件中实际存在的 section 和键；注释不会包含在结果中。
-
-### 4.7 `set_config_item()` / `set_config_items()`
-
-修改或新增配置项，默认修改 `upgrade_config.ini`。
+读取当前配置文件的全部配置项，返回 `section -> key -> 原始字符串值`：
 
 ```python
-set_config_item(
-    section: str,
-    key: str,
-    value: str | int | float | bool | Path,
-    *,
-    config_path: str | Path = "upgrade_config.ini",
-    project_root: str | Path | None = None,
-) -> dict[str, dict[str, str]]
-
-set_config_items(
-    updates: Mapping[str, Mapping[str, str | int | float | bool | Path]],
-    *,
-    config_path: str | Path = "upgrade_config.ini",
-    project_root: str | Path | None = None,
-) -> dict[str, dict[str, str]]
+items = upgrader.get_config_items()
+print(items["common"]["retry"])
 ```
+
+返回前先执行完整配置校验；缺失、未知或非法配置会抛出 `ConfigurationError`。返回值仅包含文件中实际存在的 section 和键；注释不会包含在结果中。
+
+#### `set_config_item()` / `set_config_items()`
+
+修改或新增配置项：
+
+```python
+updated = upgrader.set_config_item("common", "reboot_wait_s", "120")
+updated = upgrader.set_config_items(
+    {"common": {"preflight_co0": False}, "Versions": {"firmware_xarm": "2.8.2"}}
+)
+```
+
+方法签名：
+
+```text
+set_config_item(section: str, key: str, value: ConfigValue) -> dict[str, dict[str, str]]
+set_config_items(updates: Mapping[str, Mapping[str, ConfigValue]]) -> dict[str, dict[str, str]]
+```
+
+其中 `ConfigValue = str | int | float | bool | Path`。
 
 行为说明：
 
 - `set_config_items()` 支持一次提交多个 section/key；全部修改先合并，再对完整结果执行与 `load_config()` 相同的校验。
-- 校验失败时不修改原文件；成功后通过同目录临时文件原子替换写回。
+- 校验失败时不修改原文件；成功后通过同目录临时文件原子替换写回，并重新加载对象配置。
 - 修改已有键时保留周围注释、空行和其它 section 内容；新增缺失键时追加到对应 section，新增 section 时追加到文件末尾。
 - 传入额外参数/新键（例如 `common.preflight_co0=true`）仍需通过配置加载器校验；未知键、未知 section、非法版本、`flash_retry != 0` 等都会拒绝写入。
 - 布尔值写为 `true`/`false`；路径与数字转换为字符串。值不能包含换行。
@@ -377,17 +360,60 @@ set_config_items(
 示例：
 
 ```python
-from xarm_upgrader import set_config_item, set_config_items
-
-set_config_item("common", "reboot_wait_s", "120", config_path="upgrade_config.ini")
-updated = set_config_items(
+upgrader.set_config_item("common", "reboot_wait_s", "120")
+updated = upgrader.set_config_items(
     {
         "common": {"preflight_co0": False},
         "Versions": {"firmware_xarm": "2.8.2"},
-    },
-    config_path="upgrade_config.ini",
+    }
 )
 print(updated["Versions"]["firmware_xarm"])
+print(upgrader.get_target_versions())
+```
+
+### 4.7 只读属性与综合示例
+
+| 属性 | 说明 |
+| --- | --- |
+| `config` | 当前已校验配置；通过 `set_config_item()` / `set_config_items()` 修改后自动更新。 |
+| `ips` | 当前持有的目标 IP 元组（规范化并去重，保留顺序）。 |
+| `ip_file` | 构造时记录的 IP 文件路径；未提供时为 `None`。 |
+
+综合示例：
+
+```python
+import logging
+
+from xarm_upgrader import XarmUpgrader
+from xarm_upgrader.domain.models.lock import LockRecord
+
+logging.basicConfig(level=logging.INFO)
+
+upgrader = XarmUpgrader(
+    ["192.168.1.76"],
+    "upgrade_config.ini",
+    "log",  # 也可传 logging.Logger 或 ProgressReporter
+    "ips.txt",  # 显式 ips 已提供时仅记录路径
+)
+upgrader.add_ip("192.168.1.77")
+
+upgrade_result = upgrader.run()  # 升级全部持有目标
+upgrader.reboot()  # 重启全部持有目标
+upgrader.reboot("192.168.1.76")  # 仅重启指定设备
+upgrader.reboot(["192.168.1.76", "192.168.1.77"])  # 指定多台
+
+
+def confirm(record: LockRecord) -> bool:
+    return input(f"remove stale lock pid={record.pid}? type 'remove': ").strip() == "remove"
+
+
+upgrader.unlock(confirm=confirm)  # 检查全部目标
+upgrader.unlock("192.168.1.76", confirm=confirm)  # 仅处理指定设备
+versions = upgrader.get_current_versions()
+versions_with_assist = upgrader.get_current_versions(
+    "192.168.1.76",
+    allow_temporary_enable=True,
+)
 ```
 
 ## 5. 取消、日志与进度
@@ -407,6 +433,7 @@ token.cancel("host requested cancellation")
 - 工具只在定义好的安全边界读取取消标志并停止；不会强杀 Boot/Ymodem 传输或远端烧写过程。
 - 取消后返回的结果中 `cancelled=True`，已处理的设备状态可能为 `STOPPED`，未开始的设备不会出现在 `result.devices` 中。
 - 取消不是设备失败，`result.succeeded` 为 `False`，但不要把 `STOPPED` 当成设备损坏或升级失败处理。
+- `run()`、`reboot()`、`unlock()`、`get_current_versions()` 都支持 `cancellation=token`。
 
 如果是命令行式宿主，需要与 CLI 相同的 Ctrl+C 语义，可以使用 `CancellationService`：
 
@@ -414,65 +441,72 @@ token.cancel("host requested cancellation")
 from xarm_upgrader.application.cancellation_service import CancellationService
 
 with CancellationService(token).install_sigint_handler():
-    result = run_upgrade(ips=["192.168.1.101"], config=config, cancellation=token)
+    result = upgrader.run(cancellation=token)
 ```
 
 `install_sigint_handler()` 会恢复原处理器；它不会在处理器中抛 `KeyboardInterrupt`。服务或 GUI 宿主不要安装它，避免覆盖宿主自己的信号处理。
 
 ### 5.2 默认日志
 
-不传 `reporter` 时，进度事件写入 Python 标准日志 logger `xarm_upgrader`，宿主用自己的 `logging` 配置接收即可：
+`XarmUpgrader` 的 `log=None` 会把进度事件写入 Python 标准日志 logger `xarm_upgrader`，宿主用自己的 `logging` 配置接收即可：
 
 ```python
 import logging
 
+from xarm_upgrader import XarmUpgrader
+
 logging.basicConfig(level=logging.INFO)
+upgrader = XarmUpgrader(ips=["192.168.1.101"], config="upgrade_config.ini", log=None)
 ```
 
-需要静默运行时传入：
+需要静默运行时，传入内置静默实现：
 
 ```python
+from xarm_upgrader import XarmUpgrader
 from xarm_upgrader.progress import NULL_PROGRESS_REPORTER
 
-result = run_upgrade(ips=["192.168.1.101"], config=config, reporter=NULL_PROGRESS_REPORTER)
+upgrader = XarmUpgrader(
+    ips=["192.168.1.101"],
+    config="upgrade_config.ini",
+    log=NULL_PROGRESS_REPORTER,
+)
 ```
 
 ### 5.3 使用内置文件日志
 
-需要与 CLI 一致的滚动文件日志（`upgrade.log`）和控制台输出时，使用 `logging_run()`：
+使用 `XarmUpgrader(log=日志目录)` 时，每次设备操作都会在日志目录创建 `upgrade.log` 并附加控制台/文件 handler，操作结束后自动移除：
 
 ```python
-from xarm_upgrader.infrastructure.logging import logging_run
+from xarm_upgrader import XarmUpgrader
 
-with logging_run(config.common.log_dir) as run:
-    result = run_upgrade(
-        ips=["192.168.1.101"],
-        config=config,
-        reporter=run.reporter,
-    )
+upgrader = XarmUpgrader(
+    ips=["192.168.1.101"],
+    config="upgrade_config.ini",
+    log="log",  # 相对路径按配置根目录解析
+)
+upgrader.run()
 ```
 
-`LoggingRun` 只管理自己附加的 handler，退出上下文时移除并恢复 logger 级别；不会替换宿主已有的 handler。`run.log_signal` 可用于把取消提示追加到日志文件。
+日志目录相对路径按配置根目录解析。`logging_run()` 只管理自己附加的 handler，退出上下文时移除并恢复 logger 级别；不会替换宿主已有的 handler。
 
 ### 5.4 接入宿主日志
 
-如果已有宿主 logger，可以只替换输出目标：
+如果已有宿主 logger，可以直接传给 `XarmUpgrader`：
 
 ```python
 import logging
 
-from xarm_upgrader.infrastructure.logging import LoggingProgressReporter
+from xarm_upgrader import XarmUpgrader
 
 host_logger = logging.getLogger("host.xarm")
-reporter = LoggingProgressReporter(logger=host_logger)
-result = run_upgrade(
+upgrader = XarmUpgrader(
     ips=["192.168.1.101"],
-    config=config,
-    reporter=reporter,
+    config="upgrade_config.ini",
+    log=host_logger,
 )
 ```
 
-也可以实现 `ProgressReporter` 协议（`for_device(ip, upgrade_module) -> ProgressLogger`）接管进度事件。协议定义见 `src/xarm_upgrader/progress.py`。
+也可以传入实现了 `ProgressReporter` 协议的对象（`for_device(ip, upgrade_module) -> ProgressLogger`）接管进度事件；协议定义见 `src/xarm_upgrader/progress.py`。
 
 ## 6. 结果模型
 
@@ -564,9 +598,9 @@ result = run_upgrade(
 
 ## 7. 异常与退出码
 
-SDK 的预期错误分为两类：
+API 的预期错误分为两类：
 
-1. **批次开始前抛出 `UpgradeAbort` 子类**：例如配置错误 `ConfigurationError`、本地资源错误 `ResourceValidationError`。此时不会进入设备升级流程。
+1. **批次/操作开始前抛出 `UpgradeAbort` 子类**：例如配置错误 `ConfigurationError`、本地资源错误 `ResourceValidationError`。`XarmUpgrader` 构造时配置无效、无目标 IP、或调用配置更新方法校验失败也会抛出 `ConfigurationError`；此时不会进入设备操作或不会修改配置文件。
 2. **单台设备失败写入结果**：通过 `DeviceUpgradeResult.state`、`DeviceUpgradeResult.error_code`、`ModuleResult.error_code` 或 `DeviceCurrentVersions.error_code` 获取，不抛出到调用方。当前版本读取的临时控制前置条件失败使用 `DEVICE_CONTROL_FAILED`，恢复失败使用 `VERIFICATION_FAILED`。
 
 如果宿主需要与 CLI 相同的退出码语义，可使用工具提供的映射函数：
@@ -576,20 +610,22 @@ from xarm_upgrader.exit_codes import exit_code_for_batch, exit_code_for_error
 from xarm_upgrader.domain.exceptions import UpgradeAbort
 
 try:
-    result = run_upgrade(ips=["192.168.1.101"], config=config)
+    result = upgrader.run()
 except UpgradeAbort as exc:
     code = exit_code_for_error(exc)
 else:
     code = exit_code_for_batch(result)
 ```
 
-约定：成功为 `0`，一般失败/取消为 `1`，配置或本地资源错误为 `2`。`reboot_controllers()` 和 `unlock_controllers()` 不提供专用退出码函数，宿主可用 `0 if result.succeeded else 1` 表达成功/失败。
+约定：成功为 `0`，一般失败/取消为 `1`，配置或本地资源错误为 `2`。`reboot()`、`unlock()`、`get_current_versions()` 不提供专用退出码函数，宿主可用 `0 if result.succeeded else 1` 表达成功/失败；配置更新方法抛出的 `ConfigurationError` 按配置错误处理。
 
 ## 8. 目标与配置约定
 
-- 使用 `config=load_config(...)` 时，配置加载会完成全部结构、键名、数值、路径和版本校验；非法值在任何设备 I/O 之前失败。
-- 未传入 `config` 时，`run_upgrade()`、`reboot_controllers()`、`unlock_controllers()` 和 `get_current_versions()` 会按 `config_path`、`project_root` 自动加载配置。
-- `get_target_versions()`、`get_config_items()`、`set_config_item()`、`set_config_items()` 默认读取或修改 `upgrade_config.ini`；写入前按完整配置重新校验并原子替换。
+- 构造 `XarmUpgrader` 时，`config` 可为已加载的 `AppConfig`、配置文件路径或 `None`；配置会在构造阶段完成全部结构、键名、数值、路径和版本校验，非法值在任何设备 I/O 之前失败。
+- 构造时未传 `config` 会按 `project_root` 与默认 `upgrade_config.ini` 加载；后续操作全部使用对象持有的配置，配置更新方法成功后自动重新加载。
+- 目标优先级为显式 `ips` > `ip_file` > 空；`add_ip()` 只修改内存目标列表，不写回 `ip_file`，也不会隐式读取配置默认 IP 文件。
+- `get_target_versions()`、`get_config_items()`、`set_config_item()`、`set_config_items()` 读取或修改对象当前配置文件；写入前按完整配置重新校验并原子替换。
+- `log=目录` 的相对日志目录相对于配置根目录解析；每次设备操作临时挂载 `upgrade.log` handler，操作结束移除，不覆盖宿主已有 handler。
 - 配置文件内的包目录、烧写工具目录、日志目录和 IP 文件路径相对于项目根目录解析，并受路径逃逸保护。
 - `common.items` 只控制模块启停，不能改变固定升级顺序：Firmware → Studio → Servo → End IO → Safe → PWR。
 - 版本策略、跨 major 阻断、驱动烧写前置条件及配置字段详见 [CONFIGURATION.md](CONFIGURATION.md) 和 [MODULES.md](MODULES.md)。
@@ -599,10 +635,11 @@ else:
 
 接入到宿主系统前建议确认：
 
-- [ ] 宿主已完成 `logging` 配置，或显式传入 `reporter`/`NULL_PROGRESS_REPORTER`。
+- [ ] 宿主已完成 `logging` 配置，或通过 `XarmUpgrader(log=...)` 显式指定日志输出；日志目录可写且不会覆盖宿主已有 handler。
 - [ ] 已明确取消入口由谁调用 `CancellationToken.cancel()`，且宿主的 UI/服务不会直接强杀升级进程。
 - [ ] 结果处理检查 `BatchResult.cancelled`、`DeviceUpgradeResult.state`、`error_code` 和 `ModuleResult.state`，不依赖 `message` 文本。
-- [ ] 对 `run_upgrade()` 的配置和本地资源预检错误捕获 `UpgradeAbort`，但对单台设备失败按结果对象处理。
+- [ ] 对 `XarmUpgrader` 构造、`run()` 的配置和本地资源预检错误捕获 `UpgradeAbort`，但对单台设备失败按结果对象处理。
+- [ ] 使用 `XarmUpgrader` 时已确认构造的 `config`、`ips` / `ip_file` 来源；`add_ip()` 不会持久化到 `ip_file`。
 - [ ] 宿主不会同时对同一台控制器发起多个升级、重启或解锁调用；升级期间禁止其他工具操作该控制器。
 - [ ] 需要删除 `STALE` 设备锁时，由宿主提供明确的交互确认逻辑，不自动确认。
 - [ ] 调用 `get_current_versions()` 时默认保持只读；只有完成现场安全确认后才允许传 `allow_temporary_enable=True`，并检查结果中的 `temporary_enable_used` 与恢复失败错误。
