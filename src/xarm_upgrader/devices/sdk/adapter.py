@@ -17,6 +17,10 @@ from xarm_upgrader.domain.models.version import Version
 
 _POWER_BOARD_FIELDS = 6
 _ABSENT_VERSION = "*.*.*"
+_ARM_DISABLED_HINT = (
+    "the arm may not be disabled; disable the arm from the controller/Studio "
+    "(motion enable off) without pressing the emergency stop, then retry"
+)
 
 
 class SdkLike(Protocol):
@@ -67,33 +71,38 @@ def _version_from_triple(value: Any, *, what: str) -> Version:
     return Version.parse(".".join(str(part) for part in parts))
 
 
-def _version_from_string(value: Any, *, what: str) -> Version:
+def _with_hint(message: str, hint: str | None) -> str:
+    """把可选的操作提示追加到错误消息。"""
+    return message if hint is None else f"{message}; {hint}"
+
+
+def _version_from_string(value: Any, *, what: str, hint: str | None = None) -> Version:
     """把 SDK 返回的版本字符串转换成 ``Version``；不可解析即报错。"""
     if not isinstance(value, str):
         raise DeviceReadError(
-            f"{what} is not a string: {value!r}",
+            _with_hint(f"{what} is not a string: {value!r}", hint),
             stage="sdk",
         )
     version = Version.try_parse(value)
     if not version.is_parseable:
         raise DeviceReadError(
-            f"{what} is not a parseable version: {value!r}",
+            _with_hint(f"{what} is not a parseable version: {value!r}", hint),
             stage="sdk",
         )
     return version
 
 
-def _require_code(result: Any, *, what: str) -> Any:
+def _require_code(result: Any, *, what: str, hint: str | None = None) -> Any:
     """校验 ``(code, payload)`` 的 code 为 0，并返回 payload。"""
     if not isinstance(result, (tuple, list)) or len(result) < 2:
         raise DeviceReadError(
-            f"{what} returned an unexpected structure: {result!r}",
+            _with_hint(f"{what} returned an unexpected structure: {result!r}", hint),
             stage="sdk",
         )
     code = result[0]
     if code != 0:
         raise DeviceReadError(
-            f"{what} failed with code {code!r}",
+            _with_hint(f"{what} failed with code {code!r}", hint),
             stage="sdk",
         )
     return result[1]
@@ -212,10 +221,18 @@ class XArmSdkAdapter:
                 "and retry",
                 stage="sdk",
             )
-        payload = _require_code(result, what=f"get_servo_version({axis})")
+        payload = _require_code(
+            result,
+            what=f"get_servo_version({axis})",
+            hint=_ARM_DISABLED_HINT,
+        )
         return AxisVersion(
             axis=axis,
-            version=_version_from_string(payload, what=f"servo axis {axis}"),
+            version=_version_from_string(
+                payload,
+                what=f"servo axis {axis}",
+                hint=_ARM_DISABLED_HINT,
+            ),
         )
 
     def read_servo_versions(self) -> tuple[AxisVersion, ...]:
@@ -229,8 +246,16 @@ class XArmSdkAdapter:
 
     def read_end_io_version(self) -> Version:
         """读取末端板版本；``'*.*.*'`` 视为读取失败。"""
-        payload = _require_code(self._sdk.get_tgpio_version(), what="get_tgpio_version")
-        return _version_from_string(payload, what="end io version")
+        payload = _require_code(
+            self._sdk.get_tgpio_version(),
+            what="get_tgpio_version",
+            hint=_ARM_DISABLED_HINT,
+        )
+        return _version_from_string(
+            payload,
+            what="end io version",
+            hint=_ARM_DISABLED_HINT,
+        )
 
     def read_raw_power_board_version(self) -> Any:
         """返回 ``get_power_board_version`` 的原始 ``(code, [6 个整数])``。

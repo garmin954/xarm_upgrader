@@ -160,6 +160,20 @@ def test_servo_error_code_raises() -> None:
         XArmSdkAdapter(sdk).read_servo_versions()
 
 
+def test_servo_error_code_hints_to_disable_arm() -> None:
+    """非 code 10 的读取失败也要提示检查机械臂是否已断使能。"""
+    sdk = FakeSdk()
+    sdk._servo[1] = (2, "*.*.*")
+
+    with pytest.raises(DeviceReadError) as caught:
+        XArmSdkAdapter(sdk).read_servo_versions()
+
+    message = str(caught.value)
+    assert "code 2" in message
+    assert "disabled" in message
+    assert "motion enable off" in message
+
+
 def test_servo_code_10_explains_the_disabled_state() -> None:
     """code 10 在真机上是急停/未使能状态；错误信息必须给出可执行提示。"""
     sdk = FakeSdk()
@@ -175,22 +189,37 @@ def test_servo_code_10_explains_the_disabled_state() -> None:
 
 
 def test_servo_absent_sentinel_raises() -> None:
-    """code 为 0 但版本是 ``*.*.*`` 同样不可用。"""
+    """code 为 0 但版本是 ``*.*.*`` 同样不可用，并提示断使能。"""
     sdk = FakeSdk()
     sdk._servo[1] = (0, "*.*.*")
 
-    with pytest.raises(DeviceReadError):
+    with pytest.raises(DeviceReadError) as caught:
         XArmSdkAdapter(sdk).read_servo_versions()
+
+    message = str(caught.value)
+    assert "not a parseable version" in message
+    assert "disabled" in message
+    assert "motion enable off" in message
 
 
 def test_end_io_version_and_absent_sentinel() -> None:
-    """末端版本正常解析；``*.*.*`` 视为读取失败。"""
+    """末端版本正常解析；读取失败时提示机械臂断使能。"""
     adapter = XArmSdkAdapter(FakeSdk())
     assert adapter.read_end_io_version().normalized == "3.1.7"
 
     failing = XArmSdkAdapter(FakeSdk(tgpio=(10, "*.*.*")))
-    with pytest.raises(DeviceReadError):
+    with pytest.raises(DeviceReadError) as caught:
         failing.read_end_io_version()
+    assert "code 10" in str(caught.value)
+    assert "disabled" in str(caught.value)
+    assert "motion enable off" in str(caught.value)
+
+    absent = XArmSdkAdapter(FakeSdk(tgpio=(0, "*.*.*")))
+    with pytest.raises(DeviceReadError) as caught:
+        absent.read_end_io_version()
+    assert "not a parseable version" in str(caught.value)
+    assert "disabled" in str(caught.value)
+    assert "motion enable off" in str(caught.value)
 
 
 def test_power_and_safe_split_first_and_last_three() -> None:

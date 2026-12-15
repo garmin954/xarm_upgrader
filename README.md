@@ -135,6 +135,7 @@ raise SystemExit(int(exit_code_for_batch(result)))
   `UnlockCommandResult`；传入 `confirm=callable(record) -> bool` 才允许删除
   `STALE` 锁，不传则只检查。
 - 完整可运行示例见 [`examples/library_usage.py`](examples/library_usage.py)。
+- 详细参数、结果模型、取消与日志接入说明见 [Python API 接入指南](docs/API_INTEGRATION.md)。
 
 ## 只读诊断
 
@@ -158,6 +159,7 @@ python scripts/read_device_versions.py --ip 192.168.1.76 --json
 - [模块接口](docs/MODULES.md)
 - [驱动烧写协议](docs/DRIVER_FLASH.md)
 - [配置与升级包规范](docs/CONFIGURATION.md)
+- [Python API 接入指南](docs/API_INTEGRATION.md)
 - [AI Agent 规则](AGENTS.md)
 
 ## 重要限制
