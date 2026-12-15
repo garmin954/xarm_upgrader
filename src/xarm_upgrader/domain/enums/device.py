@@ -8,8 +8,7 @@ from enum import Enum
 class ArmModel(str, Enum):
     """已识别、正式支持的机械臂机型。
 
-    XF1305（5 轴）、XI1305（6 轴）、XS1305（7 轴）均与 DG1000 控制器配套支持；
-    SN 第 2 个字符映射轴数：F=5、I=6、S=7。
+    XF1305、XI1305、XS1305 均与 DG1000 控制器配套支持；运行时轴数以 SDK 为准。
     """
 
     XF1305 = "XF1305"

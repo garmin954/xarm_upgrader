@@ -73,6 +73,22 @@ class BlockingFactory:
         raise DeviceConnectionError("connection blocked by test", stage="test")
 
 
+class FakeCo0Output:
+    """记录 CO0 置高/恢复调用。"""
+
+    def __init__(self, calls: list[str]) -> None:
+        self._calls = calls
+
+    def set_high(self) -> None:
+        self._calls.append("co0.set_high")
+
+    def reopen(self) -> None:
+        self._calls.append("co0.reopen")
+
+    def restore(self) -> None:
+        self._calls.append("co0.restore")
+
+
 class FakeSession:
     """满足预检、重启、解锁与版本读取所需窄协议的测试会话。"""
 
@@ -91,13 +107,14 @@ class FakeSession:
         self.removed_locks: list[LockRecord] = []
         self.read_status_calls = 0
         self.read_motor_calls = 0
+        self.output_calls: list[str] = []
         self._lock_state = lock_state
         self._lock_record = lock_record
         self._read_outcomes = list(read_outcomes) if read_outcomes is not None else None
 
     @property
     def verification_output(self) -> Any | None:
-        return None
+        return FakeCo0Output(self.output_calls)
 
     def connect(self, timeout_s: float) -> None:
         del timeout_s
@@ -131,6 +148,9 @@ class FakeSession:
                 raise outcome
             return outcome
         return VersionReadResult(versions=_versions())
+
+    def read_studio_version(self) -> Version:
+        return Version.parse("2.8.2")
 
     def read_controller_status(self) -> ControllerStatus:
         self.read_status_calls += 1
@@ -412,11 +432,12 @@ def test_get_current_versions_requires_opt_in_for_temporary_enable(
 
     device = result.devices[0]
     assert device.error_code is ErrorCode.DEVICE_READ_FAILED
-    assert "allow_temporary_enable=True" in (device.message or "")
+    assert "allow_temporary_co0_high=True" in (device.message or "")
     assert factory.sessions[0].read_status_calls == 0
+    assert factory.sessions[0].output_calls == []
 
 
-def test_get_current_versions_forwards_temporary_enable_flag(
+def test_get_current_versions_uses_co0_assist_only_after_read_failure(
     app_config: AppConfig,
 ) -> None:
     error = DeviceReadError("versions unavailable", stage="versions")
@@ -424,12 +445,16 @@ def test_get_current_versions_forwards_temporary_enable_flag(
     factory = FakeFactory(read_outcomes=[error, success])
     upgrader = build_xarm_upgrader(["192.168.1.76"], app_config, factory=factory)
 
-    result = upgrader.get_current_versions(allow_temporary_enable=True)
+    result = upgrader.get_current_versions(allow_temporary_co0_high=True)
 
     assert result.succeeded is True
     assert result.devices[0].versions == _versions()
-    assert factory.sessions[0].read_status_calls == 1
-    assert factory.sessions[0].read_motor_calls == 1
+    assert result.devices[0].temporary_enable_used is True
+    session = factory.sessions[0]
+    assert session.output_calls == ["co0.set_high", "co0.restore"]
+    assert session.read_status_calls == 0
+    assert session.read_motor_calls == 0
+    assert session.lock_acquired is True
 
 
 def test_custom_reporter_is_passed_through(

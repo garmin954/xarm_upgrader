@@ -7,10 +7,7 @@ from typing import Any
 import pytest
 
 from xarm_upgrader.devices.sdk.adapter import XArmSdkAdapter
-from xarm_upgrader.devices.xarm_controller.identity import (
-    expected_axis_count,
-    read_controller_identity,
-)
+from xarm_upgrader.devices.xarm_controller.identity import read_controller_identity
 from xarm_upgrader.domain.enums.device import Architecture, ArmModel, ControllerModel
 from xarm_upgrader.domain.exceptions import DeviceIdentityError
 
@@ -108,10 +105,10 @@ def test_accepts_all_supported_models(sn: str, axis: int) -> None:
     assert device.axis_count == axis
 
 
-def test_rejects_axis_mismatch() -> None:
-    """SN 为 XI（6 轴）但 SDK 报 7 轴，必须阻断。"""
-    with pytest.raises(DeviceIdentityError):
-        _read(axis=7)
+def test_uses_sdk_axis_without_sn_cross_check() -> None:
+    """轴数直接采用 SDK 值，不按 SN 交叉校验。"""
+    device = _read(axis=7)
+    assert device.axis_count == 7
 
 
 def test_rejects_non_lite6_controller() -> None:
@@ -127,9 +124,3 @@ def test_rejects_placeholder_controller_sn() -> None:
 def test_rejects_unsupported_generation() -> None:
     with pytest.raises(DeviceIdentityError):
         _read(sn="XS130412345678", axis=7)
-
-
-def test_expected_axis_count_helper() -> None:
-    assert expected_axis_count("XF130512345678") == 5
-    assert expected_axis_count("XI130512345678") == 6
-    assert expected_axis_count("XS130512345678") == 7

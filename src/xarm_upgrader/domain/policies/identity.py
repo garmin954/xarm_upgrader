@@ -1,7 +1,7 @@
 """设备身份校验规则（纯规则，不做 I/O）。
 
-轴数映射：SN 第 2 个字符 F=5、I=6、S=7，且 SN 必须始于 ``X``。
-运行时轴数以 SDK ``xarm.axis`` 为准，SN 映射只用于交叉校验，不一致即阻断。
+机械臂 SN 必须始于 ``X``，仅用于解析机型与代际；轴数以 SDK ``xarm.axis`` 为准，
+不从 SN 推断，也不做 SN→轴数交叉校验。
 """
 
 from __future__ import annotations
@@ -16,9 +16,6 @@ _ARM_SN_PATTERN = re.compile(r"[A-Za-z0-9]{14}")
 _BLOCKED_CONTROLLER_SNS = frozenset({"", "XX0000"})
 _CONTROLLER_PREFIXES = frozenset({"DL", "DG"})
 _CONTROLLER_FAMILY = "100"
-
-#: SN 第 2 个字符 → 轴数（F=5、I=6、S=7）。
-AXIS_COUNT_BY_SN_CHAR: dict[str, int] = {"F": 5, "I": 6, "S": 7}
 
 #: 初版只支持 1305 代际；其它代际必须显式拒绝，不得默认兼容。
 SUPPORTED_ARM_GENERATION = "1305"
@@ -42,18 +39,13 @@ def arm_model_from_sn(arm_sn: str) -> ArmModel:
     """从机械臂 SN 解析机型。
 
     规则：``sn[0] == 'X'``，``sn[1]`` ∈ {F, I, S}，``sn[2:6]`` 为代际。
-    仅接受初版范围内的 1305 代际，其余代际或前缀直接阻断。
+    仅接受初版范围内的 1305 代际，其余代际或前缀直接阻断；不解析轴数。
     """
     validate_arm_sn(arm_sn)
     sn = arm_sn.upper()
     if sn[0] != "X":
         raise DeviceIdentityError(
             f"arm SN must start with 'X' for a standard xArm: {arm_sn!r}",
-            stage="identity",
-        )
-    if sn[1] not in AXIS_COUNT_BY_SN_CHAR:
-        raise DeviceIdentityError(
-            f"arm SN second character {sn[1]!r} is not one of F/I/S: {arm_sn!r}",
             stage="identity",
         )
     generation = sn[2:6]
@@ -63,28 +55,13 @@ def arm_model_from_sn(arm_sn: str) -> ArmModel:
             f"({SUPPORTED_ARM_GENERATION})",
             stage="identity",
         )
-    return ArmModel(f"X{sn[1]}{generation}")
-
-
-def axis_count_from_sn(arm_sn: str) -> int:
-    """按 SDK 映射从 SN 推导轴数：F=5、I=6、S=7。"""
-    model = arm_model_from_sn(arm_sn)
-    return AXIS_COUNT_BY_SN_CHAR[model.value[1]]
-
-
-def cross_check_axis_count(arm_sn: str, sdk_axis: int) -> int:
-    """用 SDK 轴数校验 SN 映射。
-
-    运行时以 SDK 为准；两者不一致说明 SN 与设备不符，必须阻断，不能
-    任选其一继续。
-    """
-    expected = axis_count_from_sn(arm_sn)
-    if sdk_axis != expected:
+    try:
+        return ArmModel(f"X{sn[1]}{generation}")
+    except ValueError as exc:
         raise DeviceIdentityError(
-            f"SDK axis {sdk_axis} does not match SN-derived axis {expected}",
+            f"arm SN second character {sn[1]!r} is not one of F/I/S: {arm_sn!r}",
             stage="identity",
-        )
-    return sdk_axis
+        ) from exc
 
 
 def validate_controller_sn(controller_sn: str) -> str:
@@ -131,7 +108,7 @@ def ensure_recognized_arm_model(arm_model: ArmModel) -> ArmModel:
 
 
 #: 正式支持的机型组合：XF1305 / XI1305 / XS1305 + DG1000。
-#: 三者同属 1305 代际，仅轴数不同（F=5、I=6、S=7）；更早代际在身份阶段拒绝。
+#: 三者同属 1305 代际；更早代际在身份阶段拒绝。
 SUPPORTED_UPGRADE_ARM_MODELS: frozenset[ArmModel] = frozenset(
     {ArmModel.XF1305, ArmModel.XI1305, ArmModel.XS1305}
 )
@@ -149,7 +126,7 @@ def ensure_upgrade_supported(
     在身份阶段已被代际规则拒绝。
 
     ``allowed_arm_models`` 保留为**未来机型**的显式例外：它只放宽机型这一项，
-    不跳过 SN、轴数交叉校验、控制器型号、架构或后续版本/包校验。当前三种
+    不跳过 SN、控制器型号、架构或后续版本/包校验。当前三种
     正式支持机型不会用到它。
     """
     permitted = SUPPORTED_UPGRADE_ARM_MODELS | allowed_arm_models
@@ -180,7 +157,6 @@ def validate_device_identity(device: DeviceInfo) -> DeviceInfo:
     """对设备快照应用全部本地可验证的身份检查。"""
     validate_arm_sn(device.arm_sn)
     ensure_recognized_arm_model(device.arm_model)
-    cross_check_axis_count(device.arm_sn, device.axis_count)
     validate_controller_sn(device.controller_sn)
     if device.controller_model is not ControllerModel.DG1000:
         raise DeviceIdentityError(

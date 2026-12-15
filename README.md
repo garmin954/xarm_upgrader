@@ -135,7 +135,7 @@ raise SystemExit(int(exit_code_for_batch(result)))
 - 设备锁检查/删除：`upgrader.unlock(confirm=callable(record) -> bool)` 返回
   `UnlockCommandResult`；传入 `confirm` 才允许删除 `STALE` 锁，不传则只检查。
 - 当前版本与配置：`upgrader.get_current_versions()`（默认只读；显式传
-  `allow_temporary_enable=True` 才允许临时置高 CO0/使能并自动恢复）、
+  `allow_temporary_co0_high=True` 才允许在读取失败时临时置高 CO0 并自动恢复，不使能机械臂）、
   `upgrader.get_target_versions()`、`upgrader.get_config_items()`、
   `upgrader.set_config_item()` / `upgrader.set_config_items()`；后两者校验失败时
   不修改配置文件。

@@ -28,8 +28,7 @@
     python scripts/hardware_safe_recovery.py --preview-only
 
     # 应急恢复烧写
-    python scripts/hardware_safe_recovery.py --confirm-version 5.6.15 \
-        --allow-safe-recovery-write --ack-preflight-bypass
+    python scripts/hardware_safe_recovery.py --confirm-version 5.6.15 --allow-safe-recovery-write --ack-preflight-bypass
 
 退出码：``0`` 预览通过、烧写成功并重启完成；``1`` 连接/烧写/重启失败；
 ``2`` 参数、配置、包校验或授权错误（未执行烧写）。
@@ -62,7 +61,7 @@ from xarm_upgrader.upgrades.package_validation import PackageValidator
 
 #: 应急恢复的模块、默认目标与测试台。
 _ITEM = UpgradeItemType.SAFE
-DEFAULT_IP = "192.168.1.76"
+DEFAULT_IP = "192.168.1.86"
 
 #: 脚本内置配置；修改目标版本或路径时直接改这里。
 INLINE_CONFIG = """

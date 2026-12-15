@@ -267,7 +267,7 @@ for device in result.devices:
 upgrader.get_current_versions(
     ips: Sequence[str] | str | None = None,
     *,
-    allow_temporary_enable: bool = False,
+    allow_temporary_co0_high: bool = False,
     cancellation: CancellationCheck | None = None,
 ) -> CurrentVersionsResult
 ```
@@ -277,15 +277,14 @@ upgrader.get_current_versions(
 - 不传 `ips` 时读取对象持有的全部目标；传入单个 IP 或 IP 序列时只读取该子集。
 - 对象没有任何目标，且本次也未传入 `ips` 时抛出 `ConfigurationError`。
 - 连接后先校验架构、身份、机型与控制器；读取范围固定为全部六类模块，不受 `common.items` 限制。
-- **默认只读**：`allow_temporary_enable=False` 时不会调用 `motion_enable`、`set_mode`、`set_state` 或写 CO0。
-- 当直接读取失败且调用方显式传入 `allow_temporary_enable=True` 时，才进入受控临时使能流程：
-  1. 读取控制器状态，要求 `error_code == 0`；
-  2. 读取电机使能状态，拒绝混合状态；已全部使能时跳过写入并重试只读；
-  3. 获取设备锁，置高 CO0（校验 GPIO 模块与通用输出配置）；
-  4. 依次执行 `motion_enable(True)`、`set_mode(0)`、`set_state(0)`，逐项回读确认；
-  5. 读取六类版本；
-  6. **无论成功或失败**，先断使能并回读确认，再恢复 CO0 原值；恢复失败记为 `VERIFICATION_FAILED`。
-- 调用方在传入 `allow_temporary_enable=True` 前必须确认机械臂处于安全姿态、急停已释放且触手可及、工作区内无人和障碍物；该参数不能由未确认现场安全的 UI 默认开启。
+- **默认只读**：`allow_temporary_co0_high=False` 时不写 CO0，也不调用 `motion_enable`、`set_mode`、`set_state`。
+- **先读再判断**：无论该参数取值，都会先尝试直接读取六类版本；读取成功时不触碰 CO0。
+- 仅当直接读取失败且调用方显式传入 `allow_temporary_co0_high=True` 时，才进入 CO0 辅助流程：
+  1. 获取设备锁，置高 CO0（校验 GPIO 模块与通用输出配置）；
+  2. 轮询重读六类版本；
+  3. **无论成功或失败**，恢复 CO0 原值；恢复失败记为 `VERIFICATION_FAILED`。
+- 该流程只写 CO0 这一个可逆数字输出，不使能机械臂，不调用 `motion_enable`、`set_mode`、`set_state` 或任何运动接口。
+- 调用方在传入 `allow_temporary_co0_high=True` 前仍应确认现场安全；该参数不能由未确认现场安全的 UI 默认开启。
 - Studio 读取失败按原有约定记录在 `warnings` 中，`versions.studio` 为 `None`。
 - 单台失败不阻止后续设备；取消会停止后续设备，并在结果中标记 `cancelled`。
 - 返回 `CurrentVersionsResult`，详见第 6 节。
@@ -294,7 +293,7 @@ upgrader.get_current_versions(
 
 ```python
 result = upgrader.get_current_versions(
-    allow_temporary_enable=False,  # 默认只读；需要临时使能时先完成现场安全确认
+    allow_temporary_co0_high=False,  # 默认只读；需要读取失败后临时置高 CO0 时再确认开启
 )
 for device in result.devices:
     if device.versions is None:
@@ -434,7 +433,7 @@ upgrader.unlock("192.168.1.76", confirm=confirm)  # 仅处理指定设备
 versions = upgrader.get_current_versions()
 versions_with_assist = upgrader.get_current_versions(
     "192.168.1.76",
-    allow_temporary_enable=True,
+    allow_temporary_co0_high=True,
 )
 ```
 
@@ -613,7 +612,7 @@ upgrader = XarmUpgrader(
 | `ip` | 设备 IP。 |
 | `versions` | 成功时为 `DeviceVersions`（包含 `firmware`、`studio`、`servo`、`end_io`、`safe`、`pwr`）；失败时为 `None`。 |
 | `warnings` | 本次读取警告，例如 Studio 版本读取失败。 |
-| `temporary_enable_used` | 是否执行过临时 CO0/机械臂使能流程（流程结束前已自动恢复）。 |
+| `temporary_enable_used` | 是否执行过临时置高 CO0 流程（流程结束前已自动恢复）。 |
 | `error_code` | 失败时的稳定错误码；成功时为 `None`。 |
 | `message` | 失败时的可读原因。 |
 | `succeeded` | `error_code is None and versions is not None`。 |
@@ -625,7 +624,7 @@ upgrader = XarmUpgrader(
 API 的预期错误分为两类：
 
 1. **批次/操作开始前抛出 `UpgradeAbort` 子类**：例如配置错误 `ConfigurationError`、本地资源错误 `ResourceValidationError`。`XarmUpgrader` 构造时配置无效、无目标 IP、或调用配置更新方法校验失败也会抛出 `ConfigurationError`；此时不会进入设备操作或不会修改配置文件。
-2. **单台设备失败写入结果**：通过 `DeviceUpgradeResult.state`、`DeviceUpgradeResult.error_code`、`ModuleResult.error_code` 或 `DeviceCurrentVersions.error_code` 获取，不抛出到调用方。当前版本读取的临时控制前置条件失败使用 `DEVICE_CONTROL_FAILED`，恢复失败使用 `VERIFICATION_FAILED`。
+2. **单台设备失败写入结果**：通过 `DeviceUpgradeResult.state`、`DeviceUpgradeResult.error_code`、`ModuleResult.error_code` 或 `DeviceCurrentVersions.error_code` 获取，不抛出到调用方。当前版本读取缺少 CO0 输出控制使用 `DEVICE_CONTROL_FAILED`，CO0 恢复失败使用 `VERIFICATION_FAILED`。
 
 如果宿主需要与 CLI 相同的退出码语义，可使用工具提供的映射函数：
 
@@ -666,6 +665,6 @@ else:
 - [ ] 使用 `XarmUpgrader` 时已确认构造的 `config`、`ips` / `ip_file` 来源；`add_ip()` 不会持久化到 `ip_file`。
 - [ ] 宿主不会同时对同一台控制器发起多个升级、重启或解锁调用；升级期间禁止其他工具操作该控制器。
 - [ ] 需要删除 `STALE` 设备锁时，由宿主提供明确的交互确认逻辑，不自动确认。
-- [ ] 调用 `get_current_versions()` 时默认保持只读；只有完成现场安全确认后才允许传 `allow_temporary_enable=True`，并检查结果中的 `temporary_enable_used` 与恢复失败错误。
+- [ ] 调用 `get_current_versions()` 时默认保持只读；只有完成现场安全确认后才允许传 `allow_temporary_co0_high=True`（读取失败时临时置高 CO0 并自动恢复，不使能机械臂），并检查结果中的 `temporary_enable_used` 与恢复失败错误。
 - [ ] 通过 `set_config_item()` / `set_config_items()` 修改配置前已备份或确认当前配置；写入失败时回读返回值或重新调用 `get_config_items()` 确认状态。
 - [ ] 在目标 Windows/Linux 环境和真实控制器上验证连接、权限、SDK 依赖及升级行为后再投入生产。

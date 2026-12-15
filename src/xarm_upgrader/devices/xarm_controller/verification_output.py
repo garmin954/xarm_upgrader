@@ -1,8 +1,8 @@
-"""重启后复检使用的 CO0 临时输出控制。
+"""预检、复检与当前版本读取使用的 CO0 临时输出控制。
 
-重启后控制器通常处于 state=4、未使能，servo 各轴与 end_io 版本读取会返回
-code 10；把 CO0 置高后无需使能电机即可恢复可读。``set_cgpio_digital()``
-可能返回 code 1 但实际生效，以 rich 上报回读为准；结束后必须恢复原值。
+控制器未使能或处于 state=4 时，servo 各轴与 end_io 版本读取会返回 code 10；
+把 CO0 置高后无需使能电机即可恢复可读。``set_cgpio_digital()`` 可能返回
+code 1 但实际生效，以 rich 上报回读为准；结束后必须恢复原值。
 只做 CO0 读写与回读，不调用 ``motion_enable``/``set_mode``/``set_state``
 或任何运动接口。
 """

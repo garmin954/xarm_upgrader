@@ -238,8 +238,6 @@ def _command(
         FakeFactory(session),
         clock=clock,
         sleep=clock.sleep,
-        motor_state_timeout_s=kwargs.pop("motor_state_timeout_s", 1.0),
-        state_timeout_s=kwargs.pop("state_timeout_s", 1.0),
         version_timeout_s=kwargs.pop("version_timeout_s", 1.0),
         poll_s=kwargs.pop("poll_s", 0.1),
         **kwargs,
@@ -264,6 +262,20 @@ def test_read_only_success_does_not_write(app_config: AppConfig) -> None:
     ]
 
 
+def test_temporary_flag_true_does_not_touch_co0_when_read_succeeds(
+    app_config: AppConfig,
+) -> None:
+    calls: list[str] = []
+    session = FakeSession(calls)
+
+    result = _command(session).run([IP], app_config, allow_temporary_co0_high=True)
+
+    assert result.succeeded is True
+    assert result.devices[0].temporary_enable_used is False
+    assert not any(call.startswith("co0.") for call in calls)
+    assert "acquire_upgrade_lock" not in calls
+
+
 def test_read_failure_without_confirmation_does_not_write(app_config: AppConfig) -> None:
     calls: list[str] = []
     session = FakeSession(
@@ -276,7 +288,7 @@ def test_read_failure_without_confirmation_does_not_write(app_config: AppConfig)
     device = result.devices[0]
     assert result.succeeded is False
     assert device.error_code is ErrorCode.DEVICE_READ_FAILED
-    assert device.message is not None and "allow_temporary_enable" in device.message
+    assert device.message is not None and "allow_temporary_co0_high" in device.message
     assert calls == [
         "connect",
         "read_architecture",
@@ -299,7 +311,7 @@ def test_temporary_assist_reads_all_versions_and_restores(app_config: AppConfig)
     result = _command(session).run(
         [IP],
         app_config,
-        allow_temporary_enable=True,
+        allow_temporary_co0_high=True,
     )
 
     device = result.devices[0]
@@ -311,78 +323,43 @@ def test_temporary_assist_reads_all_versions_and_restores(app_config: AppConfig)
         "read_architecture",
         "read_identity",
         "read_all_versions(include_studio=True)",
-        "read_controller_status",
-        "read_motor_enable_states",
         "acquire_upgrade_lock",
         "co0.set_high",
-        "motion_enable(True)",
-        "read_motor_enable_states",
-        "set_mode(0)",
-        "read_controller_status",
-        "set_state(0)",
-        "read_controller_status",
         "read_all_versions(include_studio=False)",
         "read_studio_version",
-        "motion_enable(False)",
-        "read_motor_enable_states",
         "co0.restore",
         "close",
     ]
     assert session.version_studio_flags == [True, False]
 
 
-def test_already_enabled_skips_all_temporary_writes(app_config: AppConfig) -> None:
+def test_co0_assist_does_not_check_or_change_arm_state(app_config: AppConfig) -> None:
     calls: list[str] = []
     session = FakeSession(
         calls,
         outcomes=[
             DeviceReadError("get_servo_version(1) failed", stage="sdk"),
-            VersionReadResult(versions=_versions()),
+            VersionReadResult(versions=_versions(studio=False)),
         ],
-        motors=[True] * 7,
-    )
-
-    result = _command(session).run([IP], app_config, allow_temporary_enable=True)
-
-    assert result.succeeded is True
-    assert result.devices[0].temporary_enable_used is False
-    assert "co0.set_high" not in calls
-    assert "motion_enable(True)" not in calls
-    assert "acquire_upgrade_lock" not in calls
-
-
-def test_controller_error_refuses_temporary_writes(app_config: AppConfig) -> None:
-    calls: list[str] = []
-    session = FakeSession(
-        calls,
-        outcomes=[DeviceReadError("servo unavailable", stage="sdk")],
         status=ControllerStatus(state=4, mode=1, error_code=2, warn_code=0),
-    )
-
-    result = _command(session).run([IP], app_config, allow_temporary_enable=True)
-
-    device = result.devices[0]
-    assert device.error_code is ErrorCode.DEVICE_CONTROL_FAILED
-    assert device.message is not None and "error_code=2" in device.message
-    assert "co0.set_high" not in calls
-    assert "motion_enable(True)" not in calls
-
-
-def test_mixed_motor_states_refuse_temporary_writes(app_config: AppConfig) -> None:
-    calls: list[str] = []
-    session = FakeSession(
-        calls,
-        outcomes=[DeviceReadError("servo unavailable", stage="sdk")],
         motors=[True, False, False, False, False, False, False],
     )
 
-    result = _command(session).run([IP], app_config, allow_temporary_enable=True)
+    result = _command(session).run([IP], app_config, allow_temporary_co0_high=True)
 
-    device = result.devices[0]
-    assert device.error_code is ErrorCode.DEVICE_CONTROL_FAILED
-    assert device.message is not None and "mixed" in device.message
-    assert "co0.set_high" not in calls
-    assert "motion_enable(True)" not in calls
+    assert result.succeeded is True
+    assert result.devices[0].temporary_enable_used is True
+    assert "co0.set_high" in calls
+    assert "co0.restore" in calls
+    for forbidden in (
+        "read_controller_status",
+        "read_motor_enable_states",
+        "motion_enable(True)",
+        "motion_enable(False)",
+        "set_mode(0)",
+        "set_state(0)",
+    ):
+        assert forbidden not in calls
 
 
 def test_missing_co0_control_refuses_temporary_writes(app_config: AppConfig) -> None:
@@ -393,7 +370,7 @@ def test_missing_co0_control_refuses_temporary_writes(app_config: AppConfig) -> 
         provide_output=False,
     )
 
-    result = _command(session).run([IP], app_config, allow_temporary_enable=True)
+    result = _command(session).run([IP], app_config, allow_temporary_co0_high=True)
 
     device = result.devices[0]
     assert device.error_code is ErrorCode.DEVICE_CONTROL_FAILED
@@ -410,38 +387,14 @@ def test_co0_set_failure_still_restores_and_skips_enable(app_config: AppConfig) 
         output=output,
     )
 
-    result = _command(session).run([IP], app_config, allow_temporary_enable=True)
+    result = _command(session).run([IP], app_config, allow_temporary_co0_high=True)
 
     assert result.devices[0].error_code is ErrorCode.DEVICE_READ_FAILED
     assert calls.index("co0.set_high") < calls.index("co0.restore")
     assert "motion_enable(True)" not in calls
 
 
-def test_motor_enable_timeout_still_disables_and_restores(app_config: AppConfig) -> None:
-    calls: list[str] = []
-    clock = FakeClock()
-    session = FakeSession(
-        calls,
-        outcomes=[DeviceReadError("servo unavailable", stage="sdk")],
-        apply_writes=False,
-    )
-
-    result = _command(session, clock=clock).run(
-        [IP],
-        app_config,
-        allow_temporary_enable=True,
-    )
-
-    device = result.devices[0]
-    assert device.error_code is ErrorCode.DEVICE_CONTROL_FAILED
-    assert "motion_enable(True)" in calls
-    assert "motion_enable(False)" in calls
-    assert "co0.restore" in calls
-    assert calls.index("motion_enable(False)") < calls.index("co0.restore")
-    assert "read_studio_version" not in calls
-
-
-def test_version_timeout_after_enable_restores_both(app_config: AppConfig) -> None:
+def test_version_timeout_after_co0_restores(app_config: AppConfig) -> None:
     calls: list[str] = []
     clock = FakeClock()
     session = FakeSession(
@@ -455,13 +408,15 @@ def test_version_timeout_after_enable_restores_both(app_config: AppConfig) -> No
     result = _command(session, clock=clock).run(
         [IP],
         app_config,
-        allow_temporary_enable=True,
+        allow_temporary_co0_high=True,
     )
 
     device = result.devices[0]
     assert device.error_code is ErrorCode.DEVICE_READ_FAILED
-    assert "motion_enable(False)" in calls
+    assert "co0.set_high" in calls
     assert "co0.restore" in calls
+    assert "motion_enable(True)" not in calls
+    assert "motion_enable(False)" not in calls
 
 
 def test_restore_failure_is_reported_as_verification_error(app_config: AppConfig) -> None:
@@ -479,7 +434,7 @@ def test_restore_failure_is_reported_as_verification_error(app_config: AppConfig
         output=output,
     )
 
-    result = _command(session).run([IP], app_config, allow_temporary_enable=True)
+    result = _command(session).run([IP], app_config, allow_temporary_co0_high=True)
 
     device = result.devices[0]
     assert device.error_code is ErrorCode.VERIFICATION_FAILED
@@ -504,9 +459,11 @@ def test_cancellation_during_assist_restores_state(app_config: AppConfig) -> Non
     token = CancellationToken()
 
     class CancellingSession(FakeSession):
-        def set_arm_mode(self, mode: int) -> None:
-            super().set_arm_mode(mode)
-            token.cancel("operator cancelled")
+        def read_all_versions(self, *, include_studio: bool = True) -> VersionReadResult:
+            result = super().read_all_versions(include_studio=include_studio)
+            if not include_studio:
+                token.cancel("operator cancelled")
+            return result
 
     session = CancellingSession(
         calls,
@@ -519,14 +476,15 @@ def test_cancellation_during_assist_restores_state(app_config: AppConfig) -> Non
     result = _command(session).run(
         [IP],
         app_config,
-        allow_temporary_enable=True,
+        allow_temporary_co0_high=True,
         cancellation=token,
     )
 
     assert result.cancelled is True
     assert result.devices[0].error_code is ErrorCode.UPGRADE_CANCELLED
-    assert "motion_enable(False)" in calls
+    assert "co0.set_high" in calls
     assert "co0.restore" in calls
+    assert "motion_enable(False)" not in calls
 
 
 def test_close_failure_is_reported_as_batch_warning(app_config: AppConfig) -> None:

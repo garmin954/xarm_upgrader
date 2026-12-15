@@ -32,7 +32,7 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
-from pprint import
+from pprint import pprint
 
 from xarm_upgrader import XarmUpgrader, __version__
 from xarm_upgrader.exit_codes import exit_code_for_batch, exit_code_for_error
@@ -106,7 +106,38 @@ def main() -> int:
             log=LOG_DIR,
         )
 
-        upgrader.add_ip("192.168.1.86")
+        # upgrader.add_ip("192.168.1.86")
+        print("------ get_target_versions ---------")
+
+        target_v = upgrader.get_target_versions()
+        pprint(target_v)
+
+        print("------ get_current_versions ---------")
+        current_v = upgrader.get_current_versions(
+            allow_temporary_co0_high=True,  # 默认只读；读取失败时临时置高 CO0 并自动恢复
+        )
+        for device in current_v.devices:
+            if device.versions is None:
+                print(device.ip, device.error_code, device.message)
+                continue
+            versions = device.versions
+            print(
+                device.ip,
+                versions.firmware,
+                versions.studio,
+                [item.version.raw for item in versions.servo],
+                versions.end_io,
+                versions.safe,
+                versions.pwr,
+                device.temporary_enable_used,
+            )
+
+        print("------ get_config_items ---------")
+
+        items = upgrader.get_config_items()
+        print(items["common"]["retry"])
+
+        return 0
         result = upgrader.run()
     except UpgradeAbort as exc:
         # 配置/本地资源错误会在批次开始前抛出；单台设备的失败不会抛异常，

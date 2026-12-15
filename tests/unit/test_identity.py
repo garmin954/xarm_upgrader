@@ -9,9 +9,7 @@ from xarm_upgrader.domain.exceptions import DeviceIdentityError
 from xarm_upgrader.domain.models.device import DeviceInfo
 from xarm_upgrader.domain.policies.identity import (
     arm_model_from_sn,
-    axis_count_from_sn,
     controller_model_from_sn,
-    cross_check_axis_count,
     ensure_upgrade_supported,
     is_lite6_controller,
     validate_arm_sn,
@@ -46,17 +44,16 @@ def test_invalid_arm_sn(sn: str) -> None:
 
 
 @pytest.mark.parametrize(
-    ("sn", "model", "axis"),
+    ("sn", "model"),
     [
-        ("XF130512345678", ArmModel.XF1305, 5),
-        ("XI130512345678", ArmModel.XI1305, 6),
-        ("XS130512345678", ArmModel.XS1305, 7),
+        ("XF130512345678", ArmModel.XF1305),
+        ("XI130512345678", ArmModel.XI1305),
+        ("XS130512345678", ArmModel.XS1305),
     ],
 )
-def test_arm_model_and_axis_from_sn(sn: str, model: ArmModel, axis: int) -> None:
-    """F=5、I=6、S=7，与 SDK axis_map 一致。"""
+def test_arm_model_from_sn(sn: str, model: ArmModel) -> None:
+    """SN 只解析机型，不推导轴数。"""
     assert arm_model_from_sn(sn) is model
-    assert axis_count_from_sn(sn) == axis
 
 
 def test_arm_sn_second_char_x_is_rejected() -> None:
@@ -76,11 +73,15 @@ def test_non_1305_generation_is_rejected() -> None:
         arm_model_from_sn("XS130412345678")
 
 
-def test_cross_check_axis_count() -> None:
-    """SDK 轴数与 SN 映射必须一致。"""
-    assert cross_check_axis_count("XI130512345678", 6) == 6
-    with pytest.raises(DeviceIdentityError):
-        cross_check_axis_count("XI130512345678", 7)
+def test_validate_device_identity_keeps_sdk_axis_without_sn_cross_check() -> None:
+    """轴数以 SDK 为准，不按 SN 再做交叉拒绝。"""
+    device = _device(
+        arm_sn="XI130512345678",
+        arm_model=ArmModel.XI1305,
+        axis_count=7,
+    )
+    assert validate_device_identity(device) is device
+    assert device.axis_count == 7
 
 
 def test_controller_sn_rules() -> None:
@@ -119,14 +120,6 @@ def test_device_rejects_bad_identity() -> None:
         validate_device_identity(_device(arm_sn="bad"))
     with pytest.raises(DeviceIdentityError):
         validate_device_identity(_device(controller_sn=""))
-
-
-def test_device_rejects_axis_mismatch() -> None:
-    """SN 为 XI（6 轴）但 SDK 报 7 轴时必须阻断。"""
-    with pytest.raises(DeviceIdentityError):
-        validate_device_identity(
-            _device(arm_sn="XI130512345678", arm_model=ArmModel.XI1305, axis_count=7)
-        )
 
 
 def test_device_rejects_non_dg1000_controller_sn() -> None:

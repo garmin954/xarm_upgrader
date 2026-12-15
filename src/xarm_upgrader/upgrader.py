@@ -176,10 +176,14 @@ class XarmUpgrader:
         self,
         ips: Sequence[str] | str | None = None,
         *,
-        allow_temporary_enable: bool = False,
+        allow_temporary_co0_high: bool = False,
         cancellation: CancellationCheck | None = None,
     ) -> CurrentVersionsResult:
-        """读取当前版本；参数为空时处理全部目标。"""
+        """读取当前版本；参数为空时处理全部目标。
+
+        默认只读；``allow_temporary_co0_high=True`` 时，仅当直接读取失败才获取设备锁、
+        临时置高 CO0 重读，并在返回前恢复 CO0 原值；不使能机械臂。
+        """
         targets = self._targets.select(ips)
         with self._output.open() as output:
             command = CurrentVersionsCommand(
@@ -189,7 +193,7 @@ class XarmUpgrader:
             return command.run(
                 targets,
                 self.config,
-                allow_temporary_enable=allow_temporary_enable,
+                allow_temporary_co0_high=allow_temporary_co0_high,
                 cancellation=cancellation,
             )
 

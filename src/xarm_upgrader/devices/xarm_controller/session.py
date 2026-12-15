@@ -430,7 +430,7 @@ class XArmControllerSession:
 
         Studio 失败只记 warning 并保留在结果的 warnings 中；SDK 版本失败
         直接抛 ``DeviceReadError``。``include_studio=False`` 时跳过 Studio，
-        供临时使能后的轮询使用，避免重复建立 WebSocket 连接。
+        供 CO0 辅助后的轮询使用，避免重复建立 WebSocket 连接。
         """
         adapter = self._require_adapter()
         studio_reader = self._studio_reader if include_studio else None

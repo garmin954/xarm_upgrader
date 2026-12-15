@@ -1,10 +1,9 @@
 """xArm 控制器身份读取与校验（机械臂 XF/XI/XS + DG1000 控制器）。
 
 用 SDK 只读适配器的结果组装 ``DeviceInfo``，再套用
-``domain/policies/identity.py`` 的规则：机械臂 SN 映射机型与期望轴数，
-运行时轴数以 ``xarm.axis`` 为准并与 SN 交叉校验，控制盒 SN 按
-``DG``/``DL`` + ``100`` 判定为 Lite6 系列。只读：不使能、不运动、不写参数、
-不调用 ``clean_error()``。
+``domain/policies/identity.py`` 的规则：机械臂 SN 仅解析机型与代际，
+轴数直接采用 SDK ``xarm.axis``；控制盒 SN 按 ``DG``/``DL`` + ``100``
+判定为 Lite6 系列。只读：不使能、不运动、不写参数、不调用 ``clean_error()``。
 """
 
 from __future__ import annotations
@@ -15,9 +14,7 @@ from xarm_upgrader.domain.exceptions import DeviceIdentityError
 from xarm_upgrader.domain.models.device import DeviceInfo
 from xarm_upgrader.domain.policies.identity import (
     arm_model_from_sn,
-    axis_count_from_sn,
     controller_model_from_sn,
-    cross_check_axis_count,
     is_lite6_controller,
     validate_arm_sn,
     validate_controller_sn,
@@ -49,8 +46,6 @@ def read_controller_identity(
             "controller SN does not identify a Lite6/DG1000 controller",
             stage="identity",
         )
-    # 运行时轴数以 SDK 为准，SN 只作交叉校验
-    cross_check_axis_count(arm_sn, sdk_axis)
 
     device = DeviceInfo(
         ip=ip,
@@ -65,18 +60,11 @@ def read_controller_identity(
     return validate_device_identity(device)
 
 
-def expected_axis_count(arm_sn: str) -> int:
-    """返回 SN 对应的期望轴数，供预检与日志使用。"""
-    return axis_count_from_sn(arm_sn)
-
-
 __all__ = [
     "Architecture",
     "ControllerModel",
     "arm_model_from_sn",
     "controller_model_from_sn",
-    "cross_check_axis_count",
-    "expected_axis_count",
     "is_lite6_controller",
     "read_controller_identity",
     "validate_arm_sn",
