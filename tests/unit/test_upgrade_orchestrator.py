@@ -29,7 +29,7 @@ from xarm_upgrader.domain.exceptions import (
     FlashProtocolError,
     UpgradeCancelled,
 )
-from xarm_upgrader.domain.models.device import DeviceInfo, DeviceVersions
+from xarm_upgrader.domain.models.device import AxisVersion, DeviceInfo, DeviceVersions
 from xarm_upgrader.domain.models.results import ModuleResult
 from xarm_upgrader.domain.models.upgrade import InstallReport, InstallStep, UpgradeItem, UpgradePlan
 from xarm_upgrader.domain.models.version import Version
@@ -296,6 +296,77 @@ def test_success_acquires_lock_reboots_once_and_verifies(config_file: Path) -> N
     assert verification.calls == 1
     assert result.state is DeviceState.SUCCESS
     assert all(module.state is ModuleState.VERIFIED for module in result.modules)
+    assert result.arm_sn == "XS130512345678"
+    assert result.arm_model is ArmModel.XS1305
+    assert result.controller_sn == "DG100022050L01"
+    assert result.controller_model is ControllerModel.DG1000
+
+
+def test_no_upgrade_result_carries_device_identity(config_file: Path) -> None:
+    orchestrator, _preflight, _runner, _reboot, _verification = _orchestrator(
+        preflight=FakePreflight(plan=_plan(ready=False))
+    )
+
+    result = orchestrator.upgrade_device(
+        FakeSession(), _request(config_file), cancellation=RecordingCancellation()
+    )
+
+    assert result.state is DeviceState.NO_UPGRADE_REQUIRED
+    assert result.arm_sn == "XS130512345678"
+    assert result.arm_model is ArmModel.XS1305
+    assert result.controller_sn == "DG100022050L01"
+    assert result.controller_model is ControllerModel.DG1000
+
+
+def test_failure_after_preflight_keeps_device_identity(config_file: Path) -> None:
+    orchestrator, _preflight, _runner, _reboot, _verification = _orchestrator()
+
+    result = orchestrator.upgrade_device(
+        FakeSession(lock_error=DeviceBusyError("held", stage="lock")),
+        _request(config_file),
+        cancellation=RecordingCancellation(),
+    )
+
+    assert result.state is DeviceState.BLOCKED
+    assert result.arm_sn == "XS130512345678"
+    assert result.arm_model is ArmModel.XS1305
+    assert result.controller_sn == "DG100022050L01"
+    assert result.controller_model is ControllerModel.DG1000
+
+
+def test_servo_planned_axis_versions_survive_lock_failure(config_file: Path) -> None:
+    axis_versions = (
+        AxisVersion(axis=1, version=Version.parse("5.0.14")),
+        AxisVersion(axis=2, version=Version.parse("5.0.14")),
+    )
+    plan = UpgradePlan(
+        device=_device(),
+        items=(
+            UpgradeItem(
+                item=UpgradeItemType.SERVO,
+                target_version=Version.parse("5.0.19"),
+                current_version=Version.parse("5.0.14"),
+                state=ModuleState.READY,
+                axis_versions=axis_versions,
+            ),
+        ),
+        versions=DeviceVersions(
+            servo=axis_versions,
+        ),
+        requires_reboot=True,
+    )
+    orchestrator, *_ = _orchestrator(preflight=FakePreflight(plan=plan))
+
+    result = orchestrator.upgrade_device(
+        FakeSession(lock_error=DeviceBusyError("held", stage="lock")),
+        _request(config_file),
+        cancellation=RecordingCancellation(),
+    )
+
+    servo = result.modules[0]
+    assert servo.item is UpgradeItemType.SERVO
+    assert servo.state is ModuleState.PENDING
+    assert servo.current_axis_versions == axis_versions
 
 
 def test_verification_output_is_forwarded(config_file: Path) -> None:

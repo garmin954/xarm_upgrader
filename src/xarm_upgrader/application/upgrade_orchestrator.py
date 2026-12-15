@@ -164,7 +164,10 @@ class UpgradeOrchestrator:
             # 全部模块都在目标版本上：不获取锁、不重启、不复检。
             state.log.info("nothing to upgrade; no lock, no reboot, no verification")
             return self._results.no_upgrade_device(
-                state.ip, _planned_modules(plan), started_at=state.started
+                state.ip,
+                _planned_modules(plan),
+                started_at=state.started,
+                identity=plan.device,
             )
 
         # 获取设备锁是进入写阶段的第一个动作；取消若发生在预检期间，
@@ -314,6 +317,7 @@ class UpgradeOrchestrator:
             verified,
             started_at=state.started,
             message="; ".join(warnings) if warnings else None,
+            identity=plan.device,
         )
 
     def _phase(
@@ -357,6 +361,7 @@ class UpgradeOrchestrator:
                 phase=phase,
                 modules=modules,
                 started_at=state.started,
+                identity=None if state.plan is None else state.plan.device,
             )
         )
 
@@ -447,6 +452,7 @@ def _not_started_modules(plan: UpgradePlan) -> tuple[ModuleResult, ...]:
                 if planned.state is ModuleState.SKIPPED
                 else "not executed: the run stopped before this module started"
             ),
+            current_axis_versions=planned.axis_versions,
         )
         for planned in plan.items
     )
@@ -489,6 +495,7 @@ def _planned_modules(plan: UpgradePlan) -> tuple[ModuleResult, ...]:
             state=planned.state,
             current_version=planned.current_version,
             target_version=planned.target_version,
+            current_axis_versions=planned.axis_versions,
         )
         for planned in plan.items
     )
@@ -515,6 +522,7 @@ def _run_modules(
                     current_version=planned.current_version,
                     target_version=planned.target_version,
                     message="not executed because an earlier module did not succeed",
+                    current_axis_versions=planned.axis_versions,
                 )
             )
         else:
@@ -533,6 +541,7 @@ def _module_result(planned: UpgradeItem, module: ModuleRun) -> ModuleResult:
         error_code=report.error_code if report is not None and failed else None,
         message=(report.reason if report is not None and failed and report.reason else None),
         output_tail=report.output_tail if report is not None else (),
+        current_axis_versions=planned.axis_versions,
     )
 
 

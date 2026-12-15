@@ -8,9 +8,12 @@
 """
 
 from xarm_upgrader._version import __version__
+from xarm_upgrader.api import run_upgrade
 from xarm_upgrader.results import (
+    ArmModel,
     AxisVersion,
     BatchResult,
+    ControllerModel,
     CurrentVersionsResult,
     DeviceCurrentVersions,
     DeviceRebootResult,
@@ -32,8 +35,10 @@ from xarm_upgrader.results import (
 from xarm_upgrader.upgrader import XarmUpgrader
 
 __all__ = [
+    "ArmModel",
     "AxisVersion",
     "BatchResult",
+    "ControllerModel",
     "CurrentVersionsResult",
     "DeviceCurrentVersions",
     "DeviceRebootResult",
@@ -53,4 +58,5 @@ __all__ = [
     "Version",
     "XarmUpgrader",
     "__version__",
+    "run_upgrade",
 ]

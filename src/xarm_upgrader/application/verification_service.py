@@ -238,6 +238,7 @@ def _verify_servo(
                 "module is not enabled in configuration; versions recorded for audit: "
                 + _format_axes(servo)
             ),
+            verified_axis_versions=servo,
         )
 
     target = planned.target_version
@@ -254,6 +255,8 @@ def _verify_servo(
                 f"servo versions cover axes {sorted(unknown)} but the device reports "
                 f"axes {sorted(expected)}"
             ),
+            current_axis_versions=planned.axis_versions,
+            verified_axis_versions=servo,
         )
     mismatched = [axis for axis in servo if not axis.version.same_as(target)]
     if mismatched:
@@ -265,6 +268,8 @@ def _verify_servo(
             target_version=target,
             error_code=ErrorCode.VERIFICATION_FAILED,
             message=(f"servo axes {detail}; expected {target.normalized} on every axis"),
+            current_axis_versions=planned.axis_versions,
+            verified_axis_versions=servo,
         )
 
     state = ModuleState.SKIPPED if planned.state is ModuleState.SKIPPED else ModuleState.VERIFIED
@@ -280,6 +285,8 @@ def _verify_servo(
             if state is ModuleState.SKIPPED
             else None
         ),
+        current_axis_versions=planned.axis_versions,
+        verified_axis_versions=servo,
     )
 
 

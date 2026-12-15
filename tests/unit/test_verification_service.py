@@ -316,6 +316,8 @@ def test_servo_verified_only_when_every_axis_matches() -> None:
     )
     assert servo.state is ModuleState.VERIFIED
     assert servo.verified_version == Version.parse("5.0.19")
+    assert servo.current_axis_versions == _servo("5.0.14")
+    assert servo.verified_axis_versions == _servo("5.0.19")
 
 
 def test_servo_one_axis_mismatch_fails_with_the_axis_number() -> None:
@@ -346,6 +348,8 @@ def test_servo_one_axis_mismatch_fails_with_the_axis_number() -> None:
     )
     assert servo.state is ModuleState.FAILED
     assert "axis 5=5.0.14" in (servo.message or "")
+    assert servo.current_axis_versions == _servo("5.0.14")
+    assert servo.verified_axis_versions == tuple(axes)
 
 
 def test_servo_axis_coverage_mismatch_fails() -> None:
@@ -387,6 +391,8 @@ def test_disabled_servo_records_axes_without_a_requirement() -> None:
     )
     assert servo.state is ModuleState.SKIPPED
     assert "axis 1=5.0.19" in (servo.message or "")
+    assert servo.current_axis_versions == ()
+    assert servo.verified_axis_versions == _servo("5.0.19")
 
 
 # ---------------------------------------------------------------------------

@@ -8,7 +8,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime
+from typing import Any
 
+from xarm_upgrader.domain.enums.device import ArmModel, ControllerModel
 from xarm_upgrader.domain.enums.errors import ErrorCode
 from xarm_upgrader.domain.enums.modules import UpgradeItemType
 from xarm_upgrader.domain.enums.states import DeviceState, ModuleState
@@ -16,6 +18,21 @@ from xarm_upgrader.domain.exceptions import UpgradeAbort
 from xarm_upgrader.domain.models.device import AxisVersion, DeviceVersions
 from xarm_upgrader.domain.models.lock import LockRecord, LockState
 from xarm_upgrader.domain.models.version import Version
+
+
+def _version_text(version: Version | None) -> str | None:
+    """把版本投影成规范化字符串；缺失时返回 ``None``。"""
+    return None if version is None else version.normalized
+
+
+def _axis_versions_record(axes: tuple[AxisVersion, ...]) -> list[dict[str, Any]]:
+    """把逐轴版本投影为 JSON 友好的列表。"""
+    return [{"axis": axis.axis, "version": axis.version.normalized} for axis in axes]
+
+
+def _datetime_text(value: datetime | None) -> str | None:
+    """把时间投影成 ISO 8601 字符串。"""
+    return None if value is None else value.isoformat()
 
 
 @dataclass(frozen=True, slots=True)
@@ -31,6 +48,25 @@ class ModuleResult:
     message: str | None = None
     #: 安装阶段远端输出的末尾若干行（已脱敏）；用于诊断，不参与成功判定。
     output_tail: tuple[str, ...] = ()
+    #: 仅 Servo 使用：升级前逐轴版本。其它模块为空元组。
+    current_axis_versions: tuple[AxisVersion, ...] = ()
+    #: 仅 Servo 使用：重启复检读到的逐轴版本。未复检或其它模块为空元组。
+    verified_axis_versions: tuple[AxisVersion, ...] = ()
+
+    def to_dict(self) -> dict[str, Any]:
+        """返回 JSON 友好的单模块结果字典。"""
+        return {
+            "item": self.item.value,
+            "state": self.state.value,
+            "current_version": _version_text(self.current_version),
+            "target_version": _version_text(self.target_version),
+            "verified_version": _version_text(self.verified_version),
+            "current_axis_versions": _axis_versions_record(self.current_axis_versions),
+            "verified_axis_versions": _axis_versions_record(self.verified_axis_versions),
+            "error_code": None if self.error_code is None else self.error_code.value,
+            "message": self.message,
+            "output_tail": list(self.output_tail),
+        }
 
 
 @dataclass(frozen=True, slots=True)
@@ -44,6 +80,11 @@ class DeviceUpgradeResult:
     message: str | None = None
     started_at: datetime | None = None
     finished_at: datetime | None = None
+    #: 身份在预检成功生成计划后才写入结果；预检未完成时为 ``None``。
+    arm_sn: str | None = None
+    arm_model: ArmModel | None = None
+    controller_sn: str | None = None
+    controller_model: ControllerModel | None = None
 
     @property
     def succeeded(self) -> bool:
@@ -54,6 +95,26 @@ class DeviceUpgradeResult:
         if self.started_at is None or self.finished_at is None:
             return None
         return (self.finished_at - self.started_at).total_seconds()
+
+    def to_dict(self) -> dict[str, Any]:
+        """返回 JSON 友好的单台设备结果字典。"""
+        return {
+            "ip": self.ip,
+            "state": self.state.value,
+            "succeeded": self.succeeded,
+            "arm_sn": self.arm_sn,
+            "arm_model": None if self.arm_model is None else self.arm_model.value,
+            "controller_sn": self.controller_sn,
+            "controller_model": (
+                None if self.controller_model is None else self.controller_model.value
+            ),
+            "error_code": None if self.error_code is None else self.error_code.value,
+            "message": self.message,
+            "started_at": _datetime_text(self.started_at),
+            "finished_at": _datetime_text(self.finished_at),
+            "duration_s": self.duration_s,
+            "modules": [module.to_dict() for module in self.modules],
+        }
 
 
 @dataclass(frozen=True, slots=True)
@@ -86,6 +147,22 @@ class BatchResult:
         if self.started_at is None or self.finished_at is None:
             return None
         return (self.finished_at - self.started_at).total_seconds()
+
+    def to_device_dicts(self) -> list[dict[str, Any]]:
+        """返回每台设备一个结果字典的列表，顺序与 ``devices`` 一致。"""
+        return [device.to_dict() for device in self.devices]
+
+    def to_dict(self) -> dict[str, Any]:
+        """返回 JSON 友好的批次汇总字典。"""
+        return {
+            "succeeded": self.succeeded,
+            "cancelled": self.cancelled,
+            "started_at": _datetime_text(self.started_at),
+            "finished_at": _datetime_text(self.finished_at),
+            "duration_s": self.duration_s,
+            "warnings": list(self.warnings),
+            "devices": self.to_device_dicts(),
+        }
 
 
 @dataclass(frozen=True, slots=True)
@@ -185,8 +262,10 @@ class CurrentVersionsResult:
 
 
 __all__ = [
+    "ArmModel",
     "AxisVersion",
     "BatchResult",
+    "ControllerModel",
     "CurrentVersionsResult",
     "DeviceCurrentVersions",
     "DeviceRebootResult",

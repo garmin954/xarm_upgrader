@@ -12,6 +12,7 @@ from xarm_upgrader.config.models import AppConfig
 from xarm_upgrader.domain.enums.errors import ErrorCode
 from xarm_upgrader.domain.enums.states import DeviceState, ModuleState
 from xarm_upgrader.domain.exceptions import UpgradeAbort
+from xarm_upgrader.domain.models.device import DeviceInfo
 from xarm_upgrader.results import (
     BatchResult,
     DeviceUpgradeResult,
@@ -36,6 +37,7 @@ class ResultService:
         error_code: ErrorCode | None = None,
         message: str | None = None,
         started_at: datetime | None = None,
+        identity: DeviceInfo | None = None,
     ) -> DeviceUpgradeResult:
         return DeviceUpgradeResult(
             ip=ip,
@@ -45,6 +47,10 @@ class ResultService:
             message=message,
             started_at=started_at or utcnow(),
             finished_at=utcnow(),
+            arm_sn=None if identity is None else identity.arm_sn,
+            arm_model=None if identity is None else identity.arm_model,
+            controller_sn=None if identity is None else identity.controller_sn,
+            controller_model=None if identity is None else identity.controller_model,
         )
 
     def failure_device(
@@ -55,12 +61,13 @@ class ResultService:
         phase: FailurePhase,
         modules: tuple[ModuleResult, ...] = (),
         started_at: datetime | None = None,
+        identity: DeviceInfo | None = None,
     ) -> DeviceUpgradeResult:
         """把一次预期中止统一映射成设备结果。
 
         状态由 ``device_state_for_failure`` 按阶段决定；取消永远优先，
         因此调用方不需要关心 ``UpgradeCancelled`` 与 ``UpgradeError``
-        的捕获顺序。
+        的捕获顺序。已读取到设备身份时一并写入结果，供操作员定位设备。
         """
         return self.device(
             ip,
@@ -69,6 +76,7 @@ class ResultService:
             error_code=error.code,
             message=str(error),
             started_at=started_at,
+            identity=identity,
         )
 
     def success_device(
@@ -78,6 +86,7 @@ class ResultService:
         *,
         started_at: datetime | None = None,
         message: str | None = None,
+        identity: DeviceInfo | None = None,
     ) -> DeviceUpgradeResult:
         return self.device(
             ip,
@@ -85,6 +94,7 @@ class ResultService:
             modules=modules,
             message=message,
             started_at=started_at,
+            identity=identity,
         )
 
     def no_upgrade_device(
@@ -93,12 +103,14 @@ class ResultService:
         modules: tuple[ModuleResult, ...],
         *,
         started_at: datetime | None = None,
+        identity: DeviceInfo | None = None,
     ) -> DeviceUpgradeResult:
         return self.device(
             ip,
             DeviceState.NO_UPGRADE_REQUIRED,
             modules=modules,
             started_at=started_at,
+            identity=identity,
         )
 
     def unplanned_modules(

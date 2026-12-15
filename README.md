@@ -123,6 +123,18 @@ python -m pip install "/path/to/xarm-upgrader[device]"
 最小调用：
 
 ```python
+from xarm_upgrader import run_upgrade
+
+# 返回每台设备一个 dict 的列表；不传目标时读取配置中的默认 IP 文件。
+result = run_upgrade()
+result = run_upgrade("upgrade_config.ini", ip="192.168.1.101")
+for device in result:
+    print(device["ip"], device["arm_sn"], device["arm_model"], device["state"])
+```
+
+需要完整结果对象、取消令牌或配置读写时，使用状态化门面 `XarmUpgrader`：
+
+```python
 import logging
 
 from xarm_upgrader import UpgradeAbort, XarmUpgrader
@@ -146,17 +158,21 @@ except UpgradeAbort as exc:
     raise SystemExit(int(exit_code_for_error(exc)))
 
 for device in result.devices:
-    print(device.ip, device.state.value, device.error_code)
+    print(device.ip, device.arm_sn, device.arm_model, device.state.value, device.error_code)
 raise SystemExit(int(exit_code_for_batch(result)))
 ```
 
 要点：
 
-- 公开入口是 `XarmUpgrader`，公开结果契约（结果类型、状态、错误码及依赖值类型）
-  由 `xarm_upgrader.results` 拥有并从包根导出；可用 `XarmUpgrader(ips, config, log, ip_file)`
-  初始化并复用配置、目标 IP 与日志设置。单台设备的失败不会抛异常，而是记录在
-  `result.devices[*].state` / `error_code`。只有批次开始前的配置、本地资源、
-  参数类错误会抛 `UpgradeAbort`。
+- 公开入口包括函数式 `run_upgrade()` 与状态化门面 `XarmUpgrader`；公开结果契约
+  （结果类型、状态、错误码及依赖值类型）由 `xarm_upgrader.results` 拥有并从包根导出。
+  `run_upgrade()` 返回每台设备一个 dict 的列表，`BatchResult.to_dict()` /
+  `to_device_dicts()` 也可把结果投影为 JSON 友好字典；设备结果包含 `arm_sn`、
+  `arm_model`、`controller_sn`、`controller_model`，Servo 模块包含逐轴前后版本
+  `current_axis_versions` / `verified_axis_versions`。
+- 可用 `XarmUpgrader(ips, config, log, ip_file)` 初始化并复用配置、目标 IP 与日志设置。
+  单台设备的失败不会抛异常，而是记录在 `result.devices[*].state` / `error_code`。
+  只有批次开始前的配置、本地资源、参数类错误会抛 `UpgradeAbort`。
 - `upgrader.add_ip()` 向内存目标追加 IP；`upgrader.run()`、`upgrader.reboot()`、
   `upgrader.unlock()`、`upgrader.get_current_versions()` 不传目标时处理全部持有目标，
   也可传入单个或多个 IP。
