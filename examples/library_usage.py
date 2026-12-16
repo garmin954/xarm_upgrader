@@ -11,7 +11,7 @@ python -m pip install "xarm-upgrader[device] @ git+https://github.com/garmin954/
 ```toml
 [project]
 dependencies = [
-    "xarm-upgrader @ git+https://github.com/garmin954/xarm_upgrader.git@main",
+    "xarm-upgrader[device] @ git+https://github.com/garmin954/xarm_upgrader.git@main",
 ]
 ```
 

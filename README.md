@@ -81,7 +81,7 @@ xarm-upgrader/
 ### 2. 校验配置与本地资源
 
 ```bash
-python upgrade.py --check
+xarm_upgrader --check
 ```
 
 `--check` 只校验配置与本地资源，不连接设备；缺失或不匹配的路径、版本和工具归档会直接报告。
@@ -90,22 +90,16 @@ python upgrade.py --check
 
 ```bash
 # 升级单台设备
-python upgrade.py --ip 192.168.1.101
+xarm_upgrader --ip 192.168.1.101
 
 # 按 IP 文件顺序逐台升级
-python upgrade.py --ip-file ips.txt
+xarm_upgrader --ip-file ips.txt
 
 # 指定配置文件
-python upgrade.py --config /path/to/upgrade_config.ini --ip 192.168.1.101
+xarm_upgrader --config /path/to/upgrade_config.ini --ip 192.168.1.101
 ```
 
-安装后也可直接使用已注册命令（`xarm-upgrader` 与 `xarm_upgrader` 等价）：
-
-```bash
-xarm_upgrader -h
-xarm_upgrader --check --config /path/to/upgrade_config.ini
-xarm_upgrader --ip 192.168.1.101
-```
+安装后可直接使用已注册命令 `xarm_upgrader`（`xarm-upgrader` 等价）；查看帮助：`xarm_upgrader -h`。在源码仓库中也可使用 `python upgrade.py <参数>`，参数相同。
 
 - `--ip` 与 `--ip-file` 同时提供时，以 `--ip` 为准；未提供时读取配置中的默认 IP 文件（默认 `ips.txt`）。
 - IP 文件忽略空行与 `#` 开头注释，重复 IP 去重并保留首次出现顺序。
@@ -131,7 +125,22 @@ xarm_upgrader --ip 192.168.1.101
 
 ## 作为 Python SDK 使用
 
-安装方式见上方 [安装](#安装)，真实设备操作需要 `device` 额外依赖。
+在宿主项目的 Python 环境中安装（真实设备操作需要 `device` 额外依赖）：
+
+```bash
+python -m pip install "xarm-upgrader[device] @ git+https://github.com/garmin954/xarm_upgrader.git@main"
+```
+
+如果宿主使用 `pyproject.toml` 管理依赖：
+
+```toml
+[project]
+dependencies = [
+    "xarm-upgrader[device] @ git+https://github.com/garmin954/xarm_upgrader.git@main",
+]
+```
+
+仅做配置或本地资源检查时可去掉 `[device]`；正式使用建议把 `@main` 替换为固定 tag。
 
 最小调用：
 
