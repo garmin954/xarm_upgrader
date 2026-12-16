@@ -15,16 +15,15 @@
 
 ## 2. 分层结构
 
-```text
-CLI / Public API
-       |
-Application
-       |
-Domain  <---- Policies / State / Models
-       |
-Device Adapters / Upgrade Modules
-       |
-Infrastructure (SSH, SDK, Serial, FS, Process, Logging)
+```mermaid
+flowchart TB
+    CLI["CLI / Public API"]
+    APP["Application"]
+    DOM["Domain<br/>Policies / State / Models"]
+    DEV["Device Adapters / Upgrade Modules"]
+    INFRA["Infrastructure<br/>SSH / SDK / Serial / FS / Process / Logging"]
+
+    CLI --- APP --- DOM --- DEV --- INFRA
 ```
 
 ### CLI Layer
