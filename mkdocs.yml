@@ -1,0 +1,70 @@
+site_name: xarm-upgrader
+site_description: xArm 控制器与驱动板批量串行升级工具文档
+site_url: https://garmin954.github.io/xarm_upgrader/
+repo_url: https://github.com/garmin954/xarm_upgrader
+repo_name: garmin954/xarm_upgrader
+edit_uri: edit/main/docs/
+docs_dir: docs
+strict: true
+
+theme:
+  name: material
+  language: zh
+  features:
+    - navigation.sections
+    - navigation.top
+    - navigation.tracking
+    - content.code.copy
+    - content.action.edit
+    - search.suggest
+    - search.highlight
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      toggle:
+        icon: material/brightness-7
+        name: 切换到深色模式
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      toggle:
+        icon: material/brightness-4
+        name: 切换到浅色模式
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - md_in_html
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.details
+  - pymdownx.highlight:
+      anchor_linenums: true
+  - pymdownx.inlinehilite
+  - pymdownx.snippets
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+  - pymdownx.tabbed:
+      alternate_style: true
+
+exclude_docs: |
+  REMAINING_REQUIREMENTS.md
+
+nav:
+  - 首页: index.md
+  - 架构:
+      - 总体架构: ARCHITECTURE.md
+      - 静态架构视图: ARCHITECTURE_DIAGRAMS.md
+      - 项目结构与流程总图: PROJECT_MAP.md
+  - 升级指南:
+      - 升级流程与状态机: UPGRADE_FLOW.md
+      - 配置与升级包规范: CONFIGURATION.md
+      - Python API 接入指南: API_INTEGRATION.md
+  - 模块与协议:
+      - 模块接口: MODULES.md
+      - 驱动烧写协议: DRIVER_FLASH.md
+  - 开发与发布:
+      - 版本发布流程: RELEASING.md

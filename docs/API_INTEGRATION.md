@@ -2,7 +2,7 @@
 
 本文面向需要把 `xarm-upgrader` 集成到自有 Python 程序、服务或平台中的开发者，说明公开 API、调用方式、取消、日志、结果结构和设备锁处理边界。
 
-CLI 用法见 [README](../README.md)；配置项与升级包规范见 [CONFIGURATION.md](CONFIGURATION.md)；完整升级流程见 [UPGRADE_FLOW.md](UPGRADE_FLOW.md)。
+CLI 用法见 [项目说明](index.md)；配置项与升级包规范见 [CONFIGURATION.md](CONFIGURATION.md)；完整升级流程见 [UPGRADE_FLOW.md](UPGRADE_FLOW.md)。
 
 ## 1. 接入边界
 
@@ -83,7 +83,7 @@ report = PreflightService().validate_local_resources(upgrader.config)
 
 `upgrader.run()` 内部仍会再次执行本地资源预检，这一步不会连接设备。
 
-完整可运行示例见 [`examples/library_usage.py`](../examples/library_usage.py)。
+完整可运行示例见 [`examples/library_usage.py`](https://github.com/garmin954/xarm_upgrader/blob/main/examples/library_usage.py)。
 
 ## 4. 公开 API
 
