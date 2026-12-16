@@ -23,7 +23,7 @@ def _device(**overrides: object) -> DeviceInfo:
         "ip": "192.168.1.101",
         "arm_sn": "XS130512345678",
         "arm_model": ArmModel.XS1305,
-        "controller_sn": "DG1000ABC123",
+        "controller_sn": "DG100022050L01",
         "controller_model": ControllerModel.DG1000,
         "architecture": Architecture.AARCH64,
         "axis_count": 7,
@@ -85,25 +85,42 @@ def test_validate_device_identity_keeps_sdk_axis_without_sn_cross_check() -> Non
 
 
 def test_controller_sn_rules() -> None:
-    assert validate_controller_sn("DG1000ABC123") == "DG1000ABC123"
-    assert controller_model_from_sn("DL1000XYZ") is ControllerModel.DG1000
-    assert controller_model_from_sn("DG1000XYZ") is ControllerModel.DG1000
-    for sn in ("", "XX0000", "DG2000XYZ", "AB1000XYZ"):
+    assert validate_controller_sn("DG100022050L01") == "DG100022050L01"
+    assert controller_model_from_sn("DG100022050L01") is ControllerModel.DG1000
+    for sn in (
+        "",
+        "XX0000",
+        "DG1000",
+        "DG1000ABC123",
+        "DG100022050L0",
+        "DG100022050L011",
+        "DG100022050L0-",
+        "DG200022050L01",
+        "DL100022050L01",
+        "AB100022050L01",
+        "dg100022050L01",
+    ):
         with pytest.raises(DeviceIdentityError):
             controller_model_from_sn(sn)
+        with pytest.raises(DeviceIdentityError):
+            validate_controller_sn(sn)
 
 
 @pytest.mark.parametrize(
     ("sn", "expected"),
     [
-        ("DG1000ABC123", True),
-        ("DL1000XYZ", True),
-        ("DG2000ABC", False),
-        ("AC1000ABC", False),
+        ("DG100022050L01", True),
+        ("DG1000ABCD1234", True),
+        ("DG1000ABC123", False),
+        ("DG100022050L0", False),
+        ("DG100022050L011", False),
+        ("DG100022050L0-", False),
+        ("DG200022050L01", False),
+        ("AC100022050L01", False),
+        ("DL100022050L01", False),
+        ("dg100022050L01", False),
         ("", False),
         ("DG", False),
-        # 旧工具规则只看前 5 位；真实 SN 更长，长度校验在别处
-        ("DG100", True),
     ],
 )
 def test_is_lite6_controller(sn: str, expected: bool) -> None:

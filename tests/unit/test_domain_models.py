@@ -28,7 +28,7 @@ def _device() -> DeviceInfo:
         ip="192.168.1.101",
         arm_sn="XS130512345678",
         arm_model=ArmModel.XS1305,
-        controller_sn="DG1000ABC123",
+        controller_sn="DG100022050L01",
         controller_model=ControllerModel.DG1000,
         architecture=Architecture.AARCH64,
         axis_count=7,

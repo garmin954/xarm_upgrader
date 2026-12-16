@@ -2,8 +2,8 @@
 
 用 SDK 只读适配器的结果组装 ``DeviceInfo``，再套用
 ``domain/policies/identity.py`` 的规则：机械臂 SN 仅解析机型与代际，
-轴数直接采用 SDK ``xarm.axis``；控制盒 SN 按 ``DG``/``DL`` + ``100``
-判定为 Lite6 系列。只读：不使能、不运动、不写参数、不调用 ``clean_error()``。
+轴数直接采用 SDK ``xarm.axis``；控制盒 SN 必须为 14 位 ASCII 字母数字且
+前六位为 ``DG1000``。只读：不使能、不运动、不写参数、不调用 ``clean_error()``。
 """
 
 from __future__ import annotations
@@ -43,7 +43,7 @@ def read_controller_identity(
     validate_controller_sn(controller_sn)
     if not is_lite6_controller(controller_sn):
         raise DeviceIdentityError(
-            "controller SN does not identify a Lite6/DG1000 controller",
+            "controller SN does not identify a supported DG1000 controller",
             stage="identity",
         )
 

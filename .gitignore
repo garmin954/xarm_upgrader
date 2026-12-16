@@ -19,3 +19,4 @@ log/
 # GitHub's 100 MB file limit.
 packages/
 tools/
+docs/REMAINING_REQUIREMENTS.md

@@ -30,7 +30,7 @@ class FakeSdk:
         self._values: dict[str, Any] = {
             "version_number": (2, 7, 110),
             "sn": "XI130512345678",
-            "control_box_sn": "DG1000ABC123",
+            "control_box_sn": "DG100022050L01",
             "axis": 6,
             "device_type": 7,
             "tgpio": (0, "3.1.7"),
@@ -89,7 +89,7 @@ def test_reads_xi1305_identity() -> None:
     assert device.ip == "192.168.1.76"
     assert device.arm_sn == "XI130512345678"
     assert device.arm_model is ArmModel.XI1305
-    assert device.controller_sn == "DG1000ABC123"
+    assert device.controller_sn == "DG100022050L01"
     assert device.controller_model is ControllerModel.DG1000
     assert device.architecture is Architecture.AARCH64
     assert device.axis_count == 6
@@ -113,12 +113,22 @@ def test_uses_sdk_axis_without_sn_cross_check() -> None:
 
 def test_rejects_non_lite6_controller() -> None:
     with pytest.raises(DeviceIdentityError):
-        _read(control_box_sn="AC1300ABC")
+        _read(control_box_sn="AC130022050L01")
 
 
 def test_rejects_placeholder_controller_sn() -> None:
     with pytest.raises(DeviceIdentityError):
         _read(control_box_sn="XX0000")
+
+
+def test_rejects_short_controller_sn() -> None:
+    with pytest.raises(DeviceIdentityError):
+        _read(control_box_sn="DG1000ABC123")
+
+
+def test_rejects_dl_prefix_controller_sn() -> None:
+    with pytest.raises(DeviceIdentityError):
+        _read(control_box_sn="DL100022050L01")
 
 
 def test_rejects_unsupported_generation() -> None:
