@@ -63,7 +63,7 @@ def _write_config(directory: Path, target: str = "5.6.15") -> Path:
 def test_parser_defaults(script: ModuleType) -> None:
     args = script.build_parser().parse_args([])
 
-    assert args.ip == "192.168.1.76"
+    assert args.ip == "192.168.1.86"
     assert not hasattr(args, "config")
     assert args.preview_only is False
     assert args.allow_safe_recovery_write is False

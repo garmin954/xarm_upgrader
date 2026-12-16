@@ -29,7 +29,8 @@
     python scripts/hardware_pwr_recovery.py --preview-only
 
     # 应急恢复烧写
-    python scripts/hardware_pwr_recovery.py --confirm-version 5.6.11 --allow-pwr-recovery-write --ack-preflight-bypass
+    python scripts/hardware_pwr_recovery.py --confirm-version 5.6.11 \
+        --allow-pwr-recovery-write --ack-preflight-bypass
 
 退出码：``0`` 预览通过、烧写成功并重启完成；``1`` 连接/烧写/重启失败；
 ``2`` 参数、配置、包校验或授权错误（未执行烧写）。

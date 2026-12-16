@@ -59,6 +59,8 @@ python -m pip install "xarm-upgrader[device] @ git+ssh://git@github.com/garmin95
 ### 本地开发安装
 
 ```bash
+python3 -m venv .venv
+source .venv/bin/activate
 python -m pip install -e ".[device]"
 ```
 
@@ -221,6 +223,7 @@ python scripts/read_device_versions.py --ip 192.168.1.76 --json
 - [驱动烧写协议](docs/DRIVER_FLASH.md)
 - [配置与升级包规范](docs/CONFIGURATION.md)
 - [Python API 接入指南](docs/API_INTEGRATION.md)
+- [版本发布流程](docs/RELEASING.md)
 - [AI Agent 规则](AGENTS.md)
 
 ## 重要限制
