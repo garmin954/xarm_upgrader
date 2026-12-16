@@ -44,7 +44,8 @@ BREAKING CHANGE: command_timeout_s 改为代码常量，旧配置文件会被拒
 发布任务执行 `semantic-release version`，依次完成：
 
 1. 从 Git 历史计算下一个语义化版本；
-2. 更新 `pyproject.toml` 的 `project.version`；
+2. 更新 `src/xarm_upgrader/_version.py` 的 `__version__`（`pyproject.toml`
+   通过 `project.dynamic` 读取该值，包版本只有这一个来源）；
 3. 生成或更新 `CHANGELOG.md`；
 4. 执行 `python -m build` 生成 wheel 与 sdist 到 `dist/`；
 5. 提交 `chore(release): vX.Y.Z`，创建 `vX.Y.Z` tag 并推送到远端；
@@ -52,6 +53,19 @@ BREAKING CHANGE: command_timeout_s 改为代码常量，旧配置文件会被拒
    `CHANGELOG.md` 使用同一版本内容。
 
 如果没有 `feat` / `fix` / `perf` 或破坏性变更，发布任务不会创建新版本。
+
+### 首次接入已有版本
+
+`python-semantic-release` 只根据 Git tag 计算下一版本；如果仓库已有版本号
+（例如 `_version.py` 为 `0.1.8`）但还没有任何 tag，首次发布会从 `0.0.0`
+计算并可能把版本降回 `0.1.0`。接入前应先以当前版本创建基线 tag 并推送：
+
+```bash
+git tag -a v0.1.8 -m "v0.1.8"
+git push origin v0.1.8
+```
+
+之后只有新的 `feat` / `fix` / `perf` / 破坏性提交才会触发下一个版本。
 
 ## 3. 本地检查与预演
 
@@ -86,7 +100,9 @@ semantic-release version
 
 发布相关配置位于 `pyproject.toml` 的 `[tool.semantic_release]`：
 
-- `version_toml = ["pyproject.toml:project.version"]`；
+- `version_variables = ["src/xarm_upgrader/_version.py:__version__"]`；
+  `pyproject.toml` 使用 `dynamic = ["version"]`，通过
+  `[tool.setuptools.dynamic]` 读取 `xarm_upgrader._version.__version__`；
 - `tag_format = "v{version}"`；
 - `build_command = "python -m build"`；
 - `publish.dist_glob_patterns = ["dist/*"]`，构建产物上传到 GitHub Release。
