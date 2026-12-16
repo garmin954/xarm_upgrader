@@ -76,9 +76,10 @@ def _validate_remote_path(remote_path: str) -> str:
 class ParamikoSshTransport:
     """到控制器的一条同步 SSH/SFTP 连接。
 
-    主机密钥从系统库或显式指定的 ``known_hosts_path`` 加载。默认拒绝未知主机密钥，
-    只有显式设置 ``allow_unknown_host_key`` 才自动接受；本实现从不删除或改写用户的
-    known_hosts 文件。
+    主机密钥从系统库或显式指定的 ``known_hosts_path`` 加载。传输类本身默认
+    拒绝未知主机密钥，只有显式设置 ``allow_unknown_host_key`` 才自动接受；
+    ``XArmControllerFactory`` 为兼容现场控制器默认开启该选项（已知主机密钥
+    冲突仍拒绝）。本实现从不删除或改写用户的 known_hosts 文件。
     """
 
     def __init__(

@@ -104,6 +104,11 @@ port = 22
 username = uf
 ```
 
+主机密钥策略：与旧生产工具一致，正式连接会自动接受 `known_hosts` 中尚不存在
+的控制器主机密钥，因此无需为每台控制器手工执行 `ssh-keyscan`；若
+`~/.ssh/known_hosts` 已有同一 IP 且密钥不匹配，连接仍会被拒绝。工具不会删除
+或改写用户的 `known_hosts` 文件。
+
 ### SSH 密码策略
 
 两代固件的 SSH 密码固定在 `src/xarm_upgrader/infrastructure/ssh/credentials.py`，

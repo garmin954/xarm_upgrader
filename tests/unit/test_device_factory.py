@@ -101,6 +101,14 @@ def test_factory_client_id_defaults_to_this_machine() -> None:
     assert "@" in client_id or client_id.startswith("client-")
 
 
+def test_default_transport_accepts_unknown_host_keys_for_field_controllers() -> None:
+    """正式设备连接不要求用户预先维护 known_hosts。"""
+    from xarm_upgrader.devices.device_factory import _default_transport_factory
+
+    transport = _default_transport_factory()
+    assert transport._allow_unknown_host_key is True  # type: ignore[attr-defined]
+
+
 def test_factory_never_carries_a_password(app_config: AppConfig) -> None:
     """工厂只传端口与用户名；密码在 connect() 时由凭据模块选择。"""
     session = _factory().open(IP, config=app_config)

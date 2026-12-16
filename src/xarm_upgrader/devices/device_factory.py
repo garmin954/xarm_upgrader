@@ -84,10 +84,16 @@ class XArmControllerFactory:
 
 
 def _default_transport_factory() -> object:
-    """延迟导入 Paramiko 传输，保持基础安装不依赖 paramiko。"""
+    """延迟导入 Paramiko 传输，保持基础安装不依赖 paramiko。
+
+    现场控制器没有预置在用户 ``known_hosts`` 中；与旧生产工具一致，正式
+    设备连接自动接受未知主机密钥，避免每次换设备或换客户端都要手工维护
+    ``known_hosts``。已知主机若密钥冲突仍会被 Paramiko 拒绝；本设置不会
+    删除或改写用户 ``known_hosts``。
+    """
     from xarm_upgrader.infrastructure.ssh.paramiko_transport import ParamikoSshTransport
 
-    return ParamikoSshTransport()
+    return ParamikoSshTransport(allow_unknown_host_key=True)
 
 
 __all__ = [
