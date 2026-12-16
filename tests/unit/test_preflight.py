@@ -24,6 +24,7 @@ def test_valid_resources_pass(
     assert report.warnings == ()
     assert any(path.name.endswith(".bin") for path in report.checked)
     assert any(path.name == "arm_tool.tar.gz" for path in report.checked)
+    assert any(path.name == "x86_tool.tar.gz" for path in report.checked)
 
 
 def test_missing_enabled_package_fails(
@@ -54,6 +55,15 @@ def test_missing_arm_tool_fails(
     app_config: AppConfig,
 ) -> None:
     (resource_tree / "tools/arm_tool.tar.gz").unlink()
+    with pytest.raises(ResourceValidationError):
+        PreflightService().validate_local_resources(app_config)
+
+
+def test_missing_x86_tool_fails(
+    resource_tree: Path,
+    app_config: AppConfig,
+) -> None:
+    (resource_tree / "tools/x86_tool.tar.gz").unlink()
     with pytest.raises(ResourceValidationError):
         PreflightService().validate_local_resources(app_config)
 

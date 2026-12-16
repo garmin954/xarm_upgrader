@@ -14,6 +14,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
+from xarm_upgrader.domain.enums.device import Architecture
 from xarm_upgrader.domain.enums.errors import ErrorCode
 from xarm_upgrader.domain.enums.modules import UpgradeItemType
 from xarm_upgrader.domain.exceptions import RemoteCommandError, TransferError, UpgradeError
@@ -121,6 +122,48 @@ echo "xarm_type=$xarm_type" >> /home/uf/install_firmware.log
 install $source_path $target_path $xarm_axis $xarm_type
 """
 
+#: x86_64 控制器开机启动脚本与临时上传路径（参考旧生产工具的 gentoo_init.start）。
+REMOTE_X86_INIT_SCRIPT = "/etc/local.d/gentoo_init.start"
+REMOTE_X86_INIT_TMP = "/home/uf/gentoo_init.start.tmp"
+X86_INIT_PARAMS = "loutesc"
+X86_INIT_SCRIPT_TEMPLATE = """#!/bin/bash
+
+creatdir()
+{
+    dir="$1"
+    if [ ! -d "$dir" ]
+    then
+        sudo mkdir -p $dir
+    fi
+}
+
+LOGROOT_PATH="/home/uf/.xArm_log/gentoo_init_screen.log"
+creatdir "${LOGROOT_PATH}"
+
+SCREEN_NAME="gentoo_init_screen"
+screen -wipe
+screen -dmS $SCREEN_NAME
+screen -S $SCREEN_NAME -p 0 -X stuff $"date \\n"
+screen -S $SCREEN_NAME -p 0 -X stuff $"date >> ${LOGROOT_PATH} \\n"
+
+UF_SCREEN_NAME="uf_init_screen"
+su uf -c "screen -wipe"
+su uf -c "screen -dmS $UF_SCREEN_NAME"
+su uf -c "screen -S $UF_SCREEN_NAME -p 0 -X stuff $\\"date \\n\\""
+
+XARM_SCREEN_NAME="xArm_init_screen"
+XARM_PATH="/home/uf/xArm"
+screen -wipe
+screen -dmS $XARM_SCREEN_NAME
+screen -S $XARM_SCREEN_NAME -p 0 -X stuff $"date \\n"
+screen -S $XARM_SCREEN_NAME -p 0 -X stuff $"cd ${XARM_PATH} \\n"
+#screen -S $XARM_SCREEN_NAME -p 0 -X stuff $"insmod ./xr17v354.ko \\n"
+screen -S $XARM_SCREEN_NAME -p 0 -X stuff $"sudo ./xArmX3-controler -%s \\n"
+"""
+
+#: 已代入启动参数的 x86_64 开机启动脚本正文。
+X86_INIT_SCRIPT = X86_INIT_SCRIPT_TEMPLATE % X86_INIT_PARAMS
+
 
 class FirmwareInstaller:
     """在控制器上安装固件包；不负责重启或复检。"""
@@ -227,6 +270,9 @@ class FirmwareInstaller:
                     f"{result.stderr.strip()[:400]}",
                     stage="run_install",
                 )
+            if context.device.architecture is Architecture.X86_64:
+                device_log.info("rewriting the x86_64 controller boot script")
+                steps.append(self._rewrite_x86_init_script(device, context))
             device_log.info(
                 "firmware files installed; the version is confirmed after the controller reboot"
             )
@@ -305,6 +351,53 @@ class FirmwareInstaller:
         )
         return device.execute_command(command, timeout_s=context.command_timeout_s)
 
+    def _rewrite_x86_init_script(
+        self,
+        device: DeviceSession,
+        context: UpgradeContext,
+    ) -> InstallStep:
+        """在 x86_64 控制器上写入开机启动脚本 ``/etc/local.d/gentoo_init.start``。
+
+        脚本经 SFTP 上传到临时路径，再以 root 移动到目标位置并设置属主与
+        权限；任一步失败都抛 ``RemoteCommandError``，安装报告记为失败。
+        """
+        with tempfile.TemporaryDirectory(prefix="xarm-fw-init-") as tmp_dir:
+            local_script = Path(tmp_dir) / "gentoo_init.start"
+            local_script.write_text(X86_INIT_SCRIPT, encoding="utf-8", newline="\n")
+            device.upload_file(
+                local_script,
+                REMOTE_X86_INIT_TMP,
+                timeout_s=context.transfer_timeout_s,
+            )
+        commands = (
+            f"mv {REMOTE_X86_INIT_TMP} {REMOTE_X86_INIT_SCRIPT}",
+            f"chown root:root {REMOTE_X86_INIT_SCRIPT}",
+            f"chmod 0744 {REMOTE_X86_INIT_SCRIPT}",
+        )
+        try:
+            for command in commands:
+                result = device.execute_command(
+                    command,
+                    timeout_s=context.command_timeout_s,
+                    sudo=True,
+                )
+                if not result.succeeded:
+                    preview = (result.stderr or result.stdout).strip()[:400] or "<no output>"
+                    raise RemoteCommandError(
+                        "x86 boot script rewrite failed at "
+                        f"{command.split()[0]}: {preview}",
+                        stage="rewrite_init_script",
+                    )
+        except RemoteCommandError:
+            # 失败时尽力清理临时脚本；清理失败不能掩盖原始失败原因。
+            with contextlib.suppress(UpgradeError):
+                device.execute_command(
+                    f"rm -f {REMOTE_X86_INIT_TMP}",
+                    timeout_s=context.command_timeout_s,
+                )
+            raise
+        return InstallStep(name="rewrite_init_script", message=REMOTE_X86_INIT_SCRIPT)
+
     def _read_remote_log(self, device: DeviceSession, context: UpgradeContext) -> str:
         """读取安装脚本写入的远端日志尾部。
 
@@ -369,5 +462,10 @@ __all__ = [
     "REMOTE_PACKAGE_NAME",
     "REMOTE_SCRIPT_PATH",
     "REMOTE_WORK_DIR",
+    "REMOTE_X86_INIT_SCRIPT",
+    "REMOTE_X86_INIT_TMP",
+    "X86_INIT_PARAMS",
+    "X86_INIT_SCRIPT",
+    "X86_INIT_SCRIPT_TEMPLATE",
     "FirmwareInstaller",
 ]

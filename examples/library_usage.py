@@ -3,7 +3,7 @@
 安装到宿主项目（推荐带 ``device`` 额外依赖）：
 
 ```bash
-python -m pip install "/path/to/xarm-upgrader[device]"
+python -m pip install "xarm-upgrader[device] @ git+https://github.com/garmin954/xarm_upgrader.git@main"
 ```
 
 如果宿主用 ``pyproject.toml`` 管理依赖：
@@ -11,7 +11,7 @@ python -m pip install "/path/to/xarm-upgrader[device]"
 ```toml
 [project]
 dependencies = [
-    "xarm-upgrader @ file:///path/to/xarm-upgrader",
+    "xarm-upgrader @ git+https://github.com/garmin954/xarm_upgrader.git@main",
 ]
 ```
 

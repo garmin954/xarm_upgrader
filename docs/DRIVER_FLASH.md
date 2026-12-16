@@ -64,8 +64,15 @@
 - 板号：1-8 关节/FT、9 末端、10 安全、11 电源、12 基板。
 - 串口节点（ARM）：9 → `/dev/ttyAMA2`；10 → `/dev/ttyAMA3`；
   11 → `/dev/ttyAMA4`；其余（含 1-8、12）→ `/dev/ttyAMA1`。
-  构造时传入的 `/dev/ttyAMA4` 在单板路径中未使用。当前仅支持 ARM
-  （DG1000 / aarch64），x86 不在范围内。
+  构造时传入的 `/dev/ttyAMA4` 在单板路径中未使用。
+- `x86_64` DG1000 使用 `tools/x86_tool.tar.gz`，上传为
+  `/home/uf/tmp-joint-flash-tool`，解压到 `/home/uf/joint_1300_flash_tool/`；
+  串口节点由 x86 工具内部选择：`/dev/ttyXR0`（关节等）、`/dev/ttyXR1`
+  （9 号板）、`/dev/ttyXR2`（10 号板）、`/dev/ttyXR3`（11 号板），驱动为
+  `drivers/xr17v35x_official.ko`。命令按旧生产工具为
+  `python3 /home/uf/joint_1300_flash_tool/flash.py {axis} {s_id} 0 600 1`
+  （外层不加 `sudo`，工具内部自行调用 `sudo`）；9 号板不要求传入
+  `io_version`。
 - 驱动切换命令：`uname -r` → 检查
   `/lib/modules/<ver>/kernel/drivers/tty/serial/amba-pl011_official.ko`；
   kill `xArmX3-controler` 与 `UserProgramServer`；`rmmod amba-pl011`；
@@ -246,10 +253,14 @@ Ymodem-1K、CRC-CCITT-0 高字节先发、`retry=20`、EOT/空头包收尾序列
   由控制器端 `flash.py` 在烧写流程内联完成驱动切换。
 - 不设置“单独加载 `.ko` 并恢复”的维护窗口验证门禁；相关平台恢复流程
   仍作为已知风险保留，不阻塞当前版本。
-- 执行契约：上传 `arm_tool.tar.gz` → 解压到
+- 执行契约（aarch64）：上传 `arm_tool.tar.gz` → 解压到
   `/home/uf/joint_lite6_flash_tool` → 上传 BIN →
   `sudo python3 flash.py {axis} {s_id} {0} {600} {io_version}` →
   解析 `ALL_SUCCEED_FLAG:T`。
+- 执行契约（x86_64）：上传 `x86_tool.tar.gz` → 解压到
+  `/home/uf/joint_1300_flash_tool` → 上传 BIN →
+  `python3 flash.py {axis} {s_id} {0} {600} 1` → 解析
+  `ALL_SUCCEED_FLAG:T`。
 - 失败处理：停止当前设备，不恢复驱动/服务、不自动重启、不重试；标记
   `FAILED`（无法确认 MCU 状态时标记“需人工检查”），继续下一台 IP。
 - 成功处理：所有启用模块完成后整机重启一次，重连后复检版本。

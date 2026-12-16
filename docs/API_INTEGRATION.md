@@ -19,7 +19,7 @@ CLI 用法见 [README](../README.md)；配置项与升级包规范见 [CONFIGURA
 在宿主项目中安装工具并启用真实设备所需的额外依赖：
 
 ```bash
-python -m pip install "/path/to/xarm-upgrader[device]"
+python -m pip install "xarm-upgrader[device] @ git+https://github.com/garmin954/xarm_upgrader.git@main"
 ```
 
 本地开发可使用可编辑安装：
@@ -33,7 +33,7 @@ python -m pip install -e ".[device]"
 ```toml
 [project]
 dependencies = [
-    "xarm-upgrader @ file:///path/to/xarm-upgrader",
+    "xarm-upgrader @ git+https://github.com/garmin954/xarm_upgrader.git@main",
 ]
 ```
 

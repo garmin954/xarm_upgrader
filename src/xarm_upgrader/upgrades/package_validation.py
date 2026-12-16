@@ -19,6 +19,7 @@ from xarm_upgrader.domain.exceptions import PackageResolutionError, ResourceVali
 from xarm_upgrader.domain.models.device import DeviceInfo, DeviceVersions
 from xarm_upgrader.domain.models.packages import Package, PackageInspection
 from xarm_upgrader.domain.models.version import Version
+from xarm_upgrader.upgrades.drivers.flash_tool import FLASH_TOOL_ARCHIVES
 from xarm_upgrader.upgrades.drivers.package_rules import (
     DRIVER_ITEM_TYPES,
     current_versions_for,
@@ -39,8 +40,6 @@ from xarm_upgrader.upgrades.package_rules import (
     validate_readable_package,
 )
 from xarm_upgrader.upgrades.studio.package import read_package_info
-
-_ARM_TOOL_ARCHIVE = "arm_tool.tar.gz"
 
 
 @dataclass(frozen=True, slots=True)
@@ -120,9 +119,13 @@ class PackageValidator:
 
         if set(enabled_items) & DRIVER_ITEM_TYPES:
             _ensure_directory(flash_tool_dir, "flash tool directory")
-            tool_archive = flash_tool_dir / _ARM_TOOL_ARCHIVE
-            _ensure_readable_file(tool_archive, "ARM flash tool archive")
-            checked.extend((flash_tool_dir, tool_archive))
+            checked.append(flash_tool_dir)
+            # 连接设备前还不知道架构；两种架构的归档都必须在本机就绪，
+            # 避免设备识别完成后才发现对应工具缺失。
+            for archive_name in FLASH_TOOL_ARCHIVES:
+                tool_archive = flash_tool_dir / archive_name
+                _ensure_readable_file(tool_archive, f"flash tool archive {archive_name}")
+                checked.append(tool_archive)
 
         return LocalResourceReport(
             checked=tuple(checked),

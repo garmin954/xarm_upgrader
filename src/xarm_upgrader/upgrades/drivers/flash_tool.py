@@ -1,6 +1,10 @@
 """控制器端烧写工具 ``flash.py`` 的调用封装。
 
-上传并解压 ``arm_tool.tar.gz``，按板号上传 BIN，逐板执行 ``flash.py``。
+按控制器架构选择工具归档：
+- aarch64：``arm_tool.tar.gz`` / ``joint_lite6_flash_tool``；
+- x86_64：``x86_tool.tar.gz`` / ``joint_1300_flash_tool``。
+
+上传并解压归档，按板号上传 BIN，逐板执行 ``flash.py``。
 成功判据为输出含 ``ALL_SUCCEED_FLAG:T`` 且退出码为 0；失败不重试、不恢复
 ``amba-pl011``、不重启，版本在整机重启后复检。归档内的
 ``amba-pl011_official.ko`` 不部署（内核不匹配）。
@@ -15,9 +19,11 @@ from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 
+from xarm_upgrader.domain.enums.device import Architecture
 from xarm_upgrader.domain.enums.errors import ErrorCode
 from xarm_upgrader.domain.enums.modules import UpgradeItemType
 from xarm_upgrader.domain.exceptions import (
+    ArchitectureMismatchError,
     RemoteCommandError,
     ResourceValidationError,
     TransferError,
@@ -37,14 +43,62 @@ from xarm_upgrader.upgrades.drivers.board import BOARD_SPECS
 
 REMOTE_HOME = "/home/uf"
 REMOTE_ARCHIVE_NAME = "tmp-joint-flash-tool"
-REMOTE_TOOL_DIR = "/home/uf/joint_lite6_flash_tool"
-REMOTE_FLASH_SCRIPT = f"{REMOTE_TOOL_DIR}/flash.py"
 
-#: 归档内必须存在的成员；用于在本地发现"传错包"，而不是等远端解压后失败。
-REQUIRED_ARCHIVE_MEMBERS = (
-    "joint_lite6_flash_tool/flash.py",
-    "joint_lite6_flash_tool/joint_flash/joint_update2.py",
-    "joint_lite6_flash_tool/joint_flash/ymodem.py",
+
+@dataclass(frozen=True, slots=True)
+class FlashToolProfile:
+    """一种控制器架构对应的烧写工具布局与命令契约。"""
+
+    architecture: Architecture
+    archive_name: str
+    required_members: tuple[str, ...]
+    remote_tool_dir: str
+    remote_flash_script: str
+    #: 是否以 root 执行 ``flash.py``；x86 工具内部自行调用 sudo，外层按旧工具不加 sudo。
+    run_with_sudo: bool
+    #: 9 号末端板是否需要当前端板版本来判定 Boot ID。
+    board9_requires_io_version: bool
+    #: x86 工具命令行固定追加的第 5 个参数（旧生产工具传 1）。
+    fixed_extra_arg: str | None = None
+
+
+_PROFILES: dict[Architecture, FlashToolProfile] = {
+    Architecture.AARCH64: FlashToolProfile(
+        architecture=Architecture.AARCH64,
+        archive_name="arm_tool.tar.gz",
+        required_members=(
+            "joint_lite6_flash_tool/flash.py",
+            "joint_lite6_flash_tool/joint_flash/joint_update2.py",
+            "joint_lite6_flash_tool/joint_flash/ymodem.py",
+        ),
+        remote_tool_dir="/home/uf/joint_lite6_flash_tool",
+        remote_flash_script="/home/uf/joint_lite6_flash_tool/flash.py",
+        run_with_sudo=True,
+        board9_requires_io_version=True,
+    ),
+    Architecture.X86_64: FlashToolProfile(
+        architecture=Architecture.X86_64,
+        archive_name="x86_tool.tar.gz",
+        required_members=(
+            "joint_1300_flash_tool/flash.py",
+            "joint_1300_flash_tool/joint_flash/joint_update2.py",
+            "joint_1300_flash_tool/joint_flash/ymodem.py",
+        ),
+        remote_tool_dir="/home/uf/joint_1300_flash_tool",
+        remote_flash_script="/home/uf/joint_1300_flash_tool/flash.py",
+        run_with_sudo=False,
+        board9_requires_io_version=False,
+        fixed_extra_arg="1",
+    ),
+}
+
+#: 兼容导出：ARM 路径的常量；新代码应按架构取 profile。
+REMOTE_TOOL_DIR = _PROFILES[Architecture.AARCH64].remote_tool_dir
+REMOTE_FLASH_SCRIPT = _PROFILES[Architecture.AARCH64].remote_flash_script
+REQUIRED_ARCHIVE_MEMBERS = _PROFILES[Architecture.AARCH64].required_members
+#: 本地资源校验需要确认存在的工具归档。
+FLASH_TOOL_ARCHIVES: tuple[str, ...] = tuple(
+    profile.archive_name for profile in _PROFILES.values()
 )
 
 #: ``flash.py`` 成功标记。
@@ -53,6 +107,17 @@ SINGLE_SUCCEED_MARKER = "SINGLE_SUCCEED_FLAG:"
 #: ``flash.py`` 固定的第 3/4 参数：实际未使用，但命令行契约固定。
 FLASH_ARG_SOFT_RESET = 0
 FLASH_ARG_HARD_REBOOT_TIMES = 600
+
+
+def profile_for_architecture(architecture: Architecture) -> FlashToolProfile:
+    """返回架构对应的烧写工具 profile；未知架构显式拒绝。"""
+    profile = _PROFILES.get(architecture)
+    if profile is None:
+        raise ArchitectureMismatchError(
+            f"no flash tool profile for architecture {architecture.value}",
+            stage="flash_tool",
+        )
+    return profile
 
 
 class FlagState(str, Enum):
@@ -196,6 +261,16 @@ class ControllerFlashTool:
                 ),
             )
 
+        try:
+            profile = profile_for_architecture(context.device.architecture)
+        except ArchitectureMismatchError as exc:
+            return FlashSession(
+                boards=(),
+                failure_step="check_architecture",
+                error_code=exc.code,
+                reason=str(exc),
+            )
+
         if _needs_motor_gate(boards):
             # 断使能只是关节（Servo，板号 1-7）烧写的前置条件；末端/安全/
             # 电源板不需要断开电机，不读取也不阻断。
@@ -211,7 +286,7 @@ class ControllerFlashTool:
                 ).debug("motor enable gate refused flashing: %s", disabled.reason)
                 return disabled
 
-        io_text = self._resolve_io_version(boards, io_version)
+        io_text = self._resolve_io_version(boards, io_version, profile)
         if isinstance(io_text, _InvalidIoVersion):
             return FlashSession(
                 boards=(),
@@ -228,8 +303,8 @@ class ControllerFlashTool:
         prepare_log = self._reporter.for_device(ip, boards[0].item.value)
         try:
             prepare_log.info("preparing the flash tool archive")
-            steps.append(self._upload_tool(device, context))
-            steps.append(self._extract_tool(device, context))
+            steps.append(self._upload_tool(device, context, profile))
+            steps.append(self._extract_tool(device, context, profile))
             prepare_log.info("flash tool ready")
             # 同一远端名只上传一次：7 个关节共用 uf_servo_app.bin，
             # 逐板上传会把同一个文件重复传输 7 次（最大 122 KB × 7）。
@@ -242,7 +317,7 @@ class ControllerFlashTool:
                     board.board_id,
                     board.remote_bin_name,
                 )
-                steps.append(self._upload_bin(device, context, board))
+                steps.append(self._upload_bin(device, context, board, profile))
                 uploaded.add(board.remote_bin_name)
         except (TransferError, ResourceValidationError, RemoteCommandError) as exc:
             # 模块失败用 WARNING；唯一的设备级 ERROR 由批次层输出。
@@ -260,7 +335,7 @@ class ControllerFlashTool:
             board_log = self._reporter.for_device(ip, board.item.value)
             board_log.info("flashing board %d", board.board_id)
             board_started = time.monotonic()
-            result = self._flash_one(device, context, board, io_text)
+            result = self._flash_one(device, context, board, io_text, profile)
             elapsed = time.monotonic() - board_started
             results.append(result)
             if result.succeeded:
@@ -333,22 +408,32 @@ class ControllerFlashTool:
             )
         return None
 
-    def _upload_tool(self, device: DeviceSession, context: UpgradeContext) -> InstallStep:
+    def _upload_tool(
+        self,
+        device: DeviceSession,
+        context: UpgradeContext,
+        profile: FlashToolProfile,
+    ) -> InstallStep:
         """上传并本地校验烧写工具归档。"""
-        archive = Path(context.flash_tool_dir) / "arm_tool.tar.gz"
-        _validate_archive(archive)
+        archive = Path(context.flash_tool_dir) / profile.archive_name
+        _validate_archive(archive, profile.required_members)
         remote = f"{REMOTE_HOME}/{REMOTE_ARCHIVE_NAME}"
         device.upload_file(archive, remote, timeout_s=context.transfer_timeout_s)
         return InstallStep(name="upload_flash_tool", message=archive.name)
 
-    def _extract_tool(self, device: DeviceSession, context: UpgradeContext) -> InstallStep:
+    def _extract_tool(
+        self,
+        device: DeviceSession,
+        context: UpgradeContext,
+        profile: FlashToolProfile,
+    ) -> InstallStep:
         """删除旧目录并解压到 ``/home/uf``。
 
         显式加 ``-C /home/uf``，不依赖 SSH 会话的默认工作目录。
         """
         _require_ok(
             device,
-            f"rm -rf {REMOTE_TOOL_DIR}",
+            f"rm -rf {profile.remote_tool_dir}",
             context,
             step="extract_flash_tool",
             stage="extract_flash_tool",
@@ -370,18 +455,19 @@ class ControllerFlashTool:
         )
         _require_ok(
             device,
-            f"test -f {REMOTE_FLASH_SCRIPT}",
+            f"test -f {profile.remote_flash_script}",
             context,
             step="extract_flash_tool",
             stage="extract_flash_tool",
         )
-        return InstallStep(name="extract_flash_tool", message=REMOTE_TOOL_DIR)
+        return InstallStep(name="extract_flash_tool", message=profile.remote_tool_dir)
 
     def _upload_bin(
         self,
         device: DeviceSession,
         context: UpgradeContext,
         board: BoardRequest,
+        profile: FlashToolProfile,
     ) -> InstallStep:
         path = Path(board.package.path)
         if not path.is_file():
@@ -391,7 +477,7 @@ class ControllerFlashTool:
             )
         device.upload_file(
             path,
-            f"{REMOTE_TOOL_DIR}/{board.remote_bin_name}",
+            f"{profile.remote_tool_dir}/{board.remote_bin_name}",
             timeout_s=context.transfer_timeout_s,
         )
         return InstallStep(name=f"upload_bin_{board.board_id}", message=board.remote_bin_name)
@@ -402,13 +488,14 @@ class ControllerFlashTool:
         context: UpgradeContext,
         board: BoardRequest,
         io_text: str | None,
+        profile: FlashToolProfile,
     ) -> BoardFlashResult:
         """执行一次 ``flash.py``；不做任何重试。"""
-        command = self._build_command(context, board, io_text)
+        command = self._build_command(context, board, io_text, profile)
         result = device.execute_command(
             command,
             timeout_s=context.command_timeout_s,
-            sudo=True,
+            sudo=profile.run_with_sudo,
         )
         verdict = evaluate_flash_output(result)
         tail = _tail(result)
@@ -439,32 +526,41 @@ class ControllerFlashTool:
         context: UpgradeContext,
         board: BoardRequest,
         io_text: str | None,
+        profile: FlashToolProfile,
     ) -> str:
         """拼出 ``flash.py`` 命令行。
 
-        ``io_version`` 是第 5 个可选参数，``flash.py`` 只在板号 9 时读取它。
-        没有可靠值时**省略**该参数，而不是塞一个默认值去猜 Boot ID。
+        ARM 的 ``io_version`` 是第 5 个可选参数，``flash.py`` 只在板号 9 时
+        读取它；没有可靠值时**省略**该参数。x86 工具按旧生产工具固定追加
+        第 5 个参数，不读取 ``io_version``。
         """
         parts = [
             "python3",
-            REMOTE_FLASH_SCRIPT,
+            profile.remote_flash_script,
             str(context.device.axis_count),
             str(board.board_id),
             str(FLASH_ARG_SOFT_RESET),
             str(FLASH_ARG_HARD_REBOOT_TIMES),
         ]
-        if io_text is not None:
+        if profile.fixed_extra_arg is not None:
+            parts.append(profile.fixed_extra_arg)
+        elif io_text is not None:
             parts.append(io_text)
         return " ".join(parts)
 
     @staticmethod
     def _resolve_io_version(
-        boards: list[BoardRequest], io_version: object
+        boards: list[BoardRequest],
+        io_version: object,
+        profile: FlashToolProfile,
     ) -> str | _InvalidIoVersion | None:
         """决定是否向 ``flash.py`` 传 ``io_version``。
 
-        只有包含 9 号板时才需要它；此时必须可解析（``'*.*.*'`` 不可解析）。
+        ARM 路径只有包含 9 号板时才需要它，且必须可解析（``'*.*.*'`` 不可
+        解析）；x86 工具不使用该参数，始终返回 ``None``。
         """
+        if not profile.board9_requires_io_version:
+            return None
         needs_io = any(BOARD_SPECS[board.board_id].needs_io_version for board in boards)
         normalized = getattr(io_version, "normalized", None)
         if not needs_io:
@@ -599,7 +695,10 @@ def _duplicate_board_ids(boards: list[BoardRequest]) -> list[int]:
     return duplicates
 
 
-def _validate_archive(archive: Path) -> None:
+def _validate_archive(
+    archive: Path,
+    required_members: tuple[str, ...] = REQUIRED_ARCHIVE_MEMBERS,
+) -> None:
     """确认归档存在且包含必需的烧写脚本。"""
     if archive.is_symlink() or not archive.is_file():
         raise ResourceValidationError(
@@ -615,7 +714,7 @@ def _validate_archive(archive: Path) -> None:
             stage="flash_tool",
             cause=exc,
         ) from exc
-    missing = [name for name in REQUIRED_ARCHIVE_MEMBERS if name not in names]
+    missing = [name for name in required_members if name not in names]
     if missing:
         raise ResourceValidationError(
             f"flash tool archive {archive} is missing {missing}; "
@@ -646,6 +745,8 @@ def _require_ok(
 
 __all__ = [
     "ALL_SUCCEED_MARKER",
+    "FLASH_TOOL_ARCHIVES",
+    "REMOTE_FLASH_SCRIPT",
     "REMOTE_TOOL_DIR",
     "REQUIRED_ARCHIVE_MEMBERS",
     "SINGLE_SUCCEED_MARKER",
@@ -655,7 +756,9 @@ __all__ = [
     "FlagState",
     "FlashOutputVerdict",
     "FlashSession",
+    "FlashToolProfile",
     "evaluate_flash_output",
     "parse_all_succeed_flag",
     "parse_single_succeed_flags",
+    "profile_for_architecture",
 ]

@@ -21,6 +21,9 @@ from xarm_upgrader.upgrades.firmware.installer import (
     REMOTE_PACKAGE_NAME,
     REMOTE_SCRIPT_PATH,
     REMOTE_WORK_DIR,
+    REMOTE_X86_INIT_SCRIPT,
+    REMOTE_X86_INIT_TMP,
+    X86_INIT_SCRIPT,
     FirmwareInstaller,
 )
 
@@ -32,6 +35,7 @@ class FakeDevice:
         self.uploads: list[tuple[Path, str]] = []
         self.uploaded_payloads: list[bytes] = []
         self.commands: list[str] = []
+        self.command_sudo: list[bool] = []
         self.fail_upload = False
         self.fail_command_contains: str | None = None
         self.fail_chmod = False
@@ -48,8 +52,9 @@ class FakeDevice:
     def execute_command(
         self, command: str, *, timeout_s: float, sudo: bool = False
     ) -> RemoteCommandResult:
-        del timeout_s, sudo
+        del timeout_s
         self.commands.append(command)
+        self.command_sudo.append(sudo)
         if command.startswith("tail "):
             return RemoteCommandResult(exit_status=0, stdout=self.remote_log)
         if self.fail_chmod and command.startswith("chmod"):
@@ -101,10 +106,18 @@ def _context(tmp_path: Path, **overrides: object) -> UpgradeContext:
     return UpgradeContext(**values)  # type: ignore[arg-type]
 
 
-def _package(tmp_path: Path) -> Package:
-    path = tmp_path / "xarmcontroller-aarch64-2.8.2.tar.gz"
+def _package(tmp_path: Path, *, architecture: str = "aarch64") -> Package:
+    path = tmp_path / f"xarmcontroller-{architecture}-2.8.2.tar.gz"
     path.write_bytes(b"fake")
     return Package(item=UpgradeItemType.FIRMWARE, version=Version.parse("2.8.2"), path=path)
+
+
+def _x86_context(tmp_path: Path, **overrides: object) -> UpgradeContext:
+    return _context(
+        tmp_path,
+        device=_device_info(architecture=Architecture.X86_64),
+        **overrides,
+    )
 
 
 def test_install_uploads_package_script_and_runs(tmp_path: Path) -> None:
@@ -309,3 +322,66 @@ def test_install_dry_run_still_validates_identity(tmp_path: Path) -> None:
 
     assert report.failure_step == "validate_identity"
     assert device.uploads == []
+
+
+# ---------------------------------------------------------------------------
+# x86_64 开机启动脚本
+# ---------------------------------------------------------------------------
+
+
+def test_x86_install_rewrites_gentoo_init_script(tmp_path: Path) -> None:
+    device = FakeDevice()
+    report = FirmwareInstaller().install(
+        device,
+        _x86_context(tmp_path),
+        _package(tmp_path, architecture="x86_64"),
+    )
+
+    assert report.error_code is None
+    assert [step.name for step in report.steps] == [
+        "check_package",
+        "upload_package",
+        "upload_script",
+        "run_install",
+        "rewrite_init_script",
+    ]
+    assert REMOTE_X86_INIT_TMP in [remote for _, remote in device.uploads]
+    index = [remote for _, remote in device.uploads].index(REMOTE_X86_INIT_TMP)
+    payload = device.uploaded_payloads[index]
+    assert payload == X86_INIT_SCRIPT.encode()
+    assert b"\r\n" not in payload
+    assert rb"sudo ./xArmX3-controler -loutesc \n" in payload
+    assert f"mv {REMOTE_X86_INIT_TMP} {REMOTE_X86_INIT_SCRIPT}" in device.commands
+    assert f"chown root:root {REMOTE_X86_INIT_SCRIPT}" in device.commands
+    assert f"chmod 0744 {REMOTE_X86_INIT_SCRIPT}" in device.commands
+    for fragment in (
+        f"mv {REMOTE_X86_INIT_TMP}",
+        f"chown root:root {REMOTE_X86_INIT_SCRIPT}",
+        f"chmod 0744 {REMOTE_X86_INIT_SCRIPT}",
+    ):
+        command = next(c for c in device.commands if c.startswith(fragment))
+        assert device.command_sudo[device.commands.index(command)] is True
+
+
+def test_aarch64_install_does_not_rewrite_boot_script(tmp_path: Path) -> None:
+    device = FakeDevice()
+    report = FirmwareInstaller().install(device, _context(tmp_path), _package(tmp_path))
+
+    assert "rewrite_init_script" not in [step.name for step in report.steps]
+    assert REMOTE_X86_INIT_TMP not in [remote for _, remote in device.uploads]
+    assert not any("/etc/local.d/" in command for command in device.commands)
+
+
+def test_x86_rewrite_failure_fails_install_and_cleans_temp(tmp_path: Path) -> None:
+    device = FakeDevice()
+    device.fail_command_contains = f"mv {REMOTE_X86_INIT_TMP}"
+
+    report = FirmwareInstaller().install(
+        device,
+        _x86_context(tmp_path),
+        _package(tmp_path, architecture="x86_64"),
+    )
+
+    assert report.error_code is ErrorCode.REMOTE_COMMAND_FAILED
+    assert report.failure_step == "rewrite_init_script"
+    assert f"rm -f {REMOTE_X86_INIT_TMP}" in device.commands

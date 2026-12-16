@@ -55,7 +55,7 @@ class DeviceSnapshotReader:
     def read(self, session: PreflightSession, config: AppConfig) -> DeviceSnapshot:
         """连接设备，按固定顺序读取身份与六类版本。
 
-        顺序：连接 → 读架构（只接受 aarch64）→ 读身份并核对架构一致 →
+        顺序：连接 → 读架构（接受 aarch64 / x86_64）→ 读身份并核对架构一致 →
         校验机型组合（XF1305/XI1305/XS1305 + DG1000 放行）→ 读六类版本。
         任一步失败立即抛出，不继续。设备锁不在这里获取，锁只保护写阶段。
         """

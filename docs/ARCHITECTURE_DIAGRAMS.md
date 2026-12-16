@@ -26,8 +26,8 @@ flowchart TB
 
     CFG["upgrade_config.ini<br/>ips.txt"]
     PKG["packages/<br/>固件 / Studio / 驱动 BIN"]
-    TOOLS["tools/arm_tool.tar.gz"]
-    CTRL["DG1000 控制器<br/>aarch64 Linux"]
+    TOOLS["tools/arm_tool.tar.gz<br/>tools/x86_tool.tar.gz"]
+    CTRL["DG1000 控制器<br/>aarch64 / x86_64 Linux"]
     STUDIO["控制器上的 Studio<br/>WebSocket 18333"]
     FLASH["控制器上的 flash.py<br/>YMODEM 烧写"]
     ARM["xArm 机械臂<br/>XF / XI / XS"]
@@ -324,7 +324,7 @@ flowchart TD
 
     TOOL --> GATE{"包含 Servo?<br/>全部关节断使能?"}
     GATE -->|否 / 读不到| FAIL1["FAILED<br/>上传前阻断"]
-    GATE -->|是| PREP["上传 arm_tool.tar.gz<br/>解压 flash.py<br/>按远端名上传 BIN（同名只传一次）"]
+    GATE -->|是| PREP["按架构上传 arm_tool/x86_tool.tar.gz<br/>解压 flash.py<br/>按远端名上传 BIN（同名只传一次）"]
 
     PREP --> LOOP["逐板执行 flash.py<br/>axis board_id 0 600 [io_version]"]
     LOOP --> VERDICT{"退出码 0<br/>ALL_SUCCEED_FLAG:T<br/>无 SINGLE_SUCCEED_FLAG:F?"}

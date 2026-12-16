@@ -7,12 +7,14 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import tempfile
 import time
 from datetime import datetime, timezone
 from pathlib import Path
 
+from xarm_upgrader.domain.enums.device import Architecture
 from xarm_upgrader.domain.enums.errors import ErrorCode
 from xarm_upgrader.domain.enums.modules import UpgradeItemType
 from xarm_upgrader.domain.exceptions import (
@@ -44,6 +46,25 @@ from xarm_upgrader.upgrades.studio.layout import (
 )
 from xarm_upgrader.upgrades.studio.package import StudioPackageInfo, read_package_info
 from xarm_upgrader.upgrades.studio.script import INSTALL_SCRIPT
+
+#: x86_64 控制器 Studio 守护启动脚本与临时上传路径（参考旧生产工具）。
+REMOTE_X86_DAEMON_SCRIPT = "/etc/local.d/xarmdaemon.start"
+REMOTE_X86_DAEMON_TMP = "/home/uf/xarmdaemon.start.tmp"
+X86_DAEMON_START_SCRIPT = """#!/bin/sh
+
+run_path="/home/uf/.UFACTORY/xarm/software/studio"
+file_run="/home/uf/.UFACTORY/xarm/software/studio/xarmdaemon"
+file="/home/uf/.UFACTORY/xarm/software/xarmdaemon/xarmdaemon"
+if [ -f "$file" ]; then
+    sudo -u uf mkdir -p $run_path
+    sudo chmod u+x $file
+    sudo -u uf cp $file $file_run
+fi
+if [ -f "$file_run" ]; then
+    sudo chmod u+x $file_run
+    sudo -u uf $file_run &
+fi
+"""
 
 
 class StudioInstaller:
@@ -182,6 +203,9 @@ class StudioInstaller:
                 device, context, package_info.version, previous_config
             )
             steps.append(config_step)
+            if context.device.architecture is Architecture.X86_64:
+                studio_log.info("rewriting the x86_64 daemon boot script")
+                steps.append(self._rewrite_x86_daemon_script(device, context))
         except (RemoteCommandError, TransferError, ResourceValidationError) as exc:
             if install_attempted and not output_tail:
                 output_tail = collect_output_tail(self._read_remote_log(device, context))
@@ -512,6 +536,52 @@ class StudioInstaller:
                 timeout_s=context.transfer_timeout_s,
             )
         return InstallStep(name="write_release_config", message=f"version={version}")
+
+    def _rewrite_x86_daemon_script(
+        self,
+        device: DeviceSession,
+        context: UpgradeContext,
+    ) -> InstallStep:
+        """在 x86_64 控制器上写入 ``/etc/local.d/xarmdaemon.start``。
+
+        经 SFTP 上传到临时路径，再以 root 移动到目标位置并设置属主与权限；
+        失败抛 ``RemoteCommandError``，由安装事务触发回滚并记为失败。
+        """
+        with tempfile.TemporaryDirectory(prefix="xarm-studio-init-") as tmp_dir:
+            local_script = Path(tmp_dir) / "xarmdaemon.start"
+            local_script.write_text(X86_DAEMON_START_SCRIPT, encoding="utf-8", newline="\n")
+            device.upload_file(
+                local_script,
+                REMOTE_X86_DAEMON_TMP,
+                timeout_s=context.transfer_timeout_s,
+            )
+        commands = (
+            f"mv {REMOTE_X86_DAEMON_TMP} {REMOTE_X86_DAEMON_SCRIPT}",
+            f"chown root:root {REMOTE_X86_DAEMON_SCRIPT}",
+            f"chmod 0744 {REMOTE_X86_DAEMON_SCRIPT}",
+        )
+        try:
+            for command in commands:
+                result = device.execute_command(
+                    command,
+                    timeout_s=context.command_timeout_s,
+                    sudo=True,
+                )
+                if not result.succeeded:
+                    raise RemoteCommandError(
+                        "x86 daemon boot script rewrite failed at "
+                        f"{command.split()[0]}: {_preview(result)}",
+                        stage="rewrite_init_script",
+                    )
+        except RemoteCommandError:
+            # 失败时尽力清理临时脚本；清理失败不能掩盖原始失败原因。
+            with contextlib.suppress(UpgradeError):
+                device.execute_command(
+                    f"rm -f {REMOTE_X86_DAEMON_TMP}",
+                    timeout_s=context.command_timeout_s,
+                )
+            raise
+        return InstallStep(name="rewrite_init_script", message=REMOTE_X86_DAEMON_SCRIPT)
 
     def _rollback(self, device: DeviceSession, context: UpgradeContext) -> InstallStep:
         """回滚到 ``software-bak``，逐条执行并检查退出码。"""

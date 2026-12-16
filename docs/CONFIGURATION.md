@@ -143,7 +143,8 @@ packages/
     └── power/mini_controller/xArmPwrApp_V{version}_*.bin
 
 tools/
-└── arm_tool.tar.gz
+├── arm_tool.tar.gz   # aarch64 控制器
+└── x86_tool.tar.gz   # x86_64 控制器
 ```
 
 文件名模式用于候选筛选，不足以证明包内容正确。必须结合 manifest 或包内元数据检查机型、架构、模块和版本。
@@ -168,7 +169,7 @@ tools/
   "version": "5.0.19",
   "models": ["XS1305"],
   "controller_models": ["DG1000"],
-  "architectures": ["aarch64"],
+  "architectures": ["aarch64", "x86_64"],
   "filename": "ServoGD32F425App_V5.0.19_example.bin",
   "sha256": "..."
 }

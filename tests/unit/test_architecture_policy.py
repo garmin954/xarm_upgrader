@@ -5,8 +5,9 @@ from __future__ import annotations
 import pytest
 
 from xarm_upgrader.domain.enums.device import Architecture
-from xarm_upgrader.domain.exceptions import ArchitectureMismatchError, DeviceReadError
+from xarm_upgrader.domain.exceptions import DeviceReadError
 from xarm_upgrader.domain.policies.architecture import (
+    SUPPORTED_ARCHITECTURES,
     UNAME_TO_ARCHITECTURE,
     ensure_supported_architecture,
     parse_uname_machine,
@@ -45,12 +46,9 @@ def test_every_known_value_maps_to_a_supported_architecture() -> None:
         assert isinstance(architecture, Architecture)
 
 
-def test_ensure_supported_architecture_accepts_aarch64() -> None:
-    assert ensure_supported_architecture(Architecture.AARCH64) is Architecture.AARCH64
-
-
-def test_ensure_supported_architecture_rejects_x86() -> None:
-    """初版不实现 x86 路径；必须显式阻断而不是安静继续。"""
-    with pytest.raises(ArchitectureMismatchError) as caught:
-        ensure_supported_architecture(Architecture.X86_64)
-    assert "not implemented" in str(caught.value)
+@pytest.mark.parametrize("architecture", [Architecture.AARCH64, Architecture.X86_64])
+def test_ensure_supported_architecture_accepts_supported_architectures(
+    architecture: Architecture,
+) -> None:
+    assert ensure_supported_architecture(architecture) is architecture
+    assert architecture in SUPPORTED_ARCHITECTURES

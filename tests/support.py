@@ -39,6 +39,7 @@ pwr_mini = 5.6.11
 FIRMWARE_PACKAGE = "packages/firmware/xarmcontroller-aarch64-2.8.2.tar.gz"
 STUDIO_PACKAGE = "packages/studio/xarmstudio-aarch64-2.8.2.tar.gz"
 FLASH_TOOL = "tools/arm_tool.tar.gz"
+X86_FLASH_TOOL = "tools/x86_tool.tar.gz"
 
 #: 驱动板 BIN 与烧写工具归档只需要"存在且非空"，内容不被解析。
 PLAIN_FILES = (
@@ -47,6 +48,7 @@ PLAIN_FILES = (
     "packages/driver/safe/mini_controller/xArmSafeApp_V5.6.15_debug_20260506.bin",
     "packages/driver/power/mini_controller/xArmPwrApp_V5.6.11_debug_20250703.bin",
     FLASH_TOOL,
+    X86_FLASH_TOOL,
 )
 
 #: 兼容旧引用；列出全部夹具文件。

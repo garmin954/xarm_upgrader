@@ -347,7 +347,7 @@ flowchart LR
 
 ```mermaid
 flowchart TD
-    A["连接设备"] --> B["read_architecture<br/>仅接受 aarch64"]
+    A["连接设备"] --> B["read_architecture<br/>接受 aarch64 / x86_64"]
     B --> C{"common.preflight_co0<br/>显式开启?"}
     C -->|否| D["read_identity"]
     C -->|是| E["CO0 置高<br/>不使能、不运动"]

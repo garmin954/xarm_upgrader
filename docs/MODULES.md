@@ -34,7 +34,11 @@ class BaseUpgrader(ABC):
 - 上传为 `/home/uf/xArm/tmp-xArmController`，执行
   `install_firmware.sh <pkg> /home/uf/xArm <axis> <device_type>`。
 - `axis`/`device_type` 必须来自设备实时读取，不得回退到配置默认值。
-- 当前仅支持 ARM（DG1000 / aarch64）路径。
+- 支持 `aarch64` 与 `x86_64` 的 DG1000 控制器：
+  - 固件包按设备架构选择 `xarmcontroller-aarch64-*` 或 `xarmcontroller-x86_64-*`；
+  - `x86_64` 安装成功后额外写入 `/etc/local.d/gentoo_init.start`（启动参数
+    `loutesc`，属主 `root:root`，权限 `0744`）；脚本经 SFTP 上传到临时路径
+    再移动，写入失败则本次安装失败。
 - 版本最终确认在控制器重启后完成。
 
 ### Studio
@@ -55,7 +59,11 @@ class BaseUpgrader(ABC):
   `warning`。
 - 备份 `software-bak` 必须在重启复检通过后清理。安装前检测到上一轮遗留
   备份时只记 WARNING，不阻断，也不自动删除或改名。
-- 当前仅支持 ARM 路径。
+- 支持 `aarch64` 与 `x86_64` 的 DG1000 控制器；Studio 包按设备架构选择
+  `xarmstudio-aarch64-*` 或 `xarmstudio-x86_64-*`。
+- `x86_64` 安装成功后额外写入 `/etc/local.d/xarmdaemon.start`（属主
+  `root:root`，权限 `0744`）；脚本经 SFTP 上传到临时路径再移动，写入失败
+  触发 Studio 回滚并记失败。
 
 ### Servo
 

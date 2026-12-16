@@ -30,6 +30,9 @@ from xarm_upgrader.upgrades.studio.installer import (
     REMOTE_RELEASE_CONFIG,
     REMOTE_SCRIPT_PATH,
     REMOTE_SOFTWARE_DIR,
+    REMOTE_X86_DAEMON_SCRIPT,
+    REMOTE_X86_DAEMON_TMP,
+    X86_DAEMON_START_SCRIPT,
     StudioInstaller,
 )
 from xarm_upgrader.upgrades.studio.package import KEY_FILES
@@ -102,14 +105,17 @@ class FakeCancellation:
         del stage
 
 
-def _device_info() -> DeviceInfo:
+def _device_info(
+    *,
+    architecture: Architecture = Architecture.AARCH64,
+) -> DeviceInfo:
     return DeviceInfo(
         ip="192.168.1.76",
         arm_sn="XI130504F56A13",
         arm_model=ArmModel.XI1305,
         controller_sn="DG100022050L01",
         controller_model=ControllerModel.DG1000,
-        architecture=Architecture.AARCH64,
+        architecture=architecture,
         axis_count=6,
         device_type=6,
     )
@@ -144,7 +150,15 @@ def _inner_tar(sizes: dict[str, int]) -> bytes:
     return buffer.getvalue()
 
 
-def _package(tmp_path: Path, *, version: str = "2.8.2") -> Package:
+def _x86_context(tmp_path: Path, **overrides: object) -> UpgradeContext:
+    return _context(
+        tmp_path,
+        device=_device_info(architecture=Architecture.X86_64),
+        **overrides,
+    )
+
+
+def _package(tmp_path: Path, *, version: str = "2.8.2", arch: str = "aarch64") -> Package:
     buffer = io.BytesIO()
     with tarfile.open(fileobj=buffer, mode="w:gz") as outer:
         version_data = (version + "\n").encode()
@@ -155,7 +169,7 @@ def _package(tmp_path: Path, *, version: str = "2.8.2") -> Package:
         inner = tarfile.TarInfo("linux/xarm.tar.gz")
         inner.size = len(payload)
         outer.addfile(inner, io.BytesIO(payload))
-    path = tmp_path / f"xarmstudio-aarch64-{version}.tar.gz"
+    path = tmp_path / f"xarmstudio-{arch}-{version}.tar.gz"
     path.write_bytes(buffer.getvalue())
     return Package(item=UpgradeItemType.STUDIO, version=Version.parse(version), path=path)
 
@@ -538,3 +552,71 @@ def test_verify_parses_all_four_key_files(tmp_path: Path, relative: str) -> None
 
     verify = next(c for c, _ in device.commands if "wc -c" in c)
     assert relative in verify
+
+
+# ---------------------------------------------------------------------------
+# x86_64 守护启动脚本
+# ---------------------------------------------------------------------------
+
+
+def test_x86_install_rewrites_xarmdaemon_start_script(tmp_path: Path) -> None:
+    device = FakeDevice()
+    report = StudioInstaller().install(
+        device,
+        _x86_context(tmp_path),
+        _package(tmp_path, arch="x86_64"),
+    )
+
+    assert report.error_code is None
+    assert _step_names(report) == [
+        "inspect_package",
+        "check_backup",
+        "stop_studio",
+        "upload_package",
+        "backup_software",
+        "upload_script",
+        "run_install",
+        "verify_key_files",
+        "write_release_config",
+        "rewrite_init_script",
+    ]
+    assert REMOTE_X86_DAEMON_TMP in device.uploaded_bytes
+    assert device.uploaded_bytes[REMOTE_X86_DAEMON_TMP] == X86_DAEMON_START_SCRIPT.encode()
+    assert b"\r\n" not in device.uploaded_bytes[REMOTE_X86_DAEMON_TMP]
+    commands = {command: sudo for command, sudo in device.commands}
+    for expected in (
+        f"mv {REMOTE_X86_DAEMON_TMP} {REMOTE_X86_DAEMON_SCRIPT}",
+        f"chown root:root {REMOTE_X86_DAEMON_SCRIPT}",
+        f"chmod 0744 {REMOTE_X86_DAEMON_SCRIPT}",
+    ):
+        assert expected in commands
+        assert commands[expected] is True
+
+
+def test_aarch64_install_does_not_rewrite_daemon_script(tmp_path: Path) -> None:
+    device = FakeDevice()
+    report = StudioInstaller().install(device, _context(tmp_path), _package(tmp_path))
+
+    assert "rewrite_init_script" not in _step_names(report)
+    assert REMOTE_X86_DAEMON_TMP not in device.uploaded_bytes
+    assert not any("/etc/local.d/" in command for command, _ in device.commands)
+
+
+def test_x86_daemon_rewrite_failure_triggers_rollback(tmp_path: Path) -> None:
+    device = FakeDevice()
+    device.fail_on[f"mv {REMOTE_X86_DAEMON_TMP}"] = RemoteCommandResult(1, stderr="mv failed")
+
+    report = StudioInstaller().install(
+        device,
+        _x86_context(tmp_path),
+        _package(tmp_path, arch="x86_64"),
+    )
+
+    assert report.failure_step == "rewrite_init_script"
+    assert report.error_code is ErrorCode.REMOTE_COMMAND_FAILED
+    rollback = next(step for step in report.steps if step.name == "rollback")
+    assert rollback.succeeded is True
+    commands = [command for command, _ in device.commands]
+    assert f"rm -rf {REMOTE_SOFTWARE_DIR}" in commands
+    assert f"mv {REMOTE_BACKUP_DIR} {REMOTE_SOFTWARE_DIR}" in commands
+    assert f"rm -f {REMOTE_X86_DAEMON_TMP}" in commands

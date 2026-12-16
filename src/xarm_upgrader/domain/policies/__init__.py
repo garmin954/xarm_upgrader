@@ -1,6 +1,7 @@
 """领域策略。"""
 
 from xarm_upgrader.domain.policies.architecture import (
+    SUPPORTED_ARCHITECTURES,
     UNAME_TO_ARCHITECTURE,
     ensure_supported_architecture,
     parse_uname_machine,
@@ -24,6 +25,7 @@ from xarm_upgrader.domain.policies.version_policy import (
 
 __all__ = [
     "RECOGNIZED_ARM_MODELS",
+    "SUPPORTED_ARCHITECTURES",
     "SUPPORTED_UPGRADE_ARM_MODELS",
     "SUPPORTED_UPGRADE_CONTROLLER_MODEL",
     "UNAME_TO_ARCHITECTURE",

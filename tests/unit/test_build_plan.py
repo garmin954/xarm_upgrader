@@ -17,7 +17,11 @@ from pathlib import Path
 import pytest
 
 from tests.mocks.device_session import ReadOnlyDeviceSession
-from tests.support import BASE_CONFIG
+from tests.support import (
+    BASE_CONFIG,
+    write_firmware_package,
+    write_studio_package,
+)
 from xarm_upgrader.application.models import BatchRequest
 from xarm_upgrader.application.preflight_service import PreflightService
 from xarm_upgrader.config.loader import load_config
@@ -568,15 +572,33 @@ def test_missing_firmware_version_blocks(
         PreflightService().build_plan(_session(versions), _request(app_config))
 
 
-def test_x86_architecture_blocks_before_identity_read(
+def test_x86_architecture_is_accepted_and_selects_x86_packages(
     resource_tree: Path,
     app_config: AppConfig,
 ) -> None:
-    del resource_tree
-    session = _session(_outdated_versions(), architecture=Architecture.X86_64)
-    with pytest.raises(ArchitectureMismatchError):
-        PreflightService().build_plan(session, _request(app_config))
-    assert session.calls == ["connect", "read_architecture"]
+    """x86_64 控制器使用 x86_64 固件/Studio 包，而不是被架构门禁拒绝。"""
+    write_firmware_package(
+        resource_tree / "packages" / "firmware" / "xarmcontroller-x86_64-2.8.2.tar.gz",
+        architecture="x86_64",
+    )
+    write_studio_package(
+        resource_tree / "packages" / "studio" / "xarmstudio-x86_64-2.8.2.tar.gz",
+    )
+    identity = _device(architecture=Architecture.X86_64)
+    session = _session(
+        _outdated_versions(),
+        architecture=Architecture.X86_64,
+        identity=identity,
+    )
+
+    plan = PreflightService().build_plan(session, _request(app_config))
+
+    assert plan.device.architecture is Architecture.X86_64
+    firmware = _planned(plan, UpgradeItemType.FIRMWARE)
+    studio = _planned(plan, UpgradeItemType.STUDIO)
+    assert firmware.package is not None and "x86_64" in firmware.package.path.name
+    assert studio.package is not None and "x86_64" in studio.package.path.name
+    assert session.calls == ["connect", "read_architecture", "read_identity", "read_versions"]
 
 
 def test_identity_architecture_disagreement_blocks(

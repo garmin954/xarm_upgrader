@@ -13,7 +13,6 @@ import pytest
 from xarm_upgrader.domain.enums.device import Architecture, ArmModel, ControllerModel
 from xarm_upgrader.domain.enums.modules import UpgradeItemType
 from xarm_upgrader.domain.exceptions import (
-    ArchitectureMismatchError,
     ConfigurationError,
     DeviceIdentityError,
     PackageResolutionError,
@@ -169,18 +168,12 @@ def test_package_directory_layout(item: UpgradeItemType, expected: Path) -> None
     assert DRIVER_SUBDIRECTORY[item] == expected.name
 
 
-def test_device_side_accepts_dg1000_aarch64() -> None:
+@pytest.mark.parametrize("architecture", [Architecture.AARCH64, Architecture.X86_64])
+def test_device_side_accepts_dg1000_supported_architectures(
+    architecture: Architecture,
+) -> None:
     for item in DRIVER_ITEM_TYPES:
-        ensure_device_side(item, _device())
-
-
-def test_device_side_rejects_x86() -> None:
-    """初版只实现 ARM 路径，x86 在选包阶段就应阻断。"""
-    with pytest.raises(ArchitectureMismatchError):
-        ensure_device_side(
-            UpgradeItemType.SERVO,
-            _device(architecture=Architecture.X86_64),
-        )
+        ensure_device_side(item, _device(architecture=architecture))
 
 
 def test_device_side_rejects_sn_model_mismatch() -> None:

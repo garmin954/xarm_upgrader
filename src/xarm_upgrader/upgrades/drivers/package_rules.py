@@ -10,7 +10,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from pathlib import Path
 
-from xarm_upgrader.domain.enums.device import Architecture, ControllerModel
+from xarm_upgrader.domain.enums.device import ControllerModel
 from xarm_upgrader.domain.enums.modules import UpgradeItemType
 from xarm_upgrader.domain.exceptions import (
     ArchitectureMismatchError,
@@ -22,6 +22,7 @@ from xarm_upgrader.domain.exceptions import (
 from xarm_upgrader.domain.models.device import DeviceInfo, DeviceVersions
 from xarm_upgrader.domain.models.packages import Package
 from xarm_upgrader.domain.models.version import Version
+from xarm_upgrader.domain.policies.architecture import SUPPORTED_ARCHITECTURES
 from xarm_upgrader.domain.policies.identity import (
     arm_model_from_sn,
     ensure_recognized_arm_model,
@@ -120,13 +121,15 @@ def driver_package_directory(package_root: Path, item: UpgradeItemType) -> Path:
 def ensure_device_side(item: UpgradeItemType, device: DeviceInfo) -> None:
     """按板卡所属侧校验设备身份。
 
-    只支持 aarch64 的 DG1000 控制器。机械臂侧要求 SN 解析出的机型与设备
-    快照一致且在支持范围内；控制器侧要求控制器 SN 有效。
+    支持 aarch64 与 x86_64 的 DG1000 控制器。机械臂侧要求 SN 解析出的机型
+    与设备快照一致且在支持范围内；控制器侧要求控制器 SN 有效。
     """
     ensure_driver_item(item)
-    if device.architecture is not Architecture.AARCH64:
+    if device.architecture not in SUPPORTED_ARCHITECTURES:
+        supported = ", ".join(sorted(item.value for item in SUPPORTED_ARCHITECTURES))
         raise ArchitectureMismatchError(
-            f"driver flashing supports aarch64 controllers only, got {device.architecture.value}",
+            f"driver flashing does not support {device.architecture.value}; "
+            f"supported: {supported}",
             stage="drivers",
         )
     if device.controller_model is not ControllerModel.DG1000:

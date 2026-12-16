@@ -43,6 +43,7 @@ class FakeDevice:
     def __init__(self) -> None:
         self.uploads: list[tuple[Path, str]] = []
         self.commands: list[str] = []
+        self.command_sudo: list[bool] = []
         self.fail_upload = False
         #: 轴 1..N 的使能状态；默认全部断使能（满足烧写前置条件）。
         self.motor_enable_states: tuple[bool | int, ...] = (False,) * 6
@@ -66,8 +67,9 @@ class FakeDevice:
     def execute_command(
         self, command: str, *, timeout_s: float, sudo: bool = False
     ) -> RemoteCommandResult:
-        del timeout_s, sudo
+        del timeout_s
         self.commands.append(command)
+        self.command_sudo.append(sudo)
         for fragment, result in self.responses:
             if fragment in command:
                 return result
@@ -83,14 +85,18 @@ class FakeCancellation:
         del stage
 
 
-def _device_info(axis_count: int = 6) -> DeviceInfo:
+def _device_info(
+    axis_count: int = 6,
+    *,
+    architecture: Architecture = Architecture.AARCH64,
+) -> DeviceInfo:
     return DeviceInfo(
         ip="192.168.1.76",
         arm_sn="XI130504F56A13",
         arm_model=ArmModel.XI1305,
         controller_sn="DG100022050L01",
         controller_model=ControllerModel.DG1000,
-        architecture=Architecture.AARCH64,
+        architecture=architecture,
         axis_count=axis_count,
         device_type=6,
     )
@@ -112,14 +118,29 @@ def _context(tmp_path: Path, **overrides: object) -> UpgradeContext:
     return UpgradeContext(**values)  # type: ignore[arg-type]
 
 
-def _archive(tmp_path: Path, members: tuple[str, ...] | None = None) -> Path:
-    """构造最小的烧写工具归档；默认包含必需成员。"""
-    names = members or (
-        "joint_lite6_flash_tool/flash.py",
-        "joint_lite6_flash_tool/joint_flash/joint_update2.py",
-        "joint_lite6_flash_tool/joint_flash/ymodem.py",
-    )
-    path = tmp_path / "arm_tool.tar.gz"
+def _archive(
+    tmp_path: Path,
+    members: tuple[str, ...] | None = None,
+    *,
+    architecture: Architecture = Architecture.AARCH64,
+) -> Path:
+    """构造最小的烧写工具归档；默认包含对应架构的必需成员。"""
+    if architecture is Architecture.X86_64:
+        default_members = (
+            "joint_1300_flash_tool/flash.py",
+            "joint_1300_flash_tool/joint_flash/joint_update2.py",
+            "joint_1300_flash_tool/joint_flash/ymodem.py",
+        )
+        archive_name = "x86_tool.tar.gz"
+    else:
+        default_members = (
+            "joint_lite6_flash_tool/flash.py",
+            "joint_lite6_flash_tool/joint_flash/joint_update2.py",
+            "joint_lite6_flash_tool/joint_flash/ymodem.py",
+        )
+        archive_name = "arm_tool.tar.gz"
+    names = members or default_members
+    path = tmp_path / archive_name
     with tarfile.open(path, "w:gz") as archive:
         for name in names:
             data = b"# rehearsal\n"
@@ -142,6 +163,14 @@ def _board(board_id: int, tmp_path: Path) -> BoardRequest:
 def _tool(tmp_path: Path) -> ControllerFlashTool:
     _archive(tmp_path)
     return ControllerFlashTool()
+
+
+def _x86_context(tmp_path: Path, **overrides: object) -> UpgradeContext:
+    return _context(
+        tmp_path,
+        device=_device_info(architecture=Architecture.X86_64),
+        **overrides,
+    )
 
 
 def test_happy_path_flashes_each_board_once(tmp_path: Path) -> None:
@@ -674,3 +703,82 @@ def test_real_archive_passes_local_validation() -> None:
         pytest.skip("arm_tool.tar.gz is not present in this checkout")
 
     _validate_archive(archive)  # 不抛异常即通过
+
+
+# ---------------------------------------------------------------------------
+# x86_64 工具路径
+# ---------------------------------------------------------------------------
+
+
+def test_x86_command_uses_1300_tool_without_sudo(tmp_path: Path) -> None:
+    """x86_64 使用 x86_tool / joint_1300_flash_tool，命令按旧生产工具追加 1。"""
+    _archive(tmp_path, architecture=Architecture.X86_64)
+    device = FakeDevice()
+    tool = ControllerFlashTool()
+
+    session = tool.flash(device, _x86_context(tmp_path), [_board(1, tmp_path)])
+
+    assert session.succeeded is True
+    command = next(c for c in device.commands if c.startswith("python3 "))
+    assert command == "python3 /home/uf/joint_1300_flash_tool/flash.py 6 1 0 600 1"
+    index = device.commands.index(command)
+    assert device.command_sudo[index] is False
+    assert "/home/uf/tmp-joint-flash-tool" in [remote for _, remote in device.uploads]
+    assert any(
+        remote == "/home/uf/joint_1300_flash_tool/uf_servo_app.bin"
+        for _, remote in device.uploads
+    )
+    assert any(c == "rm -rf /home/uf/joint_1300_flash_tool" for c in device.commands)
+
+
+def test_x86_arm_archive_is_not_accepted_for_x86_controller(tmp_path: Path) -> None:
+    """架构决定归档名；x86 控制器不能用 arm_tool.tar.gz 顶替。"""
+    _archive(tmp_path)
+    device = FakeDevice()
+
+    session = ControllerFlashTool().flash(
+        device,
+        _x86_context(tmp_path),
+        [_board(1, tmp_path)],
+    )
+
+    assert session.succeeded is False
+    assert session.failure_step == "flash_tool"
+    assert device.uploads == []
+
+
+def test_x86_board_9_does_not_require_io_version(tmp_path: Path) -> None:
+    """x86 工具不使用 io_version；9 号板缺少该值时仍可下发命令。"""
+    _archive(tmp_path, architecture=Architecture.X86_64)
+    device = FakeDevice()
+    board9 = BoardRequest(board_id=9, package=_package(tmp_path))
+
+    session = ControllerFlashTool().flash(
+        device,
+        _x86_context(tmp_path),
+        [board9],
+        io_version=None,
+    )
+
+    assert session.succeeded is True
+    command = next(c for c in device.commands if c.startswith("python3 "))
+    assert command == "python3 /home/uf/joint_1300_flash_tool/flash.py 6 9 0 600 1"
+
+
+def test_real_x86_archive_passes_local_validation() -> None:
+    """``x86_tool.tar.gz`` 的必需成员清单与仓库真实归档一致。"""
+    from xarm_upgrader.upgrades.drivers.flash_tool import (
+        _validate_archive,
+        profile_for_architecture,
+    )
+
+    root = Path(__file__).resolve().parents[2]
+    archive = root / "tools" / "x86_tool.tar.gz"
+    if not archive.is_file():
+        pytest.skip("x86_tool.tar.gz is not present in this checkout")
+    profile = profile_for_architecture(Architecture.X86_64)
+    _validate_archive(archive, profile.required_members)
+    with tarfile.open(archive, "r:*") as handle:
+        names = set(handle.getnames())
+    for member in profile.required_members:
+        assert member in names, f"archive is missing {member}"
