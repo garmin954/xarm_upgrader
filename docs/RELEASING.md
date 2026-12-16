@@ -29,9 +29,9 @@ feat(config)!: 移除 command_timeout_s 配置项
 BREAKING CHANGE: command_timeout_s 改为代码常量，旧配置文件会被拒绝。
 ```
 
-当前处于 `0.x` 阶段（`allow_zero_version = true`、`major_on_zero = false`）：
-破坏性变更只提升 minor，不会自动跳到 `1.0.0`；需要正式 `1.0.0` 时由维护者
-显式决定。
+项目从 `1.0.0` 起使用标准 SemVer（`allow_zero_version = false`、
+`major_on_zero = true`）：破坏性变更提升 major，`feat` 提升 minor，
+`fix` / `perf` 提升 patch。
 
 ## 2. 自动发布流程
 
@@ -53,19 +53,6 @@ BREAKING CHANGE: command_timeout_s 改为代码常量，旧配置文件会被拒
    `CHANGELOG.md` 使用同一版本内容。
 
 如果没有 `feat` / `fix` / `perf` 或破坏性变更，发布任务不会创建新版本。
-
-### 首次接入已有版本
-
-`python-semantic-release` 只根据 Git tag 计算下一版本；如果仓库已有版本号
-（例如 `_version.py` 为 `0.1.8`）但还没有任何 tag，首次发布会从 `0.0.0`
-计算并可能把版本降回 `0.1.0`。接入前应先以当前版本创建基线 tag 并推送：
-
-```bash
-git tag -a v0.1.8 -m "v0.1.8"
-git push origin v0.1.8
-```
-
-之后只有新的 `feat` / `fix` / `perf` / 破坏性提交才会触发下一个版本。
 
 ## 3. 本地检查与预演
 
@@ -117,7 +104,7 @@ PAT，也不需要把任何密码或私钥写入仓库。如果 `main` 分支启
 发布后可以固定 tag 安装：
 
 ```bash
-python -m pip install "xarm-upgrader[device] @ git+https://github.com/garmin954/xarm_upgrader.git@v0.1.0"
+python -m pip install "xarm-upgrader[device] @ git+https://github.com/garmin954/xarm_upgrader.git@v1.0.0"
 ```
 
 `CHANGELOG.md` 记录每个版本包含的变更；GitHub Releases 页面提供同样内容

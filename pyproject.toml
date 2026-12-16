@@ -63,9 +63,9 @@ warn_unused_ignores = true
 warn_unused_configs = true
 
 [tool.semantic_release]
-# 0.x 阶段允许继续使用 0.x 版本；破坏性变更只提升 minor，直到显式发布 1.0.0。
-allow_zero_version = true
-major_on_zero = false
+# 使用标准 SemVer；仓库没有历史 tag 时首次发布按 major 计算为 1.0.0。
+allow_zero_version = false
+major_on_zero = true
 tag_format = "v{version}"
 version_variables = ["src/xarm_upgrader/_version.py:__version__"]
 build_command = "python -m build"
