@@ -64,7 +64,7 @@ def test_default_config_path_is_upgrade_config_ini(
 
 def test_get_config_items_rejects_invalid_config(tmp_path: Path) -> None:
     path = tmp_path / "upgrade_config.ini"
-    path.write_text(BASE_CONFIG.replace("flash_retry = 0", "flash_retry = 1"), encoding="utf-8")
+    path.write_text(BASE_CONFIG.replace("retry = 1", "retry = 9"), encoding="utf-8")
 
     with pytest.raises(ConfigurationError):
         get_config_items(path)

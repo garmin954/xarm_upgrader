@@ -1,5 +1,6 @@
 """配置加载与目标选择。"""
 
+from xarm_upgrader.config.constants import COMMAND_TIMEOUT_S, FLASH_RETRY
 from xarm_upgrader.config.ips import (
     normalize_ip,
     normalize_ips,
@@ -16,7 +17,9 @@ from xarm_upgrader.config.models import (
 )
 
 __all__ = [
+    "COMMAND_TIMEOUT_S",
     "DEFAULT_CONFIG_PATH",
+    "FLASH_RETRY",
     "AppConfig",
     "CommonConfig",
     "PathsConfig",

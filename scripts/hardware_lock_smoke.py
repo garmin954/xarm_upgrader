@@ -40,6 +40,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any, Protocol
 
+from xarm_upgrader.config.constants import COMMAND_TIMEOUT_S
 from xarm_upgrader.config.loader import load_config_text
 from xarm_upgrader.config.models import AppConfig
 from xarm_upgrader.devices.device_factory import XArmControllerFactory, default_client_id
@@ -68,9 +69,7 @@ ip_file = ips.txt
 items = firmware,studio,servo,end_io,safe,pwr
 reboot_wait_s = 180
 connect_timeout_s = 10
-command_timeout_s = 60
 retry = 1
-flash_retry = 0
 log_dir = log
 
 [Paths]
@@ -488,7 +487,7 @@ def probe(
             ops = LockOps.from_session(
                 session,
                 lock_path=DEFAULT_LOCK_PATH,
-                timeout_s=config.common.command_timeout_s,
+                timeout_s=COMMAND_TIMEOUT_S,
             )
         else:
             ops = ops_factory(session)

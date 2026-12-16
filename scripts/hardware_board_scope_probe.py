@@ -33,6 +33,7 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+from xarm_upgrader.config.constants import COMMAND_TIMEOUT_S
 from xarm_upgrader.config.loader import load_config_text
 from xarm_upgrader.config.models import AppConfig
 from xarm_upgrader.devices.device_factory import XArmControllerFactory
@@ -67,9 +68,7 @@ ip_file = ips.txt
 items = firmware,studio,servo,end_io,safe,pwr
 reboot_wait_s = 180
 connect_timeout_s = 10
-command_timeout_s = 60
 retry = 1
-flash_retry = 0
 log_dir = log
 
 [Paths]
@@ -260,7 +259,7 @@ def probe(
 
         cases = run_cases(
             session.read_identity(),
-            timeout_s=config.common.command_timeout_s,
+            timeout_s=COMMAND_TIMEOUT_S,
             package_path=package_path,
         )
         for case in cases:

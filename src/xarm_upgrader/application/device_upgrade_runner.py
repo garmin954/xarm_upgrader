@@ -18,6 +18,7 @@ from xarm_upgrader.application.models import (
     ModuleRun,
 )
 from xarm_upgrader.application.report_projection import install_report_lines
+from xarm_upgrader.config.constants import COMMAND_TIMEOUT_S, FLASH_RETRY
 from xarm_upgrader.domain.cancellation import CancellationCheck
 from xarm_upgrader.domain.enums.modules import UpgradeItemType
 from xarm_upgrader.domain.enums.states import ModuleState
@@ -223,7 +224,7 @@ class DeviceUpgradeRunner:
     ) -> UpgradeContext:
         """构造一次模块安装的上下文。
 
-        ``versions`` 来自计划快照；``flash_retry`` 来自配置（加载器已强制为 0）。
+        ``versions`` 来自计划快照；超时与驱动重试使用固定常量，不由配置覆盖。
         安装器与清理钩子共用同一个构造函数，避免两处出现不同的超时值。
         """
         return UpgradeContext(
@@ -233,9 +234,9 @@ class DeviceUpgradeRunner:
             target_version=planned.target_version,
             package_root=request.config.paths.package_root,
             flash_tool_dir=request.config.paths.flash_tool_dir,
-            command_timeout_s=request.config.common.command_timeout_s,
-            transfer_timeout_s=request.config.common.command_timeout_s,
-            flash_retry=request.config.common.flash_retry,
+            command_timeout_s=COMMAND_TIMEOUT_S,
+            transfer_timeout_s=COMMAND_TIMEOUT_S,
+            flash_retry=FLASH_RETRY,
             cancellation=cancellation,
         )
 

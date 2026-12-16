@@ -68,6 +68,7 @@ from xarm_upgrader.application.preflight_service import (
     PreflightService,
 )
 from xarm_upgrader.application.reboot_service import RebootOutcome, RebootService
+from xarm_upgrader.config.constants import COMMAND_TIMEOUT_S, FLASH_RETRY
 from xarm_upgrader.config.loader import load_config_text
 from xarm_upgrader.config.models import AppConfig
 from xarm_upgrader.devices.device_factory import XArmControllerFactory
@@ -113,9 +114,7 @@ items = servo
 allow_arm_models = XI1305
 reboot_wait_s = 180
 connect_timeout_s = 10
-command_timeout_s = 180
 retry = 1
-flash_retry = 0
 log_dir = log
 
 [Paths]
@@ -649,9 +648,9 @@ def _context(
         target_version=item.target_version,
         package_root=config.paths.package_root,
         flash_tool_dir=config.paths.flash_tool_dir,
-        command_timeout_s=config.common.command_timeout_s,
-        transfer_timeout_s=config.common.command_timeout_s,
-        flash_retry=config.common.flash_retry,
+        command_timeout_s=COMMAND_TIMEOUT_S,
+        transfer_timeout_s=COMMAND_TIMEOUT_S,
+        flash_retry=FLASH_RETRY,
         cancellation=cancellation,
     )
 

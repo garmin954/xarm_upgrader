@@ -10,9 +10,7 @@ ip_file = ips.txt
 items = firmware,studio,servo,end_io,safe,pwr
 reboot_wait_s = 180
 connect_timeout_s = 10
-command_timeout_s = 60
 retry = 1
-flash_retry = 0
 log_dir = log
 
 [Paths]
@@ -28,7 +26,12 @@ safe_mini = 5.6.15
 pwr_mini = 5.6.11
 ```
 
-`retry` 仅用于连接、查询和经确认可安全重试的非破坏性操作。驱动烧写由 `flash_retry` 单独控制，**固定为 `0`，加载器对任何非 `0` 值直接报 `ConfigurationError`**；该值不受 `retry` 影响，也不存在软复位/硬复位重试模式。详见 `DRIVER_FLASH.md §7`。
+`retry` 仅用于连接、查询和经确认可安全重试的非破坏性操作。命令超时
+`COMMAND_TIMEOUT_S` 与驱动烧写重试 `FLASH_RETRY` 是代码常量
+（`src/xarm_upgrader/config/constants.py`），不再通过配置文件设置：
+`[common]` 中出现 `command_timeout_s` 或 `flash_retry` 会按未知键拒绝。
+`FLASH_RETRY` 固定为 `0`，不受 `retry` 影响，也不存在软复位/硬复位重试
+模式。详见 `DRIVER_FLASH.md §7`。
 
 Safe 与 PWR 同属电源管理固件族，平台建议 `safe_mini` 与 `pwr_mini` 保持
 次版本相同（`major.minor` 一致），版本差距过大可能不兼容。每次运行涉及

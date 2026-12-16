@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from tests.support import BASE_CONFIG
+from xarm_upgrader.config.constants import COMMAND_TIMEOUT_S, FLASH_RETRY
 from xarm_upgrader.config.loader import load_config, load_config_text
 from xarm_upgrader.domain.enums.device import ArmModel
 from xarm_upgrader.domain.enums.modules import UpgradeItemType
@@ -24,7 +25,6 @@ def test_valid_config_loads_expected_values(config_file: Path, tmp_path: Path) -
     assert config.root == tmp_path.resolve()
     assert config.common.ip_file == (tmp_path / "ips.txt").resolve()
     assert config.common.enabled_items[0] is UpgradeItemType.FIRMWARE
-    assert config.common.flash_retry == 0
     assert config.common.preflight_co0 is False
     assert config.paths.package_root == (tmp_path / "packages").resolve()
     assert config.versions.target_for(UpgradeItemType.SERVO).raw == "5.0.19"
@@ -39,10 +39,22 @@ def test_unknown_common_key_rejected(tmp_path: Path) -> None:
         load_config(path)
 
 
+def test_fixed_constants_are_not_config_keys(tmp_path: Path) -> None:
+    """command_timeout_s 与 flash_retry 是代码常量，不允许再写入配置。"""
+    for key, value in (("command_timeout_s", "60"), ("flash_retry", "0")):
+        text = BASE_CONFIG.replace("retry = 1", f"retry = 1\n{key} = {value}")
+        path = _write(tmp_path, text)
+        with pytest.raises(ConfigurationError, match="unknown keys"):
+            load_config(path)
+
+    assert COMMAND_TIMEOUT_S > 0
+    assert FLASH_RETRY == 0
+
+
 def test_preflight_co0_parses_true(tmp_path: Path) -> None:
     text = BASE_CONFIG.replace(
-        "flash_retry = 0",
-        "flash_retry = 0\npreflight_co0 = true",
+        "retry = 1",
+        "retry = 1\npreflight_co0 = true",
     )
     config = load_config(_write(tmp_path, text))
     assert config.common.preflight_co0 is True
@@ -50,8 +62,8 @@ def test_preflight_co0_parses_true(tmp_path: Path) -> None:
 
 def test_preflight_co0_rejects_non_boolean(tmp_path: Path) -> None:
     text = BASE_CONFIG.replace(
-        "flash_retry = 0",
-        "flash_retry = 0\npreflight_co0 = maybe",
+        "retry = 1",
+        "retry = 1\npreflight_co0 = maybe",
     )
     path = _write(tmp_path, text)
     with pytest.raises(ConfigurationError, match="must be true/false"):
@@ -64,8 +76,8 @@ def test_allow_arm_models_defaults_to_empty(config_file: Path) -> None:
 
 def test_allow_arm_models_parses_recognized_models(tmp_path: Path) -> None:
     text = BASE_CONFIG.replace(
-        "flash_retry = 0",
-        "flash_retry = 0\nallow_arm_models = XI1305, xf1305",
+        "retry = 1",
+        "retry = 1\nallow_arm_models = XI1305, xf1305",
     )
     config = load_config(_write(tmp_path, text))
 
@@ -74,8 +86,8 @@ def test_allow_arm_models_parses_recognized_models(tmp_path: Path) -> None:
 
 def test_unknown_allow_arm_model_rejected(tmp_path: Path) -> None:
     text = BASE_CONFIG.replace(
-        "flash_retry = 0",
-        "flash_retry = 0\nallow_arm_models = XI9999",
+        "retry = 1",
+        "retry = 1\nallow_arm_models = XI9999",
     )
     path = _write(tmp_path, text)
 
@@ -103,11 +115,6 @@ def test_invalid_version_rejected(tmp_path: Path) -> None:
         load_config(path)
 
 
-def test_flash_retry_must_be_zero(tmp_path: Path) -> None:
-    text = BASE_CONFIG.replace("flash_retry = 0", "flash_retry = 1")
-    path = _write(tmp_path, text)
-    with pytest.raises(ConfigurationError):
-        load_config(path)
 
 
 def test_path_escape_rejected(tmp_path: Path) -> None:

@@ -44,6 +44,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from xarm_upgrader.config.constants import COMMAND_TIMEOUT_S
 from xarm_upgrader.config.loader import load_config_text
 from xarm_upgrader.config.models import AppConfig
 from xarm_upgrader.devices.device_factory import XArmControllerFactory
@@ -82,9 +83,7 @@ ip_file = ips.txt
 items = firmware,studio,servo,end_io,safe,pwr
 reboot_wait_s = 180
 connect_timeout_s = 10
-command_timeout_s = 60
 retry = 1
-flash_retry = 0
 log_dir = log
 
 [Paths]
@@ -379,9 +378,9 @@ def probe(
             return _report(ip, config, package_path, steps, before, after, None, None)
 
         before = {
-            "package_present": _present(TEST_PACKAGE_PATH, normal, config.common.command_timeout_s),
-            "script_present": _present(TEST_SCRIPT_PATH, normal, config.common.command_timeout_s),
-            "install_log": _stat(REMOTE_LOG_PATH, normal, config.common.command_timeout_s),
+            "package_present": _present(TEST_PACKAGE_PATH, normal, COMMAND_TIMEOUT_S),
+            "script_present": _present(TEST_SCRIPT_PATH, normal, COMMAND_TIMEOUT_S),
+            "install_log": _stat(REMOTE_LOG_PATH, normal, COMMAND_TIMEOUT_S),
         }
         if before["package_present"] or before["script_present"]:
             steps.append(
@@ -420,7 +419,7 @@ def probe(
         context = build_context(
             fault.read_identity(),
             package_path=package_path,
-            timeout_s=config.common.command_timeout_s,
+            timeout_s=COMMAND_TIMEOUT_S,
         )
         package = Package(
             item=UpgradeItemType.FIRMWARE,
@@ -450,23 +449,23 @@ def probe(
                 steps.append(Step("close-fault-session", False, error=_error(exc)))
         try:
             after = {
-                "package_size": _size(TEST_PACKAGE_PATH, normal, config.common.command_timeout_s),
+                "package_size": _size(TEST_PACKAGE_PATH, normal, COMMAND_TIMEOUT_S),
                 "script_present": _present(
-                    TEST_SCRIPT_PATH, normal, config.common.command_timeout_s
+                    TEST_SCRIPT_PATH, normal, COMMAND_TIMEOUT_S
                 ),
-                "install_log": _stat(REMOTE_LOG_PATH, normal, config.common.command_timeout_s),
+                "install_log": _stat(REMOTE_LOG_PATH, normal, COMMAND_TIMEOUT_S),
             }
             cleanup = _run(
                 f"rm -f {TEST_PACKAGE_PATH} {TEST_SCRIPT_PATH}",
                 normal,
-                config.common.command_timeout_s,
+                COMMAND_TIMEOUT_S,
             )
             after["cleanup_exit_status"] = cleanup.exit_status
             after["package_present_after_cleanup"] = _present(
-                TEST_PACKAGE_PATH, normal, config.common.command_timeout_s
+                TEST_PACKAGE_PATH, normal, COMMAND_TIMEOUT_S
             )
             after["script_present_after_cleanup"] = _present(
-                TEST_SCRIPT_PATH, normal, config.common.command_timeout_s
+                TEST_SCRIPT_PATH, normal, COMMAND_TIMEOUT_S
             )
             partial_removed = (
                 not after["package_present_after_cleanup"]

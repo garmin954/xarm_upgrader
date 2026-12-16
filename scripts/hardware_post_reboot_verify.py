@@ -65,6 +65,7 @@ from xarm_upgrader.application.cancellation_service import CancellationService
 from xarm_upgrader.application.models import BatchRequest
 from xarm_upgrader.application.ports import DeviceFactory
 from xarm_upgrader.application.preflight_service import PreflightService
+from xarm_upgrader.config.constants import COMMAND_TIMEOUT_S
 from xarm_upgrader.config.loader import load_config_text
 from xarm_upgrader.config.models import AppConfig
 from xarm_upgrader.devices.device_factory import XArmControllerFactory
@@ -107,9 +108,7 @@ items = firmware,studio,servo,end_io,safe,pwr
 allow_arm_models = XI1305
 reboot_wait_s = 180
 connect_timeout_s = 10
-command_timeout_s = 180
 retry = 1
-flash_retry = 0
 log_dir = log
 
 [Paths]
@@ -731,7 +730,7 @@ def _build_plan(
         plan = builder.build_plan(session, BatchRequest(ips=(ip,), config=config))
         before["device"] = plan.device
         before["architecture"] = plan.device.architecture
-        before["boot_id"] = _read_boot_id(session, config.common.command_timeout_s)
+        before["boot_id"] = _read_boot_id(session, COMMAND_TIMEOUT_S)
     except UpgradeError as exc:
         steps.append(_failed("plan", exc))
         codes.append(int(exit_code_for_error(exc)))
@@ -821,7 +820,7 @@ def _post_observe(
     try:
         try:
             session.connect(config.common.connect_timeout_s)
-            boot_id = _read_boot_id(session, config.common.command_timeout_s)
+            boot_id = _read_boot_id(session, COMMAND_TIMEOUT_S)
             motor_states: tuple[bool, ...] | None
             try:
                 motor_states = session.read_motor_enable_states()

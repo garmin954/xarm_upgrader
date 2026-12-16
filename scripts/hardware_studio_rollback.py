@@ -62,6 +62,7 @@ from xarm_upgrader.application.cancellation_service import CancellationService
 from xarm_upgrader.application.models import BatchRequest
 from xarm_upgrader.application.ports import DeviceFactory as SessionFactory
 from xarm_upgrader.application.preflight_service import PreflightService
+from xarm_upgrader.config.constants import COMMAND_TIMEOUT_S
 from xarm_upgrader.config.loader import load_config_text
 from xarm_upgrader.config.models import AppConfig
 from xarm_upgrader.devices.device_factory import XArmControllerFactory
@@ -104,9 +105,7 @@ items = studio
 allow_arm_models = XI1305
 reboot_wait_s = 180
 connect_timeout_s = 10
-command_timeout_s = 180
 retry = 1
-flash_retry = 0
 log_dir = log
 
 [Paths]
@@ -353,7 +352,7 @@ def _precheck(
 
     返回 ``None`` 表示前置条件不满足；调用方不得创建注入目录。
     """
-    timeout_s = config.common.command_timeout_s
+    timeout_s = COMMAND_TIMEOUT_S
 
     backup = _path_exists(session, REMOTE_BACKUP_DIR, timeout_s)
     if backup is None:
@@ -412,7 +411,7 @@ def _create_blocker(
     """把远端安装脚本路径建成目录，令备份后的上传步骤失败。"""
     result = session.execute_command(
         f"mkdir {REMOTE_SCRIPT_PATH}",
-        timeout_s=config.common.command_timeout_s,
+        timeout_s=COMMAND_TIMEOUT_S,
     )
     if not result.succeeded:
         steps.append(
@@ -487,7 +486,7 @@ def _verify_rollback(
     steps: list[Step],
 ) -> dict[str, Any]:
     """验证注入失败确实来自备份后上传，且回滚恢复了原软件目录。"""
-    timeout_s = config.common.command_timeout_s
+    timeout_s = COMMAND_TIMEOUT_S
     result: dict[str, Any] = {
         "ok": False,
         "batch_failed": False,
@@ -559,7 +558,7 @@ def _cleanup_blocker(
     """删除注入目录；只用 ``rmdir``，不递归删除。"""
     result = session.execute_command(
         f"rmdir {REMOTE_SCRIPT_PATH}",
-        timeout_s=config.common.command_timeout_s,
+        timeout_s=COMMAND_TIMEOUT_S,
     )
     if not result.succeeded:
         steps.append(

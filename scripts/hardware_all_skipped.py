@@ -59,6 +59,7 @@ from xarm_upgrader.application.cancellation_service import CancellationService
 from xarm_upgrader.application.models import BatchRequest
 from xarm_upgrader.application.ports import DeviceFactory
 from xarm_upgrader.application.preflight_service import PreflightService
+from xarm_upgrader.config.constants import COMMAND_TIMEOUT_S
 from xarm_upgrader.config.loader import load_config_text
 from xarm_upgrader.config.models import AppConfig
 from xarm_upgrader.devices.device_factory import XArmControllerFactory
@@ -92,9 +93,7 @@ items = firmware,studio,servo,end_io,safe,pwr
 allow_arm_models = XI1305
 reboot_wait_s = 180
 connect_timeout_s = 10
-command_timeout_s = 180
 retry = 1
-flash_retry = 0
 log_dir = log
 
 [Paths]
@@ -376,7 +375,7 @@ def _capture_environment(
     label: str,
 ) -> dict[str, Any] | None:
     """读取内核启动标识与锁状态；任一读取失败返回 ``None``。"""
-    timeout_s = config.common.command_timeout_s
+    timeout_s = COMMAND_TIMEOUT_S
     boot_id = _read_boot_id(session, timeout_s)
     lock_present = _lock_present(session, timeout_s)
     environment = {"boot_id": boot_id, "lock_present": lock_present}

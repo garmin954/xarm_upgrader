@@ -591,7 +591,8 @@ def test_config_methods_use_stored_ini_and_reload_config(
 
     with pytest.raises(ConfigurationError):
         upgrader.set_config_item("common", "flash_retry", "1")
-    assert upgrader.get_config_items()["common"]["flash_retry"] == "0"
+    assert "flash_retry" not in upgrader.get_config_items()["common"]
+    assert "command_timeout_s" not in upgrader.get_config_items()["common"]
 
 
 def test_inline_config_rejects_config_item_persistence(tmp_path: Path) -> None:

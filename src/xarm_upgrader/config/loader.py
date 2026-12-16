@@ -37,9 +37,7 @@ _COMMON_KEYS = {
     "items",
     "reboot_wait_s",
     "connect_timeout_s",
-    "command_timeout_s",
     "retry",
-    "flash_retry",
     "log_dir",
     "allow_arm_models",
     "preflight_co0",
@@ -218,14 +216,7 @@ def _load_common(parser: configparser.ConfigParser, root: Path) -> CommonConfig:
             minimum=0.1,
             maximum=120.0,
         ),
-        command_timeout_s=_parse_float(
-            section["command_timeout_s"],
-            "common.command_timeout_s",
-            minimum=0.1,
-            maximum=600.0,
-        ),
         retry=_parse_int(section["retry"], "common.retry", minimum=0, maximum=3),
-        flash_retry=_parse_flash_retry(section["flash_retry"]),
         log_dir=_resolve_config_path(root, section["log_dir"], "common.log_dir"),
         allow_arm_models=parse_allow_arm_models(section.get("allow_arm_models", "")),
         preflight_co0=_parse_bool(section.get("preflight_co0", "false"), "common.preflight_co0"),
@@ -387,16 +378,6 @@ def _parse_float(raw: str, name: str, *, minimum: float, maximum: float) -> floa
     if not math.isfinite(value) or value < minimum or value > maximum:
         raise ConfigurationError(
             f"{name} must be a finite number between {minimum} and {maximum}, got {raw!r}",
-            stage="configuration",
-        )
-    return value
-
-
-def _parse_flash_retry(raw: str) -> int:
-    value = _parse_int(raw, "common.flash_retry", minimum=0, maximum=3)
-    if value != 0:
-        raise ConfigurationError(
-            "common.flash_retry must be 0 in the initial release",
             stage="configuration",
         )
     return value

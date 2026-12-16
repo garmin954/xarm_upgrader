@@ -12,6 +12,7 @@ import socket
 import uuid
 from collections.abc import Callable
 
+from xarm_upgrader.config.constants import COMMAND_TIMEOUT_S
 from xarm_upgrader.config.models import AppConfig
 from xarm_upgrader.devices.xarm_controller.session import (
     SessionOptions,
@@ -64,8 +65,8 @@ class XArmControllerFactory:
         options = SessionOptions(
             ssh_port=config.ssh.port,
             username=config.ssh.username,
-            command_timeout_s=config.common.command_timeout_s,
-            transfer_timeout_s=config.common.command_timeout_s,
+            command_timeout_s=COMMAND_TIMEOUT_S,
+            transfer_timeout_s=COMMAND_TIMEOUT_S,
             client_id=self._client_id or default_client_id(),
             task_id=self._task_id_factory(),
             lock_pid=os.getpid(),

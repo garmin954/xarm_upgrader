@@ -47,6 +47,7 @@ from pathlib import Path
 from typing import Any
 
 from xarm_upgrader.application.reboot_service import RebootService
+from xarm_upgrader.config.constants import COMMAND_TIMEOUT_S
 from xarm_upgrader.config.loader import load_config_text
 from xarm_upgrader.config.models import AppConfig
 from xarm_upgrader.devices.device_factory import XArmControllerFactory
@@ -94,9 +95,7 @@ ip_file = ips.txt
 items = firmware,studio,servo,end_io,safe,pwr
 reboot_wait_s = 180
 connect_timeout_s = 10
-command_timeout_s = 60
 retry = 1
-flash_retry = 0
 log_dir = log
 
 [Paths]
@@ -332,7 +331,7 @@ def _recover(
     判定设备没回来。
     """
     deadline = clock() + timeout_s
-    timeout = config.common.command_timeout_s
+    timeout = COMMAND_TIMEOUT_S
     outcome: dict[str, Any] = {
         "ready": False,
         "connected": False,
@@ -403,7 +402,7 @@ def probe(
     shutdown: dict[str, Any] = {"confirmed": False, "attempts": 0, "waited_s": 0.0}
     proxy: RebootWaitInterruptingSession | None = None
     session = factory.open(ip, config=config)
-    timeout = config.common.command_timeout_s
+    timeout = COMMAND_TIMEOUT_S
 
     try:
         steps.append(_step("connect", lambda: session.connect(config.common.connect_timeout_s)))

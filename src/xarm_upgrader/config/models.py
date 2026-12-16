@@ -22,9 +22,7 @@ class CommonConfig:
     enabled_items: tuple[UpgradeItemType, ...]
     reboot_wait_s: float
     connect_timeout_s: float
-    command_timeout_s: float
     retry: int
-    flash_retry: int
     log_dir: Path
     #: 未来机型的显式例外；默认空。当前正式支持 XF1305/XI1305/XS1305 +
     #: DG1000，因此这三种机型不需要它。只放宽机型门禁，不跳过

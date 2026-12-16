@@ -13,6 +13,7 @@ from typing import Any
 
 import pytest
 
+from xarm_upgrader.config.constants import COMMAND_TIMEOUT_S
 from xarm_upgrader.config.loader import load_config
 from xarm_upgrader.config.models import AppConfig
 from xarm_upgrader.devices.device_factory import (
@@ -54,8 +55,8 @@ def test_factory_propagates_ssh_and_timeout_settings(app_config: AppConfig) -> N
 
     assert options.ssh_port == app_config.ssh.port
     assert options.username == app_config.ssh.username
-    assert options.command_timeout_s == app_config.common.command_timeout_s
-    assert options.transfer_timeout_s == app_config.common.command_timeout_s
+    assert options.command_timeout_s == COMMAND_TIMEOUT_S
+    assert options.transfer_timeout_s == COMMAND_TIMEOUT_S
 
 
 def test_factory_scopes_version_reads_to_the_enabled_items(app_config: AppConfig) -> None:
@@ -127,9 +128,7 @@ ip_file = ips.txt
 items = firmware
 reboot_wait_s = 90
 connect_timeout_s = 7
-command_timeout_s = 33
 retry = 0
-flash_retry = 0
 log_dir = log
 
 [Paths]
@@ -150,4 +149,4 @@ firmware_xarm = 2.8.2
 
     assert session._options.ssh_port == 2222
     assert session._options.username == "operator"
-    assert session._options.command_timeout_s == 33
+    assert session._options.command_timeout_s == COMMAND_TIMEOUT_S

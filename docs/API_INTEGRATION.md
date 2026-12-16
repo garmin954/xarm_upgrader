@@ -408,7 +408,7 @@ set_config_items(updates: Mapping[str, Mapping[str, ConfigValue]]) -> dict[str, 
 - `set_config_items()` 支持一次提交多个 section/key；全部修改先合并，再对完整结果执行与 `load_config()` 相同的校验。
 - 校验失败时不修改原文件；成功后通过同目录临时文件原子替换写回，并重新加载对象配置。
 - 修改已有键时保留周围注释、空行和其它 section 内容；新增缺失键时追加到对应 section，新增 section 时追加到文件末尾。
-- 传入额外参数/新键（例如 `common.preflight_co0=true`）仍需通过配置加载器校验；未知键、未知 section、非法版本、`flash_retry != 0` 等都会拒绝写入。
+- 传入额外参数/新键（例如 `common.preflight_co0=true`）仍需通过配置加载器校验；未知键（包括已改为代码常量的 `command_timeout_s`、`flash_retry`）、未知 section、非法版本等都会拒绝写入。
 - 布尔值写为 `true`/`false`；路径与数字转换为字符串。值不能包含换行。
 - 返回修改后的全部配置项，结构与 `get_config_items()` 相同。
 

@@ -101,9 +101,7 @@ items = firmware
 allow_arm_models = XI1305
 reboot_wait_s = 180
 connect_timeout_s = 10
-command_timeout_s = 180
 retry = 1
-flash_retry = 0
 log_dir = log
 
 [Paths]
