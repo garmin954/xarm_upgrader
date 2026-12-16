@@ -216,7 +216,7 @@ def _load_common(parser: configparser.ConfigParser, root: Path) -> CommonConfig:
             minimum=0.1,
             maximum=120.0,
         ),
-        retry=_parse_int(section["retry"], "common.retry", minimum=0, maximum=3),
+        retry=_parse_int(section["retry"], "common.retry", minimum=0, maximum=4),
         log_dir=_resolve_config_path(root, section["log_dir"], "common.log_dir"),
         allow_arm_models=parse_allow_arm_models(section.get("allow_arm_models", "")),
         preflight_co0=_parse_bool(section.get("preflight_co0", "false"), "common.preflight_co0"),

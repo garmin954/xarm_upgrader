@@ -16,8 +16,9 @@ major 阻断。预览会显示本次将使用的 Boot ID；它不是配置项，
 * 末端板烧写**不要求断使能**：断使能门禁只用于 Servo/关节（板号 1-7）。
   但预检需要读取版本，仍然不要按急停：急停 state 4 会让版本读取返回
   code 10；
-* 失败即停，不重试、不继续其它板、不自动重启；操作员手动重启控制器恢复
-  驱动/服务，仍不行再硬重启（H23）；
+* 单板失败按 ``common.retry`` 重新执行 ``flash.py``；重试耗尽仍失败则停止，
+  不继续其它板、不自动重启；操作员手动重启控制器恢复驱动/服务，仍不行
+  再硬重启（H23）；
 * 成功后重启一次并复检末端版本；重启窗口内操作员必须使能机械臂，否则
   自动复检会因版本不可读而 ``FAILED``。脚本不使能、不运动。
 
@@ -525,8 +526,9 @@ def _report(
             "End IO flashing does not require the arm to be disabled; the disabled-arm "
             "gate applies only to servo boards 1-7. Versions must still be readable, so "
             "do not press the emergency stop (code 10).",
-            "A failure stops the device, does not retry, does not continue with other boards, "
-            "and does not reboot. The operator must reboot the controller manually; a "
+            "A board failure reruns flash.py up to common.retry times; if retries are "
+            "exhausted the device stops, does not continue with other boards, and does "
+            "not reboot. The operator must reboot the controller manually; a "
             "controller reboot restores the services. If that fails, hard-reboot (H23).",
             "After a successful flash the controller reboots once and the end io version is "
             "verified. The arm must be enabled within the reboot window, otherwise automatic "

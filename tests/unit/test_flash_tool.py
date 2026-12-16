@@ -51,6 +51,8 @@ class FakeDevice:
         self.motor_enable_reads = 0
         #: 命令片段 -> 返回结果；先匹配先返回。
         self.responses: list[tuple[str, RemoteCommandResult]] = []
+        #: 按调用顺序消费的 ``flash.py`` 返回结果；用于模拟先失败后成功。
+        self.flash_responses: list[RemoteCommandResult] = []
 
     def read_motor_enable_states(self) -> tuple[bool, ...]:
         self.motor_enable_reads += 1
@@ -70,6 +72,8 @@ class FakeDevice:
         del timeout_s
         self.commands.append(command)
         self.command_sudo.append(sudo)
+        if command.startswith("python3 ") and self.flash_responses:
+            return self.flash_responses.pop(0)
         for fragment, result in self.responses:
             if fragment in command:
                 return result
@@ -111,7 +115,7 @@ def _context(tmp_path: Path, **overrides: object) -> UpgradeContext:
         "flash_tool_dir": tmp_path,
         "command_timeout_s": 60.0,
         "transfer_timeout_s": 120.0,
-        "flash_retry": 0,
+        "driver_retry": 0,
         "cancellation": FakeCancellation(),
     }
     values.update(overrides)
@@ -198,8 +202,8 @@ def test_flash_command_matches_contract(tmp_path: Path) -> None:
     assert command == f"python3 {REMOTE_TOOL_DIR}/flash.py 6 1 0 600"
 
 
-def test_flash_never_retries(tmp_path: Path) -> None:
-    """``flash_retry=0``：失败板只调用一次。"""
+def test_flash_never_retries_when_retry_is_zero(tmp_path: Path) -> None:
+    """``common.retry=0``：失败板只调用一次。"""
     device = FakeDevice()
     device.responses.append(("python3 ", RemoteCommandResult(0, stdout=FAIL_OUTPUT)))
     tool = _tool(tmp_path)
@@ -207,7 +211,93 @@ def test_flash_never_retries(tmp_path: Path) -> None:
     session = tool.flash(device, _context(tmp_path), [_board(1, tmp_path)])
 
     assert session.succeeded is False
+    assert session.boards[0].attempts == 1
     assert len([c for c in device.commands if c.startswith("python3 ")]) == 1
+
+
+def test_driver_retry_reruns_flash_py_until_success(tmp_path: Path) -> None:
+    """单板失败后重新执行整个 flash.py，成功即停止重试。"""
+    device = FakeDevice()
+    device.flash_responses = [
+        RemoteCommandResult(0, stdout=FAIL_OUTPUT),
+        RemoteCommandResult(0, stdout=FAIL_OUTPUT),
+        RemoteCommandResult(0, stdout=OK_OUTPUT),
+    ]
+    tool = _tool(tmp_path)
+
+    session = tool.flash(
+        device,
+        _context(tmp_path, driver_retry=2),
+        [_board(1, tmp_path)],
+    )
+
+    assert session.succeeded is True
+    assert session.boards[0].attempts == 3
+    commands = [c for c in device.commands if c.startswith("python3 ")]
+    assert len(commands) == 3
+    assert len(set(commands)) == 1, "每次重试重新执行同一条 flash.py 命令"
+    assert [remote for _, remote in device.uploads].count(
+        f"{REMOTE_TOOL_DIR}/uf_servo_app.bin"
+    ) == 1, "重试不重复上传 BIN"
+
+
+def test_driver_retry_exhaustion_reports_attempts_and_stops(tmp_path: Path) -> None:
+    """重试耗尽后仍失败：停止当前设备，结果与日志带尝试次数。"""
+    reporter = RecordingProgressReporter()
+    device = FakeDevice()
+    device.flash_responses = [
+        RemoteCommandResult(0, stdout=FAIL_OUTPUT),
+        RemoteCommandResult(0, stdout=FAIL_OUTPUT),
+    ]
+    _archive(tmp_path)
+    tool = ControllerFlashTool(reporter=reporter)
+
+    session = tool.flash(
+        device,
+        _context(tmp_path, driver_retry=1),
+        [_board(1, tmp_path), _board(2, tmp_path)],
+    )
+
+    assert session.succeeded is False
+    assert [board.board_id for board in session.boards] == [1]
+    assert session.boards[0].attempts == 2
+    assert len([c for c in device.commands if c.startswith("python3 ")]) == 2
+    assert any("attempt 1/2" in record.message for record in reporter.records)
+    assert any("rerunning flash.py" in record.message for record in reporter.records)
+    assert any(
+        record.level == "warning" and "after 2 attempt(s)" in record.message
+        for record in reporter.records
+    )
+
+
+def test_driver_retry_switches_to_hard_reboot_after_three_soft_attempts(
+    tmp_path: Path,
+) -> None:
+    """沿用生产工具策略：前 3 次软重启参数 0，第 4 次起硬重启参数 1。"""
+    device = FakeDevice()
+    device.flash_responses = [
+        RemoteCommandResult(0, stdout=FAIL_OUTPUT),
+        RemoteCommandResult(0, stdout=FAIL_OUTPUT),
+        RemoteCommandResult(0, stdout=FAIL_OUTPUT),
+        RemoteCommandResult(0, stdout=OK_OUTPUT),
+    ]
+    tool = _tool(tmp_path)
+
+    session = tool.flash(
+        device,
+        _context(tmp_path, driver_retry=3),
+        [_board(1, tmp_path)],
+    )
+
+    assert session.succeeded is True
+    assert session.boards[0].attempts == 4
+    commands = [c for c in device.commands if c.startswith("python3 ")]
+    assert commands == [
+        f"python3 {REMOTE_FLASH_SCRIPT} 6 1 0 600",
+        f"python3 {REMOTE_FLASH_SCRIPT} 6 1 0 600",
+        f"python3 {REMOTE_FLASH_SCRIPT} 6 1 0 600",
+        f"python3 {REMOTE_FLASH_SCRIPT} 6 1 1 600",
+    ]
 
 
 def test_first_board_failure_stops_remaining_boards(tmp_path: Path) -> None:
@@ -729,6 +819,29 @@ def test_x86_command_uses_1300_tool_without_sudo(tmp_path: Path) -> None:
         for _, remote in device.uploads
     )
     assert any(c == "rm -rf /home/uf/joint_1300_flash_tool" for c in device.commands)
+
+
+def test_x86_retry_switches_to_hard_reboot_argument(tmp_path: Path) -> None:
+    """x86 同样按生产工具策略在第 4 次尝试改用硬重启参数。"""
+    _archive(tmp_path, architecture=Architecture.X86_64)
+    device = FakeDevice()
+    device.flash_responses = [
+        RemoteCommandResult(0, stdout=FAIL_OUTPUT),
+        RemoteCommandResult(0, stdout=FAIL_OUTPUT),
+        RemoteCommandResult(0, stdout=FAIL_OUTPUT),
+        RemoteCommandResult(0, stdout=OK_OUTPUT),
+    ]
+
+    session = ControllerFlashTool().flash(
+        device,
+        _x86_context(tmp_path, driver_retry=3),
+        [_board(1, tmp_path)],
+    )
+
+    assert session.succeeded is True
+    assert session.boards[0].attempts == 4
+    commands = [c for c in device.commands if c.startswith("python3 ")]
+    assert commands[-1] == "python3 /home/uf/joint_1300_flash_tool/flash.py 6 1 1 600 1"
 
 
 def test_x86_arm_archive_is_not_accepted_for_x86_controller(tmp_path: Path) -> None:

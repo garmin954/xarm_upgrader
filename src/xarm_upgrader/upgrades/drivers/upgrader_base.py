@@ -97,7 +97,8 @@ def _to_report(
                 name=f"flash_board_{board.board_id}",
                 exit_status=board.exit_status,
                 succeeded=board.succeeded,
-                message=board.reason or f"{board.flag.value}",
+                message=f"{board.flag.value}, attempts={board.attempts}"
+                + (f": {board.reason}" if board.reason else ""),
             )
         )
 
@@ -119,7 +120,8 @@ def _to_report(
             output_tail=output_tail,
         )
 
-    reason = session.reason or "driver flashing failed"
+    attempts = session.failed_board.attempts if session.failed_board is not None else 1
+    reason = f"{session.reason or 'driver flashing failed'} (attempts={attempts})"
     if session.needs_manual_inspection():
         reason += (
             "; the controller may be left with the flashing serial driver loaded and the "

@@ -99,7 +99,7 @@ def _context(tmp_path: Path, **overrides: object) -> UpgradeContext:
         "flash_tool_dir": tmp_path,
         "command_timeout_s": 60.0,
         "transfer_timeout_s": 120.0,
-        "flash_retry": 0,
+        "driver_retry": 0,
         "cancellation": FakeCancellation(),
     }
     values.update(overrides)

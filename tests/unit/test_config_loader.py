@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from tests.support import BASE_CONFIG
-from xarm_upgrader.config.constants import COMMAND_TIMEOUT_S, FLASH_RETRY
+from xarm_upgrader.config.constants import COMMAND_TIMEOUT_S
 from xarm_upgrader.config.loader import load_config, load_config_text
 from xarm_upgrader.domain.enums.device import ArmModel
 from xarm_upgrader.domain.enums.modules import UpgradeItemType
@@ -39,16 +39,21 @@ def test_unknown_common_key_rejected(tmp_path: Path) -> None:
         load_config(path)
 
 
-def test_fixed_constants_are_not_config_keys(tmp_path: Path) -> None:
-    """command_timeout_s 与 flash_retry 是代码常量，不允许再写入配置。"""
-    for key, value in (("command_timeout_s", "60"), ("flash_retry", "0")):
-        text = BASE_CONFIG.replace("retry = 1", f"retry = 1\n{key} = {value}")
-        path = _write(tmp_path, text)
-        with pytest.raises(ConfigurationError, match="unknown keys"):
-            load_config(path)
+def test_command_timeout_is_not_a_config_key(tmp_path: Path) -> None:
+    """command_timeout_s 不允许写入配置；驱动重试使用 common.retry。"""
+    text = BASE_CONFIG.replace("retry = 1", "retry = 1\ncommand_timeout_s = 60")
+    path = _write(tmp_path, text)
+    with pytest.raises(ConfigurationError, match="unknown keys"):
+        load_config(path)
 
     assert COMMAND_TIMEOUT_S > 0
-    assert FLASH_RETRY == 0
+
+
+def test_retry_allows_production_default_attempt_count(tmp_path: Path) -> None:
+    """retry=4 对应总尝试 5 次，覆盖旧生产工具 3 软 + 2 硬的最大次数。"""
+    text = BASE_CONFIG.replace("retry = 1", "retry = 4")
+    config = load_config(_write(tmp_path, text))
+    assert config.common.retry == 4
 
 
 def test_preflight_co0_parses_true(tmp_path: Path) -> None:

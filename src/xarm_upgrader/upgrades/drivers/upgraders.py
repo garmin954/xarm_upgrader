@@ -22,8 +22,9 @@ __all__ = ["EndIOUpgrader", "PwrUpgrader", "SafeUpgrader", "ServoUpgrader"]
 class ServoUpgrader(DriverUpgrader):
     """安装关节驱动固件。
 
-    板号 1..``axis_count``，顺序即执行顺序。每块板单独调用一次 ``flash.py``，
-    同一时间只有一个轴在烧写；任一轴失败立即停止。
+    板号 1..``axis_count``，顺序即执行顺序。每块板按 ``common.retry`` 调用
+    ``flash.py``（失败后重新执行整个命令），同一时间只有一个轴在烧写；
+    重试耗尽仍失败则立即停止。
     """
 
     item = UpgradeItemType.SERVO

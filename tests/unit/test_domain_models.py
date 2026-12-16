@@ -35,7 +35,7 @@ def _device() -> DeviceInfo:
     )
 
 
-def _context(tmp_path: Path, *, flash_retry: int) -> UpgradeContext:
+def _context(tmp_path: Path, *, driver_retry: int) -> UpgradeContext:
     return UpgradeContext(
         device=_device(),
         versions=DeviceVersions(),
@@ -44,15 +44,16 @@ def _context(tmp_path: Path, *, flash_retry: int) -> UpgradeContext:
         flash_tool_dir=tmp_path / "tools",
         command_timeout_s=60,
         transfer_timeout_s=60,
-        flash_retry=flash_retry,
+        driver_retry=driver_retry,
         cancellation=_NeverCancelled(),
     )
 
 
-def test_flash_retry_must_remain_zero(tmp_path: Path) -> None:
-    assert _context(tmp_path, flash_retry=0).flash_retry == 0
+def test_driver_retry_accepts_non_negative_retry_count(tmp_path: Path) -> None:
+    assert _context(tmp_path, driver_retry=0).driver_retry == 0
+    assert _context(tmp_path, driver_retry=2).driver_retry == 2
     with pytest.raises(ConfigurationError):
-        _context(tmp_path, flash_retry=1)
+        _context(tmp_path, driver_retry=-1)
 
 
 def test_single_item_version_lookup() -> None:

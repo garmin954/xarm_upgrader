@@ -147,7 +147,6 @@ def test_set_config_item_rejects_bad_updates_without_writing(tmp_path: Path) -> 
 
     bad_cases = [
         ("common", "unknown_key", "x"),
-        ("common", "flash_retry", "1"),
         ("common", "reboot_wait_s", "0"),
         ("Versions", "servo_1305", "bad"),
         ("common", "log_dir", "log\nnewline"),

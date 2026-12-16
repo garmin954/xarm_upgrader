@@ -17,7 +17,7 @@ import pytest
 from tests.support import BASE_CONFIG, RecordingProgressReporter
 from xarm_upgrader.application.device_upgrade_runner import DeviceUpgradeRunner
 from xarm_upgrader.application.models import BatchRequest
-from xarm_upgrader.config.constants import COMMAND_TIMEOUT_S, FLASH_RETRY
+from xarm_upgrader.config.constants import COMMAND_TIMEOUT_S
 from xarm_upgrader.config.loader import load_config
 from xarm_upgrader.config.models import AppConfig
 from xarm_upgrader.domain.enums.device import Architecture, ArmModel, ControllerModel
@@ -525,7 +525,7 @@ def test_context_carries_config_limits(tmp_path: Path, config_file: Path) -> Non
     )
 
     context = contexts[0]
-    assert context.flash_retry == FLASH_RETRY
+    assert context.driver_retry == request.config.common.retry
     assert context.command_timeout_s == COMMAND_TIMEOUT_S
     assert context.package_root == request.config.paths.package_root
 
@@ -609,7 +609,6 @@ def test_config_fixture_enables_all_modules(config_file: Path) -> None:
     """本文件依赖 ``BASE_CONFIG`` 启用全部模块；配置变了要显式失败。"""
     config: AppConfig = load_config(config_file)
     assert len(config.common.enabled_items) == 6
-    assert "flash_retry" not in BASE_CONFIG
     assert "command_timeout_s" not in BASE_CONFIG
 
 

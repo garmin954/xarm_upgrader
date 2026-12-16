@@ -921,4 +921,4 @@ def create_upgraders_for_test():
 
 
 def test_base_config_is_used_by_this_file() -> None:
-    assert "flash_retry" not in BASE_CONFIG
+    assert "retry = 1" in BASE_CONFIG

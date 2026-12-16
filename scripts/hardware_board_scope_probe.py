@@ -166,7 +166,7 @@ def run_cases(
         flash_tool_dir=package_path.parent,
         command_timeout_s=timeout_s,
         transfer_timeout_s=timeout_s,
-        flash_retry=0,
+        driver_retry=0,
         cancellation=FakeCancellation(),
     )
     tool = ControllerFlashTool()

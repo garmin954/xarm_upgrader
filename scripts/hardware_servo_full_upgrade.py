@@ -25,7 +25,8 @@
   ``get_servo_version`` 返回 code 10，预检无法读取版本；
 * ``--ack-platform-recovery`` 要求操作员确认 H23 恢复条件：失败后由操作员
   手动重启控制器，控制器启动会自动恢复关节驱动与服务；仍不行再硬重启；
-* 失败后生产编排停止当前设备，不重试、不继续烧剩余轴、不自动重启；
+* 单轴失败按 ``common.retry`` 重新执行 ``flash.py``；重试耗尽仍失败则停止
+  当前设备，不继续烧剩余轴、不自动重启；
 * 成功后生产编排最多重启一次并复检全部轴；重启窗口内需要操作员完成急停
   释放与授权使能，否则复检会因版本读取失败而 ``FAILED``；
 * 本脚本不使能、不运动。
@@ -550,8 +551,9 @@ def _report(
             "Disable the arm from the controller/Studio (motion enable off) while keeping "
             "the controller in its normal state; do not press the emergency stop, because "
             "the controller cannot read servo versions in that state (code 10).",
-            "The tool stops at the first failed axis, does not retry, does not continue "
-            "with remaining axes, and does not reboot on failure.",
+            "Each failed axis reruns flash.py up to common.retry times; if retries are "
+            "exhausted the tool stops at that axis, does not continue with remaining "
+            "axes, and does not reboot on failure.",
             "After a failure the operator must reboot the controller manually; a "
             "controller reboot restores the joint driver and services. If that fails, "
             "hard-reboot (H23).",

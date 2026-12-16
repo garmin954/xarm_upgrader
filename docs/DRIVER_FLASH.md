@@ -15,9 +15,10 @@
   `4ff286cfb0a134a9018bed9cf2917accd4988a3110e29f1e5a9c7d9e74e709dc`。
 - 客户端上传归档为 `/home/uf/tmp-joint-flash-tool`，再解压到
   `/home/uf/joint_lite6_flash_tool/`。
-- 每块板执行一次：
+- 每块板按 `common.retry` 执行 `flash.py`，单次命令为：
   `sudo python3 /home/uf/joint_lite6_flash_tool/flash.py {axis} {board_id} {0|1} {600} {io_version}`。
-  单板路径不使用第 1、3、4 个参数；单次烧写不受 `axis` 影响。
+  单板路径不使用第 1、3、4 个参数；单次烧写不受 `axis` 影响。失败后按
+  §7 重新执行整条命令。
 - `flash.py` 的 `__main__` 没有 `sys.exit(succeed)`，烧写失败时进程退出码
   仍可能为 `0`。退出码只能发现解释器崩溃（语法错误、导入失败、未捕获
   异常导致的非零退出），不能证明烧写成功。
@@ -70,8 +71,9 @@
   串口节点由 x86 工具内部选择：`/dev/ttyXR0`（关节等）、`/dev/ttyXR1`
   （9 号板）、`/dev/ttyXR2`（10 号板）、`/dev/ttyXR3`（11 号板），驱动为
   `drivers/xr17v35x_official.ko`。命令按旧生产工具为
-  `python3 /home/uf/joint_1300_flash_tool/flash.py {axis} {s_id} 0 600 1`
-  （外层不加 `sudo`，工具内部自行调用 `sudo`）；9 号板不要求传入
+  `python3 /home/uf/joint_1300_flash_tool/flash.py {axis} {s_id} {0|1} 600 1`
+  （外层不加 `sudo`，工具内部自行调用 `sudo`；失败后按 `common.retry`
+  重新执行，前 3 次第 3 参为 `0`、第 4 次起为 `1`）；9 号板不要求传入
   `io_version`。
 - 驱动切换命令：`uname -r` → 检查
   `/lib/modules/<ver>/kernel/drivers/tty/serial/amba-pl011_official.ko`；
@@ -89,8 +91,9 @@
   也不检查 `insmod` 返回码；预检必须校验 `vermagic`。
 - 失败恢复：`flash.py` 的 `finally` 只输出 `ALL_SUCCEED_FLAG`，不恢复
   `amba-pl011`、不重启被 kill 的进程；`rmmod`/`insmod` 返回码被丢弃。
-  客户端不部署 `.ko`、不执行 `rmmod`/`insmod`；失败后停止当前设备，
-  不重试、不自动恢复、不自动重启。
+  客户端不部署 `.ko`、不执行 `rmmod`/`insmod`；单板失败后按 `common.retry`
+  重新执行 `flash.py`，重试耗尽仍失败则停止当前设备，不自动恢复、不自动
+  重启。
 
 ## 1. 执行位置
 
@@ -195,21 +198,24 @@ Ymodem-1K、CRC-CCITT-0 高字节先发、`retry=20`、EOT/空头包收尾序列
 
 ## 7. 重试安全策略
 
-**驱动烧写自动重试为 0，且不存在软复位/硬复位两种重试模式。**
+**驱动烧写失败后按 `common.retry` 重新执行控制器端 `flash.py`。**
 
-- `FLASH_RETRY` 是代码常量且固定为 `0`，不再出现在配置文件中；
-  `UpgradeContext` 同样拒绝非 `0` 值。
-- 不采用 5 次调用或“3 次软复位 + 2 次硬复位”语义。`flash.py` 未使用
-  第 3/4 参数，多次相同调用不能作为协议依据。
-- `retry` 配置只用于连接、查询和经确认可安全重试的非破坏性操作，
-  **不得包裹** Boot 进入、Ymodem 传输、Flash 写入或驱动切换。
-- Boot 进入失败、Ymodem 失败、写入结果不明或驱动切换失败时：当前设备
-  立即停止并标记 `FAILED`（无法确认 MCU 状态时标记“需人工检查”），
-  不自动重试、不自动恢复驱动/服务、不整机重启，然后按批次规则继续下一台
-  IP。
-- 未获得硬件团队书面确认前，不得通过配置、环境变量或代码分支提高该值。
-  解除限制需要重新评审 Boot 状态识别、重复写入安全性和失败恢复流程，
-  并补充回归测试。
+与旧生产工具一致：重试不是客户端在串口上直接发送字符 `M`，而是重新执行
+完整 `flash.py` 流程（kill 进程、切换串口驱动、进入 Boot、Ymodem 传输、
+发送 `M` 重启 MCU）。
+
+- `retry = N`：首次失败后最多再试 `N` 次，总尝试次数为 `N + 1`；
+  `retry = 0` 不重试。配置校验范围为 `0..4`，其中 `retry = 4` 对应旧
+  生产工具最多 3 次软重启 + 2 次硬重启、共 5 次尝试。
+- 沿用旧生产工具参数策略：前 3 次尝试第 3 个参数传 `0`（软重启），
+  第 4 次起传 `1`（硬重启）；第 4 个参数固定 `600`。
+- 任一板某次尝试成功（`ALL_SUCCEED_FLAG:T` 且退出码 0）后立即停止该板
+  重试，进入下一块板；重试耗尽仍失败则停止当前设备后续板卡/模块，标记
+  `FAILED`（无法确认 MCU 状态时标记“需人工检查”），不自动恢复驱动/服务、
+  不整机重启，然后按批次规则继续下一台 IP。
+- 每次尝试记录 `board <id> attempt <n>/<total> (reboot_mode=soft|hard)`；
+  失败后重试记 WARNING；最终结果、安装报告步骤和日志包含 `attempts=<n>`。
+- 驱动烧写重试统一由 `common.retry` 控制。
 
 ## 8. 关节轴
 
@@ -255,20 +261,24 @@ Ymodem-1K、CRC-CCITT-0 高字节先发、`retry=20`、EOT/空头包收尾序列
   仍作为已知风险保留，不阻塞当前版本。
 - 执行契约（aarch64）：上传 `arm_tool.tar.gz` → 解压到
   `/home/uf/joint_lite6_flash_tool` → 上传 BIN →
-  `sudo python3 flash.py {axis} {s_id} {0} {600} {io_version}` →
+  `sudo python3 flash.py {axis} {s_id} {0|1} {600} {io_version}` →
   解析 `ALL_SUCCEED_FLAG:T`。
 - 执行契约（x86_64）：上传 `x86_tool.tar.gz` → 解压到
   `/home/uf/joint_1300_flash_tool` → 上传 BIN →
-  `python3 flash.py {axis} {s_id} {0} {600} 1` → 解析
+  `python3 flash.py {axis} {s_id} {0|1} {600} 1` → 解析
   `ALL_SUCCEED_FLAG:T`。
-- 失败处理：停止当前设备，不恢复驱动/服务、不自动重启、不重试；标记
-  `FAILED`（无法确认 MCU 状态时标记“需人工检查”），继续下一台 IP。
+- 上述命令在单板失败后按 `common.retry` 重新执行；前 3 次尝试第 3 参为
+  `0`（软重启），第 4 次起为 `1`（硬重启）。
+- 失败处理：按 `common.retry` 重新执行 `flash.py`；重试耗尽后停止当前
+  设备，不恢复驱动/服务、不自动重启；标记 `FAILED`（无法确认 MCU 状态时
+  标记“需人工检查”），继续下一台 IP。
 - 成功处理：所有启用模块完成后整机重启一次，重连后复检版本。
 
 安全约束：
 
-- `FLASH_RETRY = 0`，每块板只调用一次 `flash.py`；不采用 5 次调用或
-  3 软 + 2 硬重试。
+- 单板失败后按 `common.retry` 重新执行 `flash.py`：`retry = N` 总尝试
+  次数为 `N + 1`，前 3 次软重启参数、第 4 次起硬重启参数；重试是重新
+  执行整个 `flash.py`，不自行发送字符 `M`。
 - 除 `ALL_SUCCEED_FLAG:T` 外同时检查进程退出码，并在重启后复检版本；
   不把标志单独当作写入成功或版本正确的证据。
 - 不猜测任何恢复命令；平台给出书面恢复流程前，失败现场只能人工处理或
@@ -276,7 +286,7 @@ Ymodem-1K、CRC-CCITT-0 高字节先发、`retry=20`、EOT/空头包收尾序列
 
 ### 9.2 失败后的现场恢复流程
 
-1. 任一关节烧写失败后**立即停止当前设备，不继续烧剩余关节**；不重试、
+1. 任一关节烧写失败且重试耗尽后**立即停止当前设备，不继续烧剩余关节**；
    不自动重启。
 2. 由操作员**手动重启控制器**。控制器启动会自动恢复关节驱动与服务。
 3. 若手动重启后仍无法恢复（例如关节 Bootloader 挂死、关节通信不上），
@@ -285,7 +295,9 @@ Ymodem-1K、CRC-CCITT-0 高字节先发、`retry=20`、EOT/空头包收尾序列
 
 工具侧约束：
 
-- 工具不自动发送串口复位命令，也不自动重启控制器；失败路径只记录并停止。
+- 客户端不自行发送串口复位命令或字符 `M`，也不自动重启控制器；单板失败
+  后通过按 `common.retry` 重新执行控制器端 `flash.py` 完成重试，重试耗尽
+  后只记录并停止。
 - `flash.py` 的 `finally` 只输出 `ALL_SUCCEED_FLAG`，不恢复驱动/服务；
   因此“手动重启控制器”是恢复正常状态的既定手段。
 - 控制器端复位原语仅作协议参考，不作为工具的自动恢复动作：

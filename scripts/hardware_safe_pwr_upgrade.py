@@ -15,8 +15,9 @@
   （板号 1-7）。预检与复检只读取本模块（Safe 或 PWR）的版本；
   ``get_servo_version`` / ``get_tgpio_version`` 只在 Servo/End IO 升级时
   需要，不会成为本脚本的前置条件；
-* 失败即停，不重试、不继续其它板、不自动重启；操作员手动重启控制器恢复
-  驱动/服务，仍不行再硬重启（H23）；
+* 单板失败按 ``common.retry`` 重新执行 ``flash.py``；重试耗尽仍失败则停止，
+  不继续其它板、不自动重启；操作员手动重启控制器恢复驱动/服务，仍不行
+  再硬重启（H23）；
 * 成功后重启一次并复检本模块版本；复检不依赖 servo/end_io 版本读取，
   脚本不使能、不运动。
 
@@ -545,8 +546,9 @@ def _report(
             "disabled-arm gate applies only to servo boards 1-7. This script reads "
             "only the safe/pwr version; servo/end IO version reads are required only "
             "for Servo/End IO upgrades and are not a gate here.",
-            "A failure stops the device, does not retry, does not continue with other "
-            "boards, and does not reboot. The operator must reboot the controller "
+            "A board failure reruns flash.py up to common.retry times; if retries are "
+            "exhausted the device stops, does not continue with other boards, and does "
+            "not reboot. The operator must reboot the controller "
             "manually; a controller reboot restores the services. If that fails, "
             "hard-reboot (H23).",
             "After a successful flash the controller reboots once and the module "

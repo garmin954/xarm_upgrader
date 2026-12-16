@@ -23,6 +23,14 @@ class BaseUpgrader(ABC):
 
 ## 2. 模块职责
 
+### 驱动模块通用行为
+
+Servo / End IO / Safe / PWR 统一通过 `ControllerFlashTool` 调用控制器端
+`flash.py`。单块板烧写失败后按 `common.retry` 重新执行整个 `flash.py`
+（`retry = N` 表示首次失败后最多再试 N 次，总尝试次数 N+1；前 3 次尝试
+软重启参数 `0`，第 4 次起硬重启参数 `1`），不显式发送字符 `M` 重试；
+重试耗尽仍失败则停止当前设备后续板卡，不自动恢复、不自动重启控制器。
+
 ### Firmware
 
 - 包名：`xarmcontroller-{architecture}-{version}.tar.gz`。

@@ -5,9 +5,10 @@
 - x86_64：``x86_tool.tar.gz`` / ``joint_1300_flash_tool``。
 
 上传并解压归档，按板号上传 BIN，逐板执行 ``flash.py``。
-成功判据为输出含 ``ALL_SUCCEED_FLAG:T`` 且退出码为 0；失败不重试、不恢复
-``amba-pl011``、不重启，版本在整机重启后复检。归档内的
-``amba-pl011_official.ko`` 不部署（内核不匹配）。
+成功判据为输出含 ``ALL_SUCCEED_FLAG:T`` 且退出码为 0。单板失败后按
+``common.retry`` 重新执行整个 ``flash.py``（不是在串口上自行发送 ``M``
+重试）；重试耗尽仍失败时不恢复 ``amba-pl011``、不重启，版本在整机重启后
+复检。归档内的 ``amba-pl011_official.ko`` 不部署（内核不匹配）。
 """
 
 from __future__ import annotations
@@ -104,9 +105,12 @@ FLASH_TOOL_ARCHIVES: tuple[str, ...] = tuple(
 #: ``flash.py`` 成功标记。
 ALL_SUCCEED_MARKER = "ALL_SUCCEED_FLAG:"
 SINGLE_SUCCEED_MARKER = "SINGLE_SUCCEED_FLAG:"
-#: ``flash.py`` 固定的第 3/4 参数：实际未使用，但命令行契约固定。
+#: ``flash.py`` 固定的第 3/4 参数：第 3 参区分软/硬重启模式，第 4 参为硬重启次数。
 FLASH_ARG_SOFT_RESET = 0
+FLASH_ARG_HARD_REBOOT = 1
 FLASH_ARG_HARD_REBOOT_TIMES = 600
+#: 旧生产工具默认前 3 次尝试使用软重启参数，后续尝试改用硬重启参数。
+FLASH_SOFT_REBOOT_ATTEMPTS = 3
 
 
 def profile_for_architecture(architecture: Architecture) -> FlashToolProfile:
@@ -177,6 +181,8 @@ class BoardFlashResult:
     error_code: ErrorCode | None = None
     reason: str | None = None
     output_tail: tuple[str, ...] = ()
+    #: 实际执行 ``flash.py`` 的次数（含首次尝试）。
+    attempts: int = 1
 
 
 @dataclass(frozen=True, slots=True)
@@ -211,7 +217,7 @@ class FlashSession:
 
 
 class ControllerFlashTool:
-    """在控制器上调用 ``flash.py``；每块板只调用一次。"""
+    """在控制器上调用 ``flash.py``；单板失败后按 ``driver_retry`` 重新执行。"""
 
     def __init__(
         self,
@@ -339,12 +345,18 @@ class ControllerFlashTool:
             elapsed = time.monotonic() - board_started
             results.append(result)
             if result.succeeded:
-                board_log.info("board %d flashed in %.1fs", board.board_id, elapsed)
-            else:
-                board_log.warning(
-                    "board %d failed in %.1fs: %s",
+                board_log.info(
+                    "board %d flashed in %.1fs (attempts=%d)",
                     board.board_id,
                     elapsed,
+                    result.attempts,
+                )
+            else:
+                board_log.warning(
+                    "board %d failed in %.1fs after %d attempt(s): %s",
+                    board.board_id,
+                    elapsed,
+                    result.attempts,
                     result.reason or "no detail",
                 )
                 # 任一板失败立即停止，不继续后续板卡。
@@ -490,35 +502,73 @@ class ControllerFlashTool:
         io_text: str | None,
         profile: FlashToolProfile,
     ) -> BoardFlashResult:
-        """执行一次 ``flash.py``；不做任何重试。"""
-        command = self._build_command(context, board, io_text, profile)
-        result = device.execute_command(
-            command,
-            timeout_s=context.command_timeout_s,
-            sudo=profile.run_with_sudo,
-        )
-        verdict = evaluate_flash_output(result)
-        tail = _tail(result)
+        """执行 ``flash.py``，失败后按 ``driver_retry`` 重新执行整个命令。
 
-        if not verdict.succeeded:
-            return BoardFlashResult(
-                board_id=board.board_id,
-                item=board.item,
-                succeeded=False,
-                exit_status=result.exit_status,
-                flag=verdict.flag,
-                failure_step="flash",
-                error_code=verdict.error_code,
-                reason=verdict.reason,
-                output_tail=tail,
+        与旧生产工具一致：每次重试都是重新调用控制器端 ``flash.py``，
+        不复用串口会话，也不在客户端自行发送字符 ``M``。首次尝试加最多
+        ``context.driver_retry`` 次重试，总尝试次数为 ``driver_retry + 1``。
+        """
+        total_attempts = max(1, context.driver_retry + 1)
+        board_log = self._reporter.for_device(
+            str(getattr(device, "ip", "-")),
+            board.item.value,
+        )
+        result: RemoteCommandResult | None = None
+        verdict: FlashOutputVerdict | None = None
+        for attempt_index in range(total_attempts):
+            attempt_number = attempt_index + 1
+            hard_reboot = attempt_index >= FLASH_SOFT_REBOOT_ATTEMPTS
+            command = self._build_command(
+                context,
+                board,
+                io_text,
+                profile,
+                attempt_index=attempt_index,
             )
+            board_log.info(
+                "board %d attempt %d/%d (reboot_mode=%s)",
+                board.board_id,
+                attempt_number,
+                total_attempts,
+                "hard" if hard_reboot else "soft",
+            )
+            result = device.execute_command(
+                command,
+                timeout_s=context.command_timeout_s,
+                sudo=profile.run_with_sudo,
+            )
+            verdict = evaluate_flash_output(result)
+            if verdict.succeeded:
+                return BoardFlashResult(
+                    board_id=board.board_id,
+                    item=board.item,
+                    succeeded=True,
+                    exit_status=result.exit_status,
+                    flag=verdict.flag,
+                    output_tail=_tail(result),
+                    attempts=attempt_number,
+                )
+            if attempt_number < total_attempts:
+                board_log.warning(
+                    "board %d attempt %d/%d failed: %s; rerunning flash.py",
+                    board.board_id,
+                    attempt_number,
+                    total_attempts,
+                    verdict.reason or "no detail",
+                )
+
+        assert result is not None and verdict is not None
         return BoardFlashResult(
             board_id=board.board_id,
             item=board.item,
-            succeeded=True,
+            succeeded=False,
             exit_status=result.exit_status,
             flag=verdict.flag,
-            output_tail=tail,
+            failure_step="flash",
+            error_code=verdict.error_code,
+            reason=verdict.reason,
+            output_tail=_tail(result),
+            attempts=total_attempts,
         )
 
     @staticmethod
@@ -527,19 +577,28 @@ class ControllerFlashTool:
         board: BoardRequest,
         io_text: str | None,
         profile: FlashToolProfile,
+        *,
+        attempt_index: int = 0,
     ) -> str:
         """拼出 ``flash.py`` 命令行。
 
-        ARM 的 ``io_version`` 是第 5 个可选参数，``flash.py`` 只在板号 9 时
-        读取它；没有可靠值时**省略**该参数。x86 工具按旧生产工具固定追加
-        第 5 个参数，不读取 ``io_version``。
+        第 3 个参数按旧生产工具策略：前 ``FLASH_SOFT_REBOOT_ATTEMPTS`` 次
+        使用软重启参数 ``0``，之后改用硬重启参数 ``1``。ARM 的
+        ``io_version`` 是第 5 个可选参数，``flash.py`` 只在板号 9 时读取它；
+        没有可靠值时**省略**该参数。x86 工具按旧生产工具固定追加第 5 个
+        参数，不读取 ``io_version``。
         """
+        reboot_arg = (
+            FLASH_ARG_HARD_REBOOT
+            if attempt_index >= FLASH_SOFT_REBOOT_ATTEMPTS
+            else FLASH_ARG_SOFT_RESET
+        )
         parts = [
             "python3",
             profile.remote_flash_script,
             str(context.device.axis_count),
             str(board.board_id),
-            str(FLASH_ARG_SOFT_RESET),
+            str(reboot_arg),
             str(FLASH_ARG_HARD_REBOOT_TIMES),
         ]
         if profile.fixed_extra_arg is not None:

@@ -26,12 +26,16 @@ safe_mini = 5.6.15
 pwr_mini = 5.6.11
 ```
 
-`retry` 仅用于连接、查询和经确认可安全重试的非破坏性操作。命令超时
-`COMMAND_TIMEOUT_S` 与驱动烧写重试 `FLASH_RETRY` 是代码常量
+`retry` 控制驱动烧写重试：单板首次失败后最多重新执行整个 `flash.py`
+`retry` 次，总尝试次数为 `retry + 1`；`retry = 0` 不重试，范围 `0..4`
+（`4` 对应旧生产工具最多 3 次软重启 + 2 次硬重启、共 5 次尝试）。前 3 次
+尝试第 3 个参数为 `0`（软重启），第 4 次起为 `1`（硬重启）；重试是重新
+执行控制器端 `flash.py`，不是客户端直接发送字符 `M`。
+
+命令超时 `COMMAND_TIMEOUT_S` 是代码常量
 （`src/xarm_upgrader/config/constants.py`），不再通过配置文件设置：
-`[common]` 中出现 `command_timeout_s` 或 `flash_retry` 会按未知键拒绝。
-`FLASH_RETRY` 固定为 `0`，不受 `retry` 影响，也不存在软复位/硬复位重试
-模式。详见 `DRIVER_FLASH.md §7`。
+`[common]` 中出现 `command_timeout_s` 会按未知键拒绝。详见
+`DRIVER_FLASH.md §7`。
 
 Safe 与 PWR 同属电源管理固件族，平台建议 `safe_mini` 与 `pwr_mini` 保持
 次版本相同（`major.minor` 一致），版本差距过大可能不兼容。每次运行涉及

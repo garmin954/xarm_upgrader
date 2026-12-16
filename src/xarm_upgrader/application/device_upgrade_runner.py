@@ -1,8 +1,9 @@
 """按计划顺序串行执行单台设备的模块。
 
 逐项执行 ``UpgradePlan.items``，把每个 ``InstallReport`` 转成 ``ModuleRun``；
-任一模块失败立即停止，不重启控制器、不恢复驱动、不重试。不获取设备锁、
-不重启、不读版本——这些跨模块时机属于编排层。
+任一模块失败立即停止，不重启控制器、不恢复驱动、不在模块层重跑失败模块
+（驱动烧写内部按 ``common.retry`` 重新执行 ``flash.py`` 除外）。不获取
+设备锁、不重启、不读版本——这些跨模块时机属于编排层。
 """
 
 from __future__ import annotations
@@ -18,7 +19,7 @@ from xarm_upgrader.application.models import (
     ModuleRun,
 )
 from xarm_upgrader.application.report_projection import install_report_lines
-from xarm_upgrader.config.constants import COMMAND_TIMEOUT_S, FLASH_RETRY
+from xarm_upgrader.config.constants import COMMAND_TIMEOUT_S
 from xarm_upgrader.domain.cancellation import CancellationCheck
 from xarm_upgrader.domain.enums.modules import UpgradeItemType
 from xarm_upgrader.domain.enums.states import ModuleState
@@ -224,8 +225,9 @@ class DeviceUpgradeRunner:
     ) -> UpgradeContext:
         """构造一次模块安装的上下文。
 
-        ``versions`` 来自计划快照；超时与驱动重试使用固定常量，不由配置覆盖。
-        安装器与清理钩子共用同一个构造函数，避免两处出现不同的超时值。
+        ``versions`` 来自计划快照；命令超时使用固定常量，驱动烧写重试次数
+        取配置 ``common.retry``。安装器与清理钩子共用同一个构造函数，避免
+        两处出现不同的超时或重试值。
         """
         return UpgradeContext(
             device=plan.device,
@@ -236,7 +238,7 @@ class DeviceUpgradeRunner:
             flash_tool_dir=request.config.paths.flash_tool_dir,
             command_timeout_s=COMMAND_TIMEOUT_S,
             transfer_timeout_s=COMMAND_TIMEOUT_S,
-            flash_retry=FLASH_RETRY,
+            driver_retry=request.config.common.retry,
             cancellation=cancellation,
         )
 

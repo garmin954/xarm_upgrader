@@ -590,8 +590,8 @@ def test_config_methods_use_stored_ini_and_reload_config(
     assert upgrader.get_target_versions()["firmware"] == "2.8.0"
 
     with pytest.raises(ConfigurationError):
-        upgrader.set_config_item("common", "flash_retry", "1")
-    assert "flash_retry" not in upgrader.get_config_items()["common"]
+        upgrader.set_config_item("common", "unknown_option", "1")
+    assert "unknown_option" not in upgrader.get_config_items()["common"]
     assert "command_timeout_s" not in upgrader.get_config_items()["common"]
 
 

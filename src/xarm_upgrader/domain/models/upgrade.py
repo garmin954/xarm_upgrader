@@ -103,14 +103,15 @@ class UpgradeContext:
     flash_tool_dir: Path
     command_timeout_s: float
     transfer_timeout_s: float
-    flash_retry: int
+    #: 单块驱动板首次失败后重新执行 ``flash.py`` 的最大次数；总尝试次数
+    #: 为 ``driver_retry + 1``。该值来自 ``common.retry``。
+    driver_retry: int
     cancellation: CancellationCheck
     dry_run: bool = False
 
     def __post_init__(self) -> None:
-        # 自动驱动烧写重试保持为 0，直到硬件团队书面确认新策略。
-        if self.flash_retry != 0:
+        if self.driver_retry < 0:
             raise ConfigurationError(
-                "flash_retry must be 0 in the initial release",
+                "driver_retry must not be negative",
                 stage="configuration",
             )

@@ -47,7 +47,7 @@ def _context(tmp_path: Path) -> UpgradeContext:
         flash_tool_dir=tmp_path / "tools",
         command_timeout_s=60,
         transfer_timeout_s=60,
-        flash_retry=0,
+        driver_retry=0,
         cancellation=_NeverCancelled(),
     )
 

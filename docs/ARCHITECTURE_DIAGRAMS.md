@@ -326,9 +326,9 @@ flowchart TD
     GATE -->|否 / 读不到| FAIL1["FAILED<br/>上传前阻断"]
     GATE -->|是| PREP["按架构上传 arm_tool/x86_tool.tar.gz<br/>解压 flash.py<br/>按远端名上传 BIN（同名只传一次）"]
 
-    PREP --> LOOP["逐板执行 flash.py<br/>axis board_id 0 600 [io_version]"]
+    PREP --> LOOP["逐板执行 flash.py<br/>axis board_id {0|1} 600 [io_version]<br/>失败按 common.retry 重执行"]
     LOOP --> VERDICT{"退出码 0<br/>ALL_SUCCEED_FLAG:T<br/>无 SINGLE_SUCCEED_FLAG:F?"}
-    VERDICT -->|否| FAIL2["该板 FAILED<br/>立即停止，不重试"]
+    VERDICT -->|否，重试耗尽| FAIL2["该板 FAILED<br/>attempts=N，立即停止"]
     VERDICT -->|是| MORE{"还有板?"}
     MORE -->|是| LOOP
     MORE -->|否| OK["FlashSession.succeeded"]
@@ -341,7 +341,8 @@ flowchart TD
 
 - `flash.py` 失败时进程退出码仍是 0，所以**不能**用退出码判断烧写成功；
   必须同时满足 `ALL_SUCCEED_FLAG:T` 且没有 `SINGLE_SUCCEED_FLAG:F`。
-- 任一板失败立即停止后续板卡；不重试、不恢复 `amba-pl011`、不重启服务。
+- 单板失败后按 `common.retry` 重新执行 `flash.py`（前 3 次软重启参数、第 4 次起
+  硬重启参数）；重试耗尽仍失败则立即停止后续板卡，不恢复 `amba-pl011`、不重启服务。
 - 真正是否生效只由重启后的版本复检确认。
 - 9 号末端板需要当前 End IO 版本选择 Boot ID；版本不可解析时拒绝烧写，
   不填默认值。

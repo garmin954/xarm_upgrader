@@ -72,7 +72,7 @@ def _context(tmp_path: Path, *, axis_count: int = 7) -> UpgradeContext:
         flash_tool_dir=tmp_path / "tools",
         command_timeout_s=60,
         transfer_timeout_s=60,
-        flash_retry=0,
+        driver_retry=0,
         cancellation=_NeverCancelled(),
     )
 
@@ -297,6 +297,7 @@ def test_failed_flash_reports_board_and_manual_inspection(tmp_path: Path) -> Non
     assert report.error_code is not None
     assert report.requires_reboot_verification is False
     assert "manual inspection" in (report.reason or "")
+    assert "attempts=1" in (report.reason or "")
     assert any(step.name == "flash_board_10" and not step.succeeded for step in report.steps)
 
 
@@ -314,6 +315,16 @@ def test_servo_report_does_not_fake_a_single_current_version(tmp_path: Path) -> 
         object(), _context(tmp_path), _package(UpgradeItemType.SERVO, tmp_path)
     )
     assert report.version_before is None
+
+
+def test_report_step_message_includes_attempts(tmp_path: Path) -> None:
+    """安装报告步骤文本必须带尝试次数，供失败日志与审计核对。"""
+    report = SafeUpgrader(flash_tool=RecordingFlashTool(succeeded=False)).install(
+        object(), _context(tmp_path), _package(UpgradeItemType.SAFE, tmp_path)
+    )
+
+    step = next(step for step in report.steps if step.name == "flash_board_10")
+    assert "attempts=1" in (step.message or "")
 
 
 def test_report_records_every_board_step(tmp_path: Path) -> None:

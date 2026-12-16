@@ -17,7 +17,8 @@
 安全边界：
 
 * 预览只读，不获取锁、不上传、不烧写、不重启；
-* 失败即停，不重试、不自动恢复；由操作员按 H23 处理；
+* 单板失败按 ``common.retry`` 重新执行 ``flash.py``；重试耗尽仍失败即停，
+  不自动恢复；由操作员按 H23 处理；
 * 不使能、不运动、不清理设备文件；
 * ``--confirm-version`` 必须等于内联配置中的 safe 目标；
 * 只烧写 10 号板；不触碰 PWR/End IO/Servo。
@@ -45,7 +46,7 @@ from typing import Any
 
 from xarm_upgrader.application.cancellation_service import CancellationToken
 from xarm_upgrader.application.reboot_service import RebootService
-from xarm_upgrader.config.constants import COMMAND_TIMEOUT_S, FLASH_RETRY
+from xarm_upgrader.config.constants import COMMAND_TIMEOUT_S
 from xarm_upgrader.config.loader import load_config_text
 from xarm_upgrader.config.models import AppConfig
 from xarm_upgrader.devices.device_factory import XArmControllerFactory
@@ -341,7 +342,7 @@ def execute(
             flash_tool_dir=config.paths.flash_tool_dir,
             command_timeout_s=COMMAND_TIMEOUT_S,
             transfer_timeout_s=COMMAND_TIMEOUT_S,
-            flash_retry=FLASH_RETRY,
+            driver_retry=config.common.retry,
             cancellation=token,
         )
         try:

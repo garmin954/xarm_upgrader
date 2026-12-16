@@ -68,7 +68,7 @@ from xarm_upgrader.application.preflight_service import (
     PreflightService,
 )
 from xarm_upgrader.application.reboot_service import RebootOutcome, RebootService
-from xarm_upgrader.config.constants import COMMAND_TIMEOUT_S, FLASH_RETRY
+from xarm_upgrader.config.constants import COMMAND_TIMEOUT_S
 from xarm_upgrader.config.loader import load_config_text
 from xarm_upgrader.config.models import AppConfig
 from xarm_upgrader.devices.device_factory import XArmControllerFactory
@@ -585,7 +585,7 @@ def _flash_one_axis(
             Step(
                 "failure-stop",
                 True,
-                detail="flashing failed: no retry, no further axes, no automatic reboot; "
+                detail="flashing failed after retries: no further axes, no automatic reboot; "
                 "the operator must reboot the controller manually and hard-reboot if that "
                 "does not restore the joint driver and services",
             )
@@ -650,7 +650,7 @@ def _context(
         flash_tool_dir=config.paths.flash_tool_dir,
         command_timeout_s=COMMAND_TIMEOUT_S,
         transfer_timeout_s=COMMAND_TIMEOUT_S,
-        flash_retry=FLASH_RETRY,
+        driver_retry=config.common.retry,
         cancellation=cancellation,
     )
 
@@ -780,8 +780,9 @@ def _report(
             "the controller cannot read servo versions in that state (code 10).",
             "After a successful single-axis flash the controller runs a mixed servo "
             "version set; follow up with the full 7-axis upgrade or flash this axis back.",
-            "On flashing failure the tool stops the device without retry, further axes, "
-            "or automatic reboot; the operator should reboot the controller manually "
+            "Flashing failure reruns flash.py up to common.retry times; after retries are "
+            "exhausted the tool stops the device without further axes or automatic reboot; "
+            "the operator should reboot the controller manually "
             "(which restores the joint driver and services) and hard-reboot if that fails.",
         ],
     }
