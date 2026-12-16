@@ -49,8 +49,8 @@ BREAKING CHANGE: command_timeout_s 改为代码常量，旧配置文件会被拒
 3. 生成或更新 `CHANGELOG.md`；
 4. 执行 `python -m build` 生成 wheel 与 sdist 到 `dist/`；
 5. 提交 `chore(release): vX.Y.Z`，创建 `vX.Y.Z` tag 并推送到远端；
-6. 创建 GitHub Release，上传 `dist/*` 构建产物，Release Notes 与
-   `CHANGELOG.md` 使用同一版本内容。
+6. 创建 GitHub Release，Release Notes 与 `CHANGELOG.md` 使用同一版本内容；
+7. 执行 `semantic-release publish`，把 `dist/*` 构建产物上传到该 Release。
 
 如果没有 `feat` / `fix` / `perf` 或破坏性变更，发布任务不会创建新版本。
 
@@ -79,6 +79,7 @@ semantic-release --noop version
 ```bash
 export GH_TOKEN=<有 contents:write 权限的 GitHub Token>
 semantic-release version
+semantic-release publish
 ```
 
 通常不需要本地发布，合并到 `main` 后由 GitHub Actions 自动完成。
