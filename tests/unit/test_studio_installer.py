@@ -30,10 +30,12 @@ from xarm_upgrader.upgrades.studio.installer import (
     REMOTE_RELEASE_CONFIG,
     REMOTE_SCRIPT_PATH,
     REMOTE_SOFTWARE_DIR,
-    REMOTE_X86_DAEMON_SCRIPT,
-    REMOTE_X86_DAEMON_TMP,
     X86_DAEMON_START_SCRIPT,
     StudioInstaller,
+)
+from xarm_upgrader.upgrades.studio.layout import (
+    REMOTE_X86_DAEMON_SCRIPT,
+    REMOTE_X86_DAEMON_TMP,
 )
 from xarm_upgrader.upgrades.studio.package import KEY_FILES
 
@@ -200,6 +202,31 @@ def test_install_happy_path_keeps_backup(tmp_path: Path) -> None:
     ]
 
 
+def test_install_stops_through_injected_studio_service(tmp_path: Path) -> None:
+    """安装事务只依赖 StudioService.stop()，不依赖其内部进程命令。"""
+    from xarm_upgrader.upgrades.studio import StudioStopResult
+
+    class FakeService:
+        def __init__(self) -> None:
+            self.calls: list[tuple[object, float]] = []
+
+        def stop(self, device: object, *, command_timeout_s: float) -> StudioStopResult:
+            self.calls.append((device, command_timeout_s))
+            return StudioStopResult()
+
+    device = FakeDevice()
+    service = FakeService()
+
+    report = StudioInstaller(service=service).install(  # type: ignore[arg-type]
+        device,
+        _context(tmp_path),
+        _package(tmp_path),
+    )
+
+    assert report.error_code is None
+    assert service.calls == [(device, 60.0)]
+
+
 def test_install_records_remote_log_tail(tmp_path: Path) -> None:
     device = FakeDevice()
     device.remote_log = "start install\nupdate xarmcore"
@@ -230,6 +257,27 @@ def test_install_uses_validated_metadata_without_reopening_package(
     report = StudioInstaller().install(FakeDevice(), _context(tmp_path), package)
 
     assert report.error_code is None
+
+
+def test_validated_metadata_version_mismatch_is_rejected_before_upload(
+    tmp_path: Path,
+) -> None:
+    package = _package(tmp_path)
+    inspection = PackageInspection(
+        declared_version=Version.parse("2.9.0"),
+        key_file_sizes=tuple((name, KEY_SIZES[name]) for name in KEY_FILES),
+    )
+    device = FakeDevice()
+
+    report = StudioInstaller().install(
+        device,
+        _context(tmp_path),
+        replace(package, inspection=inspection),
+    )
+
+    assert report.failure_step == "check_package"
+    assert report.error_code is ErrorCode.STUDIO_INSTALL_FAILED
+    assert device.uploads == []
 
 
 def test_rollback_uses_three_separate_commands(tmp_path: Path) -> None:
@@ -620,3 +668,53 @@ def test_x86_daemon_rewrite_failure_triggers_rollback(tmp_path: Path) -> None:
     assert f"rm -rf {REMOTE_SOFTWARE_DIR}" in commands
     assert f"mv {REMOTE_BACKUP_DIR} {REMOTE_SOFTWARE_DIR}" in commands
     assert f"rm -f {REMOTE_X86_DAEMON_TMP}" in commands
+
+
+def test_after_verification_failure_carries_stable_error_code() -> None:
+    device = FakeDevice()
+    device.fail_on[f"rm -rf {REMOTE_BACKUP_DIR}"] = RemoteCommandResult(1, stderr="rm denied")
+
+    steps = StudioInstaller().after_verification(device, _context(Path(".")))
+
+    assert len(steps) == 1
+    assert steps[0].succeeded is False
+    assert steps[0].error_code is ErrorCode.STUDIO_CLEANUP_FAILED
+    assert steps[0].message == "rm denied"
+
+
+def test_release_config_read_transport_error_returns_failure_report(tmp_path: Path) -> None:
+    """安装前读取基线时传输异常也必须落成报告并保留已有步骤。"""
+    device = FakeDevice()
+    device.raise_on = "cat "
+    package = replace(_package(tmp_path), sha256="a" * 64)
+    context = _context(tmp_path)
+
+    report = StudioInstaller().install(device, context, package)
+
+    assert report.failure_step == "read_release_config"
+    assert report.error_code is ErrorCode.REMOTE_COMMAND_FAILED
+    assert report.package_sha256 == "a" * 64
+    assert report.version_before == context.versions.studio
+    assert _step_names(report) == [
+        "inspect_package",
+        "check_backup",
+        "read_release_config",
+    ]
+    failed_step = report.steps[-1]
+    assert failed_step.error_code is ErrorCode.REMOTE_COMMAND_FAILED
+    assert device.uploads == []
+    assert not any(command.startswith("NAME=") for command, _ in device.commands)
+
+
+def test_early_install_failure_keeps_package_digest_and_version(tmp_path: Path) -> None:
+    device = FakeDevice()
+    device.fail_on[f"test -e {REMOTE_BACKUP_DIR}"] = RemoteCommandResult(1, stderr="denied")
+    package = replace(_package(tmp_path), sha256="b" * 64)
+    context = _context(tmp_path)
+
+    report = StudioInstaller().install(device, context, package)
+
+    assert report.failure_step == "check_backup"
+    assert report.package_sha256 == "b" * 64
+    assert report.version_before == context.versions.studio
+    assert _step_names(report) == ["inspect_package"]

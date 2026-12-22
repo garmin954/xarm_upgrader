@@ -39,7 +39,7 @@ from xarm_upgrader.upgrades.package_rules import (
     sha256_of,
     validate_readable_package,
 )
-from xarm_upgrader.upgrades.studio.package import read_package_info
+from xarm_upgrader.upgrades.studio.package import read_package_info, validate_package_version
 
 
 @dataclass(frozen=True, slots=True)
@@ -291,18 +291,7 @@ def _validate_firmware(
 def _validate_studio(path: Path, target: Version) -> PackageInspection:
     """Studio 双层结构、关键文件与自述版本校验。"""
     info = read_package_info(path)
-    declared = Version.try_parse(info.version)
-    if not declared.is_parseable:
-        raise ResourceValidationError(
-            f"studio package {path} declares an unparseable version {info.version!r}",
-            stage="studio_package",
-        )
-    if not declared.same_as(target):
-        raise ResourceValidationError(
-            f"studio package {path} declares version {declared.normalized} "
-            f"but the configured target is {target.normalized}",
-            stage="studio_package",
-        )
+    declared = validate_package_version(info, target, path)
     return PackageInspection(
         declared_version=declared,
         key_file_sizes=tuple(info.key_file_sizes.items()),

@@ -41,3 +41,12 @@ def test_remote_paths_share_the_expected_roots() -> None:
     assert expected_config == layout.REMOTE_RELEASE_CONFIG
     assert layout.REMOTE_SCRIPT_PATH.startswith("/home/uf/")
     assert layout.REMOTE_LOG_PATH.startswith("/home/uf/")
+    assert layout.REMOTE_X86_DAEMON_SCRIPT == "/etc/local.d/xarmdaemon.start"
+    assert layout.REMOTE_X86_DAEMON_TMP.startswith("/home/uf/")
+
+
+def test_x86_daemon_script_uses_layout_software_path() -> None:
+    from xarm_upgrader.upgrades.studio.installer import X86_DAEMON_START_SCRIPT
+
+    assert f'"{layout.REMOTE_SOFTWARE_DIR}/studio"' in X86_DAEMON_START_SCRIPT
+    assert f'"{layout.REMOTE_SOFTWARE_DIR}/xarmdaemon/xarmdaemon"' in X86_DAEMON_START_SCRIPT

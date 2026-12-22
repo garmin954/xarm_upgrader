@@ -16,6 +16,13 @@ REMOTE_UPLOAD_DIR = "/home/uf/.UFACTORY"
 REMOTE_SCRIPT_PATH = "/home/uf/install_studio.sh"
 REMOTE_LOG_PATH = "/home/uf/install_studio.log"
 REMOTE_RELEASE_CONFIG = f"{REMOTE_ROOT}/config/release_config.json"
+#: Studio 包安装后随包部署的启动脚本（包内 ``xarm/xarm_studio_start.sh``）。
+REMOTE_START_SCRIPT = f"{REMOTE_ROOT}/xarm_studio_start.sh"
+#: 后台启动 Studio 服务时重定向输出的诊断日志。
+REMOTE_START_LOG = "/tmp/xarm_studio_start.log"
+#: x86_64 控制器上的守护启动脚本与临时上传路径（参考旧生产工具）。
+REMOTE_X86_DAEMON_SCRIPT = "/etc/local.d/xarmdaemon.start"
+REMOTE_X86_DAEMON_TMP = "/home/uf/xarmdaemon.start.tmp"
 
 #: 关键文件：逻辑名 -> (远端相对路径, 包内成员名)。顺序固定，便于复检与日志对齐。
 KEY_FILES: dict[str, tuple[str, str]] = {
@@ -34,5 +41,9 @@ __all__ = [
     "REMOTE_ROOT",
     "REMOTE_SCRIPT_PATH",
     "REMOTE_SOFTWARE_DIR",
+    "REMOTE_START_LOG",
+    "REMOTE_START_SCRIPT",
     "REMOTE_UPLOAD_DIR",
+    "REMOTE_X86_DAEMON_SCRIPT",
+    "REMOTE_X86_DAEMON_TMP",
 ]

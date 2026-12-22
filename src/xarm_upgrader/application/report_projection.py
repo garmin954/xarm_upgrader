@@ -32,8 +32,9 @@ def install_report_lines(report: InstallReport) -> tuple[str, ...]:
     for step in report.steps:
         status = "ok" if step.succeeded else "FAILED"
         exit_status = "-" if step.exit_status is None else str(step.exit_status)
+        code = "" if step.error_code is None else f" [{step.error_code.value}]"
         detail = f": {step.message}" if step.message else ""
-        lines.append(f"step {step.name}: exit={exit_status} {status}{detail}")
+        lines.append(f"step {step.name}: exit={exit_status} {status}{code}{detail}")
     if report.failure_step is not None:
         lines.append(f"failure_step: {report.failure_step}")
     for warning in report.warnings:

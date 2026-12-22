@@ -12,11 +12,14 @@ from pathlib import Path
 import pytest
 
 from xarm_upgrader.domain.exceptions import ResourceValidationError
+from xarm_upgrader.domain.models.version import Version
 from xarm_upgrader.upgrades.studio.package import (
     KEY_FILES,
     OUTER_INNER_MEMBER,
     OUTER_VERSION_MEMBER,
+    StudioPackageInfo,
     read_package_info,
+    validate_package_version,
 )
 
 KEY_SIZES = {
@@ -74,6 +77,21 @@ def _write(tmp_path: Path, data: bytes, name: str = "xarmstudio-aarch64-2.8.2.ta
     path = tmp_path / name
     path.write_bytes(data)
     return path
+
+
+def test_validate_package_version_returns_normalized_declared() -> None:
+    info = StudioPackageInfo(version="2.8.2", key_file_sizes={})
+
+    declared = validate_package_version(info, Version.parse("2.8.2"), Path("pkg.tar.gz"))
+
+    assert declared.normalized == "2.8.2"
+
+
+def test_validate_package_version_rejects_unparseable_version() -> None:
+    info = StudioPackageInfo(version="*.*.*", key_file_sizes={})
+
+    with pytest.raises(ResourceValidationError, match="unparseable"):
+        validate_package_version(info, Version.parse("2.8.2"), Path("pkg.tar.gz"))
 
 
 def test_reads_version_and_key_sizes(tmp_path: Path) -> None:

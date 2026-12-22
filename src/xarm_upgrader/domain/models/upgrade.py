@@ -24,6 +24,8 @@ class InstallStep:
     exit_status: int | None = None
     succeeded: bool = True
     message: str | None = None
+    #: 失败步骤的稳定错误码；成功步骤通常为 ``None``。
+    error_code: ErrorCode | None = None
 
 
 @dataclass(frozen=True, slots=True)

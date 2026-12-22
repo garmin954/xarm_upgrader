@@ -235,8 +235,19 @@ UPGRADE_ORDER = (
   散文。未来 JSON 审计只需替换 renderer，不改调用点。
 - Studio 的远端布局与关键文件清单集中在 `upgrades/studio/layout.py`；
   安装器只暴露 `install()` 与复检后的 `after_verification()` 两个事务边界，
-  `StudioUpgrader` 只负责转交。安装脚本与关键文件清单的一致性由单元测试
+  `StudioUpgrader` 只负责转交。Studio 服务进程的停止、启动、恢复轮询与稳定
+  结果状态集中在 `upgrades/studio/service.py::StudioService`；安装事务只调用
+  其 `stop()`，诊断脚本与未来命令经 `studio` 包导出的 seam 调用 `restart()`，
+  当前生产编排暂不调用服务重启。安装脚本与关键文件清单的一致性由单元测试
   固定。
+- Studio 结果在 seam 上携带稳定状态：`StudioRestartResult` 提供
+  `succeeded` / `failure_step` / `error_code` / `reason`，步骤列表只作进度
+  明细；`InstallStep` 也保留失败步骤的 `error_code`。预检与安装共用
+  `upgrades/studio/package.py::validate_package_version`，安装器直接消费
+  `Package.inspection` 中的 Studio 元数据，不重新扫描包。
+- 固件与 Studio 的 x86_64 开机启动脚本部署共用
+  `upgrades/boot_script.py::deploy_boot_script`：临时上传、root 属主、`0744`
+  权限与失败清理集中一份实现，脚本正文与目标路径仍由各自模块提供。
 - 日志 handler 的生命周期由 `RunOutput` 持有：只有日志目录模式会打开
   `logging_run()` 并只附加/移除本次运行的 handler，不替换其它 handler，
   也不修改 `propagate`。`cli_runtime.py` 打开一次输出生命周期并把 reporter

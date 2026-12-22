@@ -7,7 +7,6 @@
 
 from __future__ import annotations
 
-import contextlib
 import json
 import tempfile
 import time
@@ -20,12 +19,12 @@ from xarm_upgrader.domain.enums.modules import UpgradeItemType
 from xarm_upgrader.domain.exceptions import (
     RemoteCommandError,
     ResourceValidationError,
-    TransferError,
     UpgradeError,
 )
 from xarm_upgrader.domain.models.commands import RemoteCommandResult
 from xarm_upgrader.domain.models.packages import Package
 from xarm_upgrader.domain.models.upgrade import InstallReport, InstallStep, UpgradeContext
+from xarm_upgrader.domain.models.version import Version
 from xarm_upgrader.domain.ports import DeviceSession
 from xarm_upgrader.infrastructure.ssh.output import OUTPUT_TAIL_LINES, collect_output_tail
 from xarm_upgrader.progress import (
@@ -34,6 +33,7 @@ from xarm_upgrader.progress import (
     ProgressReporter,
 )
 from xarm_upgrader.upgrades.base import BaseUpgrader
+from xarm_upgrader.upgrades.boot_script import BootScriptSpec, deploy_boot_script
 from xarm_upgrader.upgrades.studio.layout import (
     KEY_FILES,
     REMOTE_BACKUP_DIR,
@@ -43,18 +43,22 @@ from xarm_upgrader.upgrades.studio.layout import (
     REMOTE_SCRIPT_PATH,
     REMOTE_SOFTWARE_DIR,
     REMOTE_UPLOAD_DIR,
+    REMOTE_X86_DAEMON_SCRIPT,
+    REMOTE_X86_DAEMON_TMP,
 )
-from xarm_upgrader.upgrades.studio.package import StudioPackageInfo, read_package_info
+from xarm_upgrader.upgrades.studio.package import (
+    read_package_info,
+    validate_package_version,
+)
 from xarm_upgrader.upgrades.studio.script import INSTALL_SCRIPT
+from xarm_upgrader.upgrades.studio.service import StudioService
 
-#: x86_64 控制器 Studio 守护启动脚本与临时上传路径（参考旧生产工具）。
-REMOTE_X86_DAEMON_SCRIPT = "/etc/local.d/xarmdaemon.start"
-REMOTE_X86_DAEMON_TMP = "/home/uf/xarmdaemon.start.tmp"
-X86_DAEMON_START_SCRIPT = """#!/bin/sh
+#: x86_64 控制器 Studio 守护启动脚本正文（路径来自 ``studio.layout``）。
+X86_DAEMON_START_SCRIPT = f"""#!/bin/sh
 
-run_path="/home/uf/.UFACTORY/xarm/software/studio"
-file_run="/home/uf/.UFACTORY/xarm/software/studio/xarmdaemon"
-file="/home/uf/.UFACTORY/xarm/software/xarmdaemon/xarmdaemon"
+run_path="{REMOTE_SOFTWARE_DIR}/studio"
+file_run="{REMOTE_SOFTWARE_DIR}/studio/xarmdaemon"
+file="{REMOTE_SOFTWARE_DIR}/xarmdaemon/xarmdaemon"
 if [ -f "$file" ]; then
     sudo -u uf mkdir -p $run_path
     sudo chmod u+x $file
@@ -66,20 +70,33 @@ if [ -f "$file_run" ]; then
 fi
 """
 
+#: Studio x86_64 守护启动脚本的部署参数；步骤由共享部署 module 执行。
+_X86_DAEMON_DEPLOYMENT = BootScriptSpec(
+    content=X86_DAEMON_START_SCRIPT,
+    local_filename="xarmdaemon.start",
+    remote_tmp_path=REMOTE_X86_DAEMON_TMP,
+    remote_path=REMOTE_X86_DAEMON_SCRIPT,
+    temp_prefix="xarm-studio-init-",
+    failure_label="x86 daemon boot script rewrite failed",
+)
+
 
 class StudioInstaller:
-    """在控制器上安装 Studio 离线包；不负责重启，安装阶段也不清理备份。
+    """在控制器上安装 Studio 离线包；不负责控制器重启，安装阶段也不清理备份。
 
-    对外只有两个事务边界：``install()`` 与复检后的 ``after_verification()``。
-    其余远端布局与关键文件清单由 ``studio.layout`` 统一提供。
+    ``install()`` 与复检后的 ``after_verification()`` 是安装事务边界；
+    Studio 服务进程的停止与重启由独立注入的 ``StudioService`` 负责，安装前
+    只调用其 ``stop()``；远端布局与关键文件清单由 ``studio.layout`` 提供。
     """
 
     def __init__(
         self,
         *,
         reporter: ProgressReporter = DEFAULT_PROGRESS_REPORTER,
+        service: StudioService | None = None,
     ) -> None:
         self._reporter = reporter
+        self._service = service or StudioService()
 
     def _log(self, device: DeviceSession) -> ProgressLogger:
         """当前设备的 studio 模块日志；不依赖全局 logger。"""
@@ -101,30 +118,56 @@ class StudioInstaller:
         package_path = Path(package.path)
         studio_log = self._log(device)
 
-        try:
-            package_info = _package_info(package, package_path)
-        except ResourceValidationError as exc:
-            return _failed(
-                started,
-                package_path,
-                steps,
-                step="inspect_package",
-                reason=str(exc),
-                error_code=exc.code,
-            )
-        if package_info.version != package.version.normalized:
-            return _failed(
-                started,
-                package_path,
-                steps,
-                step="check_package",
-                reason=(
-                    "package inner version does not match the planned version: "
-                    f"package={package_info.version}, planned={package.version.normalized}"
-                ),
-                error_code=ErrorCode.STUDIO_INSTALL_FAILED,
-            )
-        steps.append(InstallStep(name="inspect_package", message=package_info.version))
+        inspection = package.inspection
+        if inspection is not None and inspection.key_file_sizes:
+            if not inspection.declared_version.same_as(package.version):
+                return _failed(
+                    started,
+                    package_path,
+                    steps,
+                    step="check_package",
+                    reason=(
+                        "package inner version does not match the planned version: "
+                        f"package={inspection.declared_version.normalized}, "
+                        f"planned={package.version.normalized}"
+                    ),
+                    error_code=ErrorCode.STUDIO_INSTALL_FAILED,
+                    package_sha256=package.sha256,
+                    version_before=context.versions.studio,
+                )
+            package_version = inspection.declared_version
+            key_file_sizes = dict(inspection.key_file_sizes)
+        else:
+            try:
+                package_info = read_package_info(package_path)
+            except ResourceValidationError as exc:
+                return _failed(
+                    started,
+                    package_path,
+                    steps,
+                    step="inspect_package",
+                    reason=str(exc),
+                    error_code=exc.code,
+                    package_sha256=package.sha256,
+                    version_before=context.versions.studio,
+                )
+            try:
+                package_version = validate_package_version(
+                    package_info, package.version, package_path
+                )
+            except ResourceValidationError as exc:
+                return _failed(
+                    started,
+                    package_path,
+                    steps,
+                    step="check_package",
+                    reason=str(exc),
+                    error_code=ErrorCode.STUDIO_INSTALL_FAILED,
+                    package_sha256=package.sha256,
+                    version_before=context.versions.studio,
+                )
+            key_file_sizes = package_info.key_file_sizes
+        steps.append(InstallStep(name="inspect_package", message=package_version.normalized))
 
         if context.dry_run:
             return InstallReport(
@@ -150,11 +193,33 @@ class StudioInstaller:
                 step="check_backup",
                 reason=str(exc),
                 error_code=exc.code,
+                package_sha256=package.sha256,
+                version_before=context.versions.studio,
             )
 
         # 安装脚本会用包内 config/* 覆盖现场；先留存现场 release_config.json，
         # 供写回时兜底。
-        previous_config = self._read_release_config(device, context)
+        try:
+            previous_config = self._read_release_config(device, context)
+        except RemoteCommandError as exc:
+            steps.append(
+                InstallStep(
+                    name="read_release_config",
+                    succeeded=False,
+                    message=str(exc),
+                    error_code=exc.code,
+                )
+            )
+            return _failed(
+                started,
+                package_path,
+                steps,
+                step="read_release_config",
+                reason=str(exc),
+                error_code=exc.code,
+                package_sha256=package.sha256,
+                version_before=context.versions.studio,
+            )
 
         # 只有 backup_software 成功后 ``software`` 才被移走；在此之前失败绝不能
         # 回滚，否则会 ``rm -rf`` 删掉仍在使用的现场目录。
@@ -164,7 +229,11 @@ class StudioInstaller:
         install_attempted = False
         try:
             studio_log.info("stopping Studio processes")
-            steps.append(self._stop_studio(device, context))
+            stop_result = self._service.stop(
+                device,
+                command_timeout_s=context.command_timeout_s,
+            )
+            steps.append(InstallStep(name="stop_studio", message=stop_result.message))
             studio_log.info(
                 "uploading package %.1f MB", package_path.stat().st_size / (1024 * 1024)
             )
@@ -197,16 +266,16 @@ class StudioInstaller:
                     stage="run_install",
                 )
             studio_log.info("install script finished; verifying key files")
-            steps.append(self._verify_key_files(device, context, package_info))
+            steps.append(self._verify_key_files(device, context, key_file_sizes))
             studio_log.info("key files verified; writing release_config.json")
             config_step = self._write_release_config(
-                device, context, package_info.version, previous_config
+                device, context, package_version.normalized, previous_config
             )
             steps.append(config_step)
             if context.device.architecture is Architecture.X86_64:
                 studio_log.info("rewriting the x86_64 daemon boot script")
                 steps.append(self._rewrite_x86_daemon_script(device, context))
-        except (RemoteCommandError, TransferError, ResourceValidationError) as exc:
+        except UpgradeError as exc:
             if install_attempted and not output_tail:
                 output_tail = collect_output_tail(self._read_remote_log(device, context))
             if backup_created:
@@ -250,7 +319,7 @@ class StudioInstaller:
             )
         studio_log.info(
             "Studio %s files installed; a controller reboot is required to activate them",
-            package_info.version,
+            package_version.normalized,
         )
         return InstallReport(
             item=UpgradeItemType.STUDIO,
@@ -287,6 +356,7 @@ class StudioInstaller:
                     exit_status=result.exit_status,
                     succeeded=False,
                     message=_preview(result),
+                    error_code=ErrorCode.STUDIO_CLEANUP_FAILED,
                 ),
             )
         return (InstallStep(name="cleanup_backup", exit_status=result.exit_status),)
@@ -318,36 +388,6 @@ class StudioInstaller:
             )
             return InstallStep(name="check_backup", message="present")
         return InstallStep(name="check_backup", message="absent")
-
-    def _stop_studio(self, device: DeviceSession, context: UpgradeContext) -> InstallStep:
-        """停止 Studio 相关进程。
-
-        按 ``$11`` 字段做可执行文件名精确匹配，并排除 ``sh``/``bash``/
-        ``awk``/``ps``/``grep``/``sudo``；每个进程名独立执行，单条失败不
-        影响其余。目标进程本来就不存在时 ``kill`` 返回非零属正常，不计为
-        失败，只记录“未能确认”的进程名。
-        """
-        process_names = ("xarmdaemon", "xarmcore", "xarmparam", "xarm_jedi")
-        not_confirmed: list[str] = []
-        for name in process_names:
-            # 用 ``awk -v`` 传进程名，避免把名字拼进正则时产生转义问题。
-            command = (
-                'ps -aux | awk -v n="$NAME" \''
-                "$11 !~ /(^|\\/)(sh|bash|awk|ps|grep|sudo)$/ && "
-                '($11 ~ ("(^|/)" n "([.]py)?$") || $0 ~ (n "[.]py")) '
-                "{ print $2 }' "
-                '| while read -r pid; do kill -9 "$pid" 2>/dev/null || true; done; exit 0'
-            )
-            try:
-                device.execute_command(
-                    f"NAME={name}; {command}",
-                    timeout_s=context.command_timeout_s,
-                    sudo=True,
-                )
-            except RemoteCommandError:
-                not_confirmed.append(name)
-        message = "stopped" if not not_confirmed else f"not confirmed: {','.join(not_confirmed)}"
-        return InstallStep(name="stop_studio", message=message)
 
     def _upload_package(
         self,
@@ -443,7 +483,7 @@ class StudioInstaller:
         self,
         device: DeviceSession,
         context: UpgradeContext,
-        package_info: StudioPackageInfo,
+        key_file_sizes: dict[str, int],
     ) -> InstallStep:
         """校验关键文件存在、非空，且大小等于包内大小。"""
         relative_paths = " ".join(relative for relative, _ in KEY_FILES.values())
@@ -463,7 +503,7 @@ class StudioInstaller:
         remote_sizes = _parse_sizes(result.stdout)
         mismatches: list[str] = []
         for name, (relative, _) in KEY_FILES.items():
-            expected = package_info.key_file_sizes.get(name)
+            expected = key_file_sizes.get(name)
             actual = remote_sizes.get(relative)
             if actual is None:
                 mismatches.append(f"{relative}: not reported")
@@ -544,44 +584,15 @@ class StudioInstaller:
     ) -> InstallStep:
         """在 x86_64 控制器上写入 ``/etc/local.d/xarmdaemon.start``。
 
-        经 SFTP 上传到临时路径，再以 root 移动到目标位置并设置属主与权限；
-        失败抛 ``RemoteCommandError``，由安装事务触发回滚并记为失败。
+        部署步骤由共享的启动脚本部署 module 执行；失败时抛出
+        ``RemoteCommandError``，由安装事务触发回滚并记为失败。
         """
-        with tempfile.TemporaryDirectory(prefix="xarm-studio-init-") as tmp_dir:
-            local_script = Path(tmp_dir) / "xarmdaemon.start"
-            local_script.write_text(X86_DAEMON_START_SCRIPT, encoding="utf-8", newline="\n")
-            device.upload_file(
-                local_script,
-                REMOTE_X86_DAEMON_TMP,
-                timeout_s=context.transfer_timeout_s,
-            )
-        commands = (
-            f"mv {REMOTE_X86_DAEMON_TMP} {REMOTE_X86_DAEMON_SCRIPT}",
-            f"chown root:root {REMOTE_X86_DAEMON_SCRIPT}",
-            f"chmod 0744 {REMOTE_X86_DAEMON_SCRIPT}",
+        return deploy_boot_script(
+            device,
+            _X86_DAEMON_DEPLOYMENT,
+            command_timeout_s=context.command_timeout_s,
+            transfer_timeout_s=context.transfer_timeout_s,
         )
-        try:
-            for command in commands:
-                result = device.execute_command(
-                    command,
-                    timeout_s=context.command_timeout_s,
-                    sudo=True,
-                )
-                if not result.succeeded:
-                    raise RemoteCommandError(
-                        "x86 daemon boot script rewrite failed at "
-                        f"{command.split()[0]}: {_preview(result)}",
-                        stage="rewrite_init_script",
-                    )
-        except RemoteCommandError:
-            # 失败时尽力清理临时脚本；清理失败不能掩盖原始失败原因。
-            with contextlib.suppress(UpgradeError):
-                device.execute_command(
-                    f"rm -f {REMOTE_X86_DAEMON_TMP}",
-                    timeout_s=context.command_timeout_s,
-                )
-            raise
-        return InstallStep(name="rewrite_init_script", message=REMOTE_X86_DAEMON_SCRIPT)
 
     def _rollback(self, device: DeviceSession, context: UpgradeContext) -> InstallStep:
         """回滚到 ``software-bak``，逐条执行并检查退出码。"""
@@ -643,21 +654,6 @@ def _parse_sizes(stdout: str) -> dict[str, int]:
     return sizes
 
 
-def _package_info(package: Package, package_path: Path) -> StudioPackageInfo:
-    """优先使用计划阶段已校验的元数据，避免安装时再次扫描归档。
-
-    没有 ``inspection`` 时回退到 ``read_package_info``，保留最后一道结构
-    校验。
-    """
-    inspection = package.inspection
-    if inspection is not None and inspection.key_file_sizes:
-        return StudioPackageInfo(
-            version=inspection.declared_version.normalized,
-            key_file_sizes=dict(inspection.key_file_sizes),
-        )
-    return read_package_info(package_path)
-
-
 def _preview(result: RemoteCommandResult) -> str:
     """截断输出预览，避免日志过长。"""
     text = (result.stderr or result.stdout).strip()
@@ -672,14 +668,18 @@ def _failed(
     step: str,
     reason: str,
     error_code: ErrorCode,
+    package_sha256: str | None = None,
+    version_before: Version | None = None,
 ) -> InstallReport:
-    """构造安装前失败报告。"""
+    """构造安装前失败报告，保留已解析的包摘要与安装前版本。"""
     return InstallReport(
         item=UpgradeItemType.STUDIO,
         started_at=started,
         finished_at=datetime.now(timezone.utc),
         package_path=package_path,
+        package_sha256=package_sha256,
         steps=tuple(steps),
+        version_before=version_before,
         requires_reboot_verification=False,
         failure_step=step,
         error_code=error_code,

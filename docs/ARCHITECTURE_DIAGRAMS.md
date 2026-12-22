@@ -452,7 +452,7 @@ src/xarm_upgrader/
 │   ├── package_rules.py
 │   ├── package_validation.py
 │   ├── firmware/           # installer / package
-│   ├── studio/             # installer / package / layout / script
+│   ├── studio/             # installer / service / package / layout / script
 │   └── drivers/            # board.py / upgraders.py / flash_tool.py
 │                           # upgrader_base.py / package_rules.py
 ├── infrastructure/

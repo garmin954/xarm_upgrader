@@ -399,8 +399,9 @@ class UpgradeOrchestrator:
             return warnings
         for step in steps:
             if not step.succeeded:
+                code = f" [{step.error_code.value}]" if step.error_code is not None else ""
                 warnings.append(
-                    f"post-verification cleanup step {step.name!r} failed: "
+                    f"post-verification cleanup step {step.name!r} failed{code}: "
                     f"{step.message or 'no detail'}"
                 )
         return warnings

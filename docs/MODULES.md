@@ -71,7 +71,13 @@ Servo / End IO / Safe / PWR 统一通过 `ControllerFlashTool` 调用控制器�
   `xarmstudio-aarch64-*` 或 `xarmstudio-x86_64-*`。
 - `x86_64` 安装成功后额外写入 `/etc/local.d/xarmdaemon.start`（属主
   `root:root`，权限 `0744`）；脚本经 SFTP 上传到临时路径再移动，写入失败
-  触发 Studio 回滚并记失败。
+  触发 Studio 回滚并记失败。固件与 Studio 共用
+  `upgrades/boot_script.py::deploy_boot_script` 完成同样部署与失败清理。
+- Studio 服务进程的停止、启动、版本恢复轮询与稳定结果状态集中在
+  `upgrades/studio/service.py::StudioService`；安装事务只调用其 `stop()`，
+  服务重启目前仅供诊断脚本通过 `studio` 包导出的 seam 调用，未接入生产编排。
+  重启结果携带 `succeeded`、`failure_step`、`error_code` 与 `reason`，不重启
+  控制器；预检与安装共用 `validate_package_version()` 校验包内版本。
 
 ### Servo
 

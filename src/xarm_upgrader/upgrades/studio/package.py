@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import IO
 
 from xarm_upgrader.domain.exceptions import ResourceValidationError
+from xarm_upgrader.domain.models.version import Version
 from xarm_upgrader.upgrades.studio.layout import INNER_PREFIX, KEY_FILES
 
 OUTER_VERSION_MEMBER = "linux/version.txt"
@@ -62,6 +63,27 @@ def read_package_info(package_path: Path) -> StudioPackageInfo:
             stage="archive",
         )
     return StudioPackageInfo(version=version, key_file_sizes=sizes)
+
+
+def validate_package_version(
+    info: StudioPackageInfo,
+    expected: Version,
+    path: Path,
+) -> Version:
+    """解析并校验包内自述版本；版本一致性只在这里定义一份。"""
+    declared = Version.try_parse(info.version)
+    if not declared.is_parseable:
+        raise ResourceValidationError(
+            f"studio package {path} declares an unparseable version {info.version!r}",
+            stage="studio_package",
+        )
+    if not declared.same_as(expected):
+        raise ResourceValidationError(
+            f"studio package {path} declares version {declared.normalized} "
+            f"but the configured target is {expected.normalized}",
+            stage="studio_package",
+        )
+    return declared
 
 
 def _read_version(outer: tarfile.TarFile, path: Path) -> str:
@@ -165,4 +187,5 @@ __all__ = [
     "OUTER_VERSION_MEMBER",
     "StudioPackageInfo",
     "read_package_info",
+    "validate_package_version",
 ]
