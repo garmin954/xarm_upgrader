@@ -14,6 +14,7 @@ from typing import Any
 
 import pytest
 
+from tests.support import BASE_CONFIG
 from xarm_upgrader.config.loader import load_config
 from xarm_upgrader.domain.enums.device import Architecture
 from xarm_upgrader.domain.enums.errors import ErrorCode
@@ -151,9 +152,8 @@ class FakeInstaller:
 
 @pytest.fixture
 def config(tmp_path: Path) -> Any:
-    source = Path(__file__).resolve().parents[2] / "upgrade_config.ini"
     target = tmp_path / "upgrade_config.ini"
-    target.write_text(source.read_text(encoding="utf-8"), encoding="utf-8")
+    target.write_text(BASE_CONFIG, encoding="utf-8")
     return load_config(target)
 
 

@@ -13,6 +13,7 @@ from typing import Any
 
 import pytest
 
+from tests.support import BASE_CONFIG
 from xarm_upgrader.application.reboot_service import RebootService
 from xarm_upgrader.config.loader import load_config
 from xarm_upgrader.domain.enums.device import Architecture
@@ -124,10 +125,9 @@ class FakeFactory:
 
 @pytest.fixture
 def config(tmp_path: Path) -> Any:
-    """使用仓库示例配置，避免测试依赖真实设备。"""
-    source = Path(__file__).resolve().parents[2] / "upgrade_config.ini"
+    """使用测试内置示例配置，避免依赖本地被忽略的配置文件。"""
     target = tmp_path / "upgrade_config.ini"
-    target.write_text(source.read_text(encoding="utf-8"), encoding="utf-8")
+    target.write_text(BASE_CONFIG, encoding="utf-8")
     return load_config(target)
 
 
