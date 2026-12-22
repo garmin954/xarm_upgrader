@@ -34,6 +34,7 @@ from xarm_upgrader.upgrades.studio.installer import (
     REMOTE_RELEASE_CONFIG,
     REMOTE_SCRIPT_PATH,
     REMOTE_SOFTWARE_DIR,
+    STUDIO_INSTALL_TIMEOUT_S,
     X86_DAEMON_START_SCRIPT,
     StudioInstaller,
 )
@@ -65,6 +66,7 @@ class FakeDevice:
         #: 上传内容快照；临时目录在调用返回后即被删除，必须当场读出。
         self.uploaded_bytes: dict[str, bytes] = {}
         self.commands: list[tuple[str, bool]] = []
+        self.command_timeouts: list[tuple[str, float]] = []
         self.started_at = datetime.now()
         self.release_config_text = VALID_RELEASE_CONFIG
         self.key_sizes = {relative: KEY_SIZES[name] for name, (relative, _) in KEY_FILES.items()}
@@ -96,8 +98,8 @@ class FakeDevice:
         timeout_s: float,
         sudo: bool = False,
     ) -> RemoteCommandResult:
-        del timeout_s
         self.commands.append((command, sudo))
+        self.command_timeouts.append((command, timeout_s))
         if self.raise_on and self.raise_on in command:
             raise RemoteCommandError("simulated transport failure", stage="ssh")
         for fragment, result in self.fail_on.items():
@@ -233,6 +235,22 @@ def test_install_happy_path_restarts_verifies_and_cleans_backup(tmp_path: Path) 
     assert commands.count(f"rm -rf {REMOTE_BACKUP_DIR}") == 2
     assert not any("/tmp/linux" in command for command in commands)
     assert any("cleaning Studio upgrade residual" in message for message in reporter.messages())
+
+
+def test_install_script_uses_dedicated_timeout(tmp_path: Path) -> None:
+    """安装脚本在 SD 卡上耗时超过通用 60s，必须使用独立超时。"""
+    device = FakeDevice()
+
+    report = StudioInstaller().install(device, _context(tmp_path), _package(tmp_path))
+
+    assert report.error_code is None
+    install_timeouts = [
+        timeout
+        for command, timeout in device.command_timeouts
+        if command.startswith(f"{REMOTE_SCRIPT_PATH} ")
+    ]
+    assert install_timeouts == [STUDIO_INSTALL_TIMEOUT_S]
+    assert STUDIO_INSTALL_TIMEOUT_S > 60.0
 
 
 def test_install_stops_through_injected_studio_service(tmp_path: Path) -> None:

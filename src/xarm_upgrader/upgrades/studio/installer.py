@@ -55,6 +55,11 @@ from xarm_upgrader.upgrades.studio.package import (
 from xarm_upgrader.upgrades.studio.script import INSTALL_SCRIPT
 from xarm_upgrader.upgrades.studio.service import StudioRestartResult, StudioService
 
+#: Studio 安装脚本专用超时。脚本需在 SD 卡上完成双层 tar 解压、删除旧
+#: ``software``、搬迁文件并清理 ``/tmp/linux``；现场实测约 60s，且固件安装后
+#: I/O 更慢，超过通用 ``COMMAND_TIMEOUT_S``，必须单独留出足够时间。
+STUDIO_INSTALL_TIMEOUT_S = 180.0
+
 #: x86_64 控制器 Studio 守护启动脚本正文（路径来自 ``studio.layout``）。
 X86_DAEMON_START_SCRIPT = f"""#!/bin/sh
 
@@ -610,10 +615,14 @@ class StudioInstaller:
         context: UpgradeContext,
         remote_package: str,
     ) -> RemoteCommandResult:
-        """执行安装脚本；返回原始输出，由调用方判定退出码。"""
+        """执行安装脚本；返回原始输出，由调用方判定退出码。
+
+        安装脚本耗时明显高于普通远端命令，使用独立超时，避免在 SD 卡解压
+        与搬迁文件期间被通用 60s 超时打断并触发回滚。
+        """
         return device.execute_command(
             f"{REMOTE_SCRIPT_PATH} {remote_package} {REMOTE_ROOT}",
-            timeout_s=context.command_timeout_s,
+            timeout_s=max(context.command_timeout_s, STUDIO_INSTALL_TIMEOUT_S),
         )
 
     def _read_remote_log(self, device: DeviceSession, context: UpgradeContext) -> str:

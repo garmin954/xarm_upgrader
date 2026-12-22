@@ -56,7 +56,9 @@ Servo / End IO / Safe / PWR 统一通过 `ControllerFlashTool` 调用控制器�
   `get_studio_info`，读取响应 `data.version`。该值来自 Studio 服务端程序，
   **不是**配置文件字段；不能通过 `xarm_config.json` 读取。
 - 安装脚本参数 `install_studio.sh <pkg> /home/uf/.UFACTORY/xarm`，两层
-  `tar -xhf` 解到 `/tmp/linux`，逐项 `mv`。
+  `tar -xhf` 解到 `/tmp/linux`，逐项 `mv`。安装脚本使用独立超时
+  `STUDIO_INSTALL_TIMEOUT_S = 180s`，不沿用通用 60s 命令超时；现场 SD 卡
+  解压、删除旧 `software` 与搬迁文件实测可接近或超过 60s。
 - 备份：`mv software software-bak`；校验 4 个关键文件
   （`python/bin/python`、`xarmcore/xarmcore`、`xarmdaemon/xarmdaemon`、
   `xarmjedi/xarm_jedi.py`）存在且大小等于包内大小；失败回滚。

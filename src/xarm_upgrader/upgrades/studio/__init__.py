@@ -8,7 +8,10 @@
 
 from __future__ import annotations
 
-from xarm_upgrader.upgrades.studio.installer import StudioUpgrader
+from xarm_upgrader.upgrades.studio.installer import (
+    STUDIO_INSTALL_TIMEOUT_S,
+    StudioUpgrader,
+)
 from xarm_upgrader.upgrades.studio.layout import REMOTE_START_LOG, REMOTE_START_SCRIPT
 from xarm_upgrader.upgrades.studio.package import StudioPackageInfo, read_package_info
 from xarm_upgrader.upgrades.studio.service import (
@@ -23,6 +26,7 @@ from xarm_upgrader.upgrades.studio.service import (
 __all__ = [
     "REMOTE_START_LOG",
     "REMOTE_START_SCRIPT",
+    "STUDIO_INSTALL_TIMEOUT_S",
     "STUDIO_RESTART_POLL_S",
     "STUDIO_RESTART_TIMEOUT_S",
     "StudioPackageInfo",
