@@ -22,7 +22,7 @@
 - **控制器**：DG1000 Mini 通用控制器，控制器 SN 必须为 `DG1000` 开头的 14 位字母/数字。
 - **控制器架构**：`aarch64` 与 `x86_64`；固件包、Studio 包和驱动烧写工具均按设备架构自动选择。
 - **未支持范围**：XS1303、UF850 等更早代际或未列入支持矩阵的机型不得宣称支持；新增机型须完成硬件验证并通过验收。
-- **运行平台**：Windows / Linux Python 客户端；实际 SDK 平台兼容性必须在目标环境验证。
+- **运行平台**：Windows / Linux Python 3.11–3.14 客户端（建议 3.11）；实际 SDK 平台兼容性必须在目标环境验证。
 - **执行方式**：一次运行可处理一个或多个控制器 IP，严格逐台串行，不并发。
 
 ## 升级前安全检查
@@ -38,7 +38,7 @@
 
 ### 从 GitHub 安装
 
-已安装 Python 3.10+ 的目标机器可直接从 GitHub 安装（真实设备操作需要 `device` 额外依赖）：
+已安装 Python 3.11–3.14（建议 3.11）的目标机器可直接从 GitHub 安装（真实设备操作需要 `device` 额外依赖）：
 
 ```bash
 python -m pip install "xarm-upgrader[device] @ git+https://github.com/garmin954/xarm_upgrader.git@main"
