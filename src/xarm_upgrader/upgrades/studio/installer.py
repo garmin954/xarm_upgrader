@@ -1,8 +1,10 @@
-"""xArm Studio 离线安装、备份与回滚。
+"""xArm Studio 离线安装、备份、回滚与服务版本校验。
 
 外层包解到 ``/tmp``，内层 ``/tmp/linux/xarm.tar.gz`` 解到 ``/tmp/linux``，
 再把 ``/tmp/linux/xarm/*`` 移入目标目录；``config`` 按文件覆盖。安装成功
-保留 ``software-bak``，复检通过后清理；失败立即回滚。
+立即重启 Studio 服务并核对目标版本：版本一致后清理 ``software-bak`` 再继续；
+启动失败只记 warning 继续；版本不一致停止当前设备并保留备份。安装过程失败
+立即回滚。
 """
 
 from __future__ import annotations
@@ -51,7 +53,7 @@ from xarm_upgrader.upgrades.studio.package import (
     validate_package_version,
 )
 from xarm_upgrader.upgrades.studio.script import INSTALL_SCRIPT
-from xarm_upgrader.upgrades.studio.service import StudioService
+from xarm_upgrader.upgrades.studio.service import StudioRestartResult, StudioService
 
 #: x86_64 控制器 Studio 守护启动脚本正文（路径来自 ``studio.layout``）。
 X86_DAEMON_START_SCRIPT = f"""#!/bin/sh
@@ -82,11 +84,13 @@ _X86_DAEMON_DEPLOYMENT = BootScriptSpec(
 
 
 class StudioInstaller:
-    """在控制器上安装 Studio 离线包；不负责控制器重启，安装阶段也不清理备份。
+    """在控制器上安装 Studio 离线包；不负责控制器重启。
 
     ``install()`` 与复检后的 ``after_verification()`` 是安装事务边界；
-    Studio 服务进程的停止与重启由独立注入的 ``StudioService`` 负责，安装前
-    只调用其 ``stop()``；远端布局与关键文件清单由 ``studio.layout`` 提供。
+    Studio 服务进程的停止与重启由独立注入的 ``StudioService`` 负责：安装前
+    调用 ``stop()``，安装成功后立即调用 ``restart(expected_version=...)``
+    校验目标版本并根据结果清理备份或停止流程。远端布局与关键文件清单由
+    ``studio.layout`` 提供。
     """
 
     def __init__(
@@ -108,10 +112,13 @@ class StudioInstaller:
         context: UpgradeContext,
         package: Package,
     ) -> InstallReport:
-        """执行结构校验、备份、安装、关键文件校验与配置写回。
+        """执行结构校验、备份、安装、关键文件校验、配置写回与安装后服务校验。
 
-        成功时保留 ``software-bak``，等编排层复检通过后再清理；失败时立即
-        回滚，回滚本身失败返回 ``STUDIO_ROLLBACK_FAILED``。
+        安装事务成功时立即重启 Studio 服务并读取版本与目标版本比较：
+        版本一致则清理 ``software-bak`` 后继续；启动失败只记 warning 继续；
+        版本不一致返回失败报告并保留备份（不自动回滚已安装文件）。安装脚本、
+        关键文件或配置阶段失败仍立即回滚，回滚本身失败返回
+        ``STUDIO_ROLLBACK_FAILED``。
         """
         started = datetime.now(timezone.utc)
         steps: list[InstallStep] = []
@@ -182,20 +189,6 @@ class StudioInstaller:
             )
 
         remote_package = f"{REMOTE_UPLOAD_DIR}/{package_path.name}"
-        try:
-            steps.append(self._ensure_no_stale_backup(device, context))
-        except RemoteCommandError as exc:
-            # 无法确认远端状态时尚未做任何安装写操作，直接失败，不回滚也不上传。
-            return _failed(
-                started,
-                package_path,
-                steps,
-                step="check_backup",
-                reason=str(exc),
-                error_code=exc.code,
-                package_sha256=package.sha256,
-                version_before=context.versions.studio,
-            )
 
         # 安装脚本会用包内 config/* 覆盖现场；先留存现场 release_config.json，
         # 供写回时兜底。
@@ -308,17 +301,50 @@ class StudioInstaller:
         finally:
             self._cleanup_remote_artifacts(device, context, remote_package)
 
+        post_steps, post_warnings, failure_step, failure_code, failure_reason = (
+            self._restart_and_verify_after_install(
+                device,
+                context,
+                package_version,
+                studio_log,
+            )
+        )
+        steps.extend(post_steps)
+        if failure_code is not None:
+            return InstallReport(
+                item=UpgradeItemType.STUDIO,
+                started_at=started,
+                finished_at=datetime.now(timezone.utc),
+                package_path=package_path,
+                package_sha256=package.sha256,
+                steps=tuple(steps),
+                version_before=context.versions.studio,
+                requires_reboot_verification=False,
+                failure_step=failure_step,
+                error_code=failure_code,
+                reason=failure_reason,
+                output_tail=output_tail,
+            )
+
+        backup_cleaned = any(
+            step.name == "cleanup_backup" and step.succeeded for step in post_steps
+        )
         warnings = [
-            "studio version is confirmed only after the controller reboots",
-            f"backup directory {REMOTE_BACKUP_DIR} is kept until the post-reboot "
-            "verification passes",
+            "studio service was restarted and its installed version was verified "
+            "immediately after installation",
+            *post_warnings,
         ]
+        if not backup_cleaned:
+            warnings.append(
+                f"backup directory {REMOTE_BACKUP_DIR} is kept until the post-reboot "
+                "verification passes"
+            )
         if config_step is not None and not config_step.succeeded:
             warnings.append(
                 f"release_config.json was not updated: {config_step.message or 'unknown reason'}"
             )
         studio_log.info(
-            "Studio %s files installed; a controller reboot is required to activate them",
+            "Studio %s files installed and service version verified",
             package_version.normalized,
         )
         return InstallReport(
@@ -339,55 +365,182 @@ class StudioInstaller:
         device: DeviceSession,
         context: UpgradeContext,
     ) -> tuple[InstallStep, ...]:
-        """复检通过后删除 ``software-bak``；这是安装事务的收尾步骤。
+        """复检通过后删除 ``software-bak``；作为早清理未执行或失败时的幂等兜底。
 
-        只应在重启复检确认新版本真的启动成功后调用。安装阶段不触碰备份，
-        否则失败时失去唯一回滚点。
+        安装后版本校验成功时备份已被立即清理；启动失败、版本校验失败或
+        早清理失败时备份保留，本方法仍只在重启复检通过后调用。
         """
-        result = device.execute_command(
-            f"rm -rf {REMOTE_BACKUP_DIR}",
-            timeout_s=context.command_timeout_s,
-            sudo=True,
-        )
-        if not result.succeeded:
-            return (
-                InstallStep(
-                    name="cleanup_backup",
-                    exit_status=result.exit_status,
-                    succeeded=False,
-                    message=_preview(result),
-                    error_code=ErrorCode.STUDIO_CLEANUP_FAILED,
-                ),
-            )
-        return (InstallStep(name="cleanup_backup", exit_status=result.exit_status),)
+        return (self._cleanup_backup(device, context),)
 
-    def _ensure_no_stale_backup(
+    def _restart_and_verify_after_install(
+        self,
+        device: DeviceSession,
+        context: UpgradeContext,
+        package_version: Version,
+        studio_log: ProgressLogger,
+    ) -> tuple[list[InstallStep], list[str], str | None, ErrorCode | None, str | None]:
+        """安装成功后重启 Studio 服务、核对目标版本并清理 ``software-bak``。
+
+        返回 ``(steps, warnings, failure_step, error_code, failure_reason)``。
+        只有“启动成功但读到的版本不是目标版本”会返回失败字段；启动脚本缺失、
+        停止未确认、启动命令失败、等待服务恢复超时或读取版本失败都只记录
+        warning 并继续后续流程。按约定，安装阶段的上传脚本与包已由
+        ``_cleanup_remote_artifacts`` 删除，安装脚本自身清理 ``/tmp/linux``，
+        本方法清理成功时只处理 ``software-bak``。
+        """
+        steps: list[InstallStep] = []
+        warnings: list[str] = []
+        studio_log.info(
+            "restarting Studio service to verify version %s", package_version.normalized
+        )
+        try:
+            result = self._service.restart(
+                device,
+                command_timeout_s=context.command_timeout_s,
+                studio_version_reader=device.read_studio_version,
+                expected_version=package_version,
+            )
+        except UpgradeError as exc:
+            reason = f"Studio service restart failed: {exc}"
+            message = (
+                f"Studio service restart failed; continuing without cleaning the backup "
+                f"[{exc.code.value}]: {reason}"
+            )
+            studio_log.warning("%s", message)
+            steps.append(
+                InstallStep(
+                    name="restart_studio",
+                    succeeded=False,
+                    message=reason,
+                    error_code=exc.code,
+                )
+            )
+            warnings.append(message)
+            return steps, warnings, None, None, None
+
+        self._log_restart_result(studio_log, result)
+        if result.error_code is ErrorCode.STUDIO_UPDATE_VERIFICATION_FAILED:
+            actual = "unknown" if result.version_after is None else result.version_after.normalized
+            reason = result.reason or (
+                f"Studio version is {actual}, expected {package_version.normalized}"
+            )
+            studio_log.warning(
+                "Studio update version verification failed; keeping %s and stopping "
+                "this device: %s",
+                REMOTE_BACKUP_DIR,
+                reason,
+            )
+            steps.append(
+                InstallStep(
+                    name="restart_studio",
+                    message=_restart_summary(result),
+                )
+            )
+            steps.append(
+                InstallStep(
+                    name="verify_studio_version",
+                    succeeded=False,
+                    message=reason,
+                    error_code=result.error_code,
+                )
+            )
+            return (
+                steps,
+                warnings,
+                result.failure_step or "verify_studio_version",
+                result.error_code,
+                reason,
+            )
+
+        if not result.succeeded:
+            code = result.error_code or ErrorCode.STUDIO_RESTART_FAILED
+            reason = result.reason or "Studio service restart failed"
+            message = (
+                f"Studio service restart failed; continuing without cleaning the backup "
+                f"[{code.value}]: {reason}"
+            )
+            studio_log.warning("%s", message)
+            steps.append(
+                InstallStep(
+                    name="restart_studio",
+                    succeeded=False,
+                    message=reason,
+                    error_code=code,
+                )
+            )
+            warnings.append(message)
+            return steps, warnings, None, None, None
+
+        installed_version = result.version_after or package_version
+        studio_log.info(
+            "Studio service restarted and verified at version %s "
+            "(pid=%s, attempts=%d, waited=%.1fs)",
+            installed_version.normalized,
+            result.start_pid or "-",
+            result.read_attempts,
+            result.waited_s,
+        )
+        steps.append(InstallStep(name="restart_studio", message=_restart_summary(result)))
+        steps.append(
+            InstallStep(name="verify_studio_version", message=installed_version.normalized)
+        )
+        studio_log.info("cleaning Studio upgrade residual %s", REMOTE_BACKUP_DIR)
+        cleanup_step = self._cleanup_backup(device, context)
+        steps.append(cleanup_step)
+        if cleanup_step.succeeded:
+            studio_log.info("Studio upgrade residual removed: %s", REMOTE_BACKUP_DIR)
+        else:
+            message = (
+                "Studio backup cleanup failed; continuing: "
+                f"[{ErrorCode.STUDIO_CLEANUP_FAILED.value}] "
+                f"{cleanup_step.message or 'no detail'}"
+            )
+            studio_log.warning("%s", message)
+            warnings.append(message)
+        return steps, warnings, None, None, None
+
+    @staticmethod
+    def _log_restart_result(studio_log: ProgressLogger, result: StudioRestartResult) -> None:
+        """记录 Studio 服务重启各步骤结果，供日志定位启动失败位置。"""
+        for step in result.steps:
+            if step.succeeded:
+                detail = f": {step.message}" if step.message else ""
+                studio_log.info("Studio restart step %s completed%s", step.name, detail)
+            else:
+                studio_log.warning(
+                    "Studio restart step %s failed: %s",
+                    step.name,
+                    step.message or "no detail",
+                )
+
+    def _cleanup_backup(
         self,
         device: DeviceSession,
         context: UpgradeContext,
     ) -> InstallStep:
-        """检测上一轮遗留的 ``software-bak``；只记录，不阻断安装。
-
-        旧备份保留原地，成功路径在复检通过后统一删除。若旧备份已存在，
-        ``mv software software-bak`` 会移入其子目录；失败回滚恢复的是旧备份
-        本身，而不是本轮刚移走的目录。
-        """
-        result = device.execute_command(
-            f"test -e {REMOTE_BACKUP_DIR} && echo present || echo absent",
-            timeout_s=context.command_timeout_s,
-        )
+        """删除 ``software-bak``；失败返回带稳定错误码的失败步骤。"""
+        try:
+            result = device.execute_command(
+                f"rm -rf {REMOTE_BACKUP_DIR}",
+                timeout_s=context.command_timeout_s,
+                sudo=True,
+            )
+        except RemoteCommandError as exc:
+            return InstallStep(
+                name="cleanup_backup",
+                succeeded=False,
+                message=str(exc),
+                error_code=ErrorCode.STUDIO_CLEANUP_FAILED,
+            )
         if not result.succeeded:
-            raise RemoteCommandError(
-                f"cannot inspect {REMOTE_BACKUP_DIR}: {_preview(result)}",
-                stage="check_backup",
+            return InstallStep(
+                name="cleanup_backup",
+                exit_status=result.exit_status,
+                succeeded=False,
+                message=_preview(result),
+                error_code=ErrorCode.STUDIO_CLEANUP_FAILED,
             )
-        if "present" in result.stdout:
-            self._log(device).warning(
-                "stale %s exists; leaving it in place and continuing",
-                REMOTE_BACKUP_DIR,
-            )
-            return InstallStep(name="check_backup", message="present")
-        return InstallStep(name="check_backup", message="absent")
+        return InstallStep(name="cleanup_backup", exit_status=result.exit_status)
 
     def _upload_package(
         self,
@@ -404,9 +557,14 @@ class StudioInstaller:
         return InstallStep(name="upload_package", message=package_path.name)
 
     def _backup_software(self, device: DeviceSession, context: UpgradeContext) -> InstallStep:
-        """建立 ``software-bak`` 备份，逐步检查返回值。"""
+        """建立本轮 ``software-bak`` 备份；固定执行 chown → rm -rf → mv。
+
+        与旧生产工具 ``remote_cmd.py:421-425`` 一致，不做残留检查或条件
+        删除，确保旧备份不会与 ``mv`` 目标冲突，也不阻断安装。
+        """
         commands = (
             f"chown -R uf:uf {REMOTE_SOFTWARE_DIR}",
+            f"rm -rf {REMOTE_BACKUP_DIR}",
             f"mv {REMOTE_SOFTWARE_DIR} {REMOTE_BACKUP_DIR}",
         )
         exit_status = 0
@@ -639,6 +797,14 @@ class StudioInstaller:
                 continue
 
 
+def _restart_summary(result: StudioRestartResult) -> str:
+    """重启结果的一行摘要，用于安装报告步骤。"""
+    return (
+        f"pid={result.start_pid or '-'}, attempts={result.read_attempts}, "
+        f"waited={result.waited_s:.1f}s"
+    )
+
+
 def _parse_sizes(stdout: str) -> dict[str, int]:
     """解析 ``<relative path> <size>`` 输出；无法解析的行忽略。"""
     sizes: dict[str, int] = {}
@@ -725,11 +891,12 @@ def _install_failure(
 class StudioUpgrader(BaseUpgrader):
     """安装 xArm Studio 离线包。
 
-    外观层，把会话转交给 ``StudioInstaller``。安装器负责备份、回滚与关键
-    文件校验；升级器与安装器都不重启控制器，也不在安装阶段清理
-    ``software-bak``——备份必须在重启复检通过后由编排层通过
+    外观层，把会话转交给 ``StudioInstaller``。安装器负责备份、回滚、关键
+    文件校验以及安装后立即重启 Studio 服务验证目标版本；升级器与安装器都不
+    重启控制器。安装后版本校验成功会立即清理 ``software-bak``；启动失败或
+    早清理失败时备份保留，最终重启复检通过后由编排层通过
     ``cleanup_after_verification()`` 调用安装器的 ``after_verification()``
-    清理。
+    作为幂等兜底。
     """
 
     item = UpgradeItemType.STUDIO
@@ -755,11 +922,11 @@ class StudioUpgrader(BaseUpgrader):
         device: DeviceSession,
         context: UpgradeContext,
     ) -> tuple[InstallStep, ...]:
-        """重启复检通过后删除 ``software-bak``。
+        """重启复检通过后删除 ``software-bak`` 的幂等兜底。
 
-        安装阶段**不**清理：备份是失败时唯一的回滚点，必须保留到确认新版本
-        真的启动成功。若清理失败，备份会残留，下一次 Studio 安装不再阻断，
-        而是保留提示后继续；本次复检通过后仍会统一删除 ``software-bak``。
+        版本校验成功时安装阶段已立即清理备份；启动失败、版本校验失败或早
+        清理失败时备份保留，只有最终复检通过后才在此再尝试一次。若清理失败，
+        备份会残留，下一次 Studio 安装不再阻断，而是保留提示后继续。
         """
         return self._installer.after_verification(device, context)
 

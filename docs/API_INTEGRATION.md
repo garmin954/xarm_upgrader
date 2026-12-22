@@ -195,6 +195,7 @@ upgrader.run(
     ips: Sequence[str] | str | None = None,
     *,
     cancellation: CancellationCheck | None = None,
+    skip_controller_reboot: bool = False,
 ) -> BatchResult
 ```
 
@@ -203,6 +204,7 @@ upgrader.run(
 - 不传 `ips`（或传空字符串/空序列）时使用对象持有的全部目标；传入单个 IP 或 IP 序列时只处理该子集，不修改对象目标列表。
 - 使用构造时加载的配置；本地资源预检先于任何设备连接，坏包、缺包或路径错误抛出 `ResourceValidationError` 等 `UpgradeAbort` 子类，此时不会连接设备。
 - 每台设备按输入顺序逐台执行，单台失败不阻止后续设备；只有取消会阻止尚未开始的设备。
+- `skip_controller_reboot=True` 仅跳过全部模块成功后的控制器整机重启，仍在当前会话执行最终版本复检与复检后清理，并在设备结果 `message` 中记录 `controller reboot skipped by request`；默认 `False`，保持生产流程最多重启一次。Studio 安装后的 Studio 服务重启与版本校验不受该参数影响。
 - 返回 `BatchResult`，详见第 6 节。
 - 单台设备失败不会从 `run()` 抛出；不要把 `try/except UpgradeAbort` 当成单台失败的处理方式，应检查 `result.devices` 中的状态和错误码。
 
@@ -212,6 +214,7 @@ upgrader.run(
 result = upgrader.run()
 result = upgrader.run("192.168.1.101")
 result = upgrader.run(["192.168.1.101", "192.168.1.102"], cancellation=token)
+result = upgrader.run(skip_controller_reboot=True)
 ```
 
 ### 4.3 `reboot()` 主动重启

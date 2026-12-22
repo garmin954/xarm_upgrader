@@ -25,7 +25,9 @@ from xarm_upgrader.domain.ports import DeviceSession
 from xarm_upgrader.upgrades.studio.layout import REMOTE_START_LOG, REMOTE_START_SCRIPT
 
 #: 重启 Studio 服务后等待 WebSocket 恢复的默认时限（秒）。
-STUDIO_RESTART_TIMEOUT_S = 20.0
+#: 现场控制器上 xarmdaemon 启动、拉起 xarmcore 到首次可读版本实测约需 45～54s；
+#: 实际更新后第一次重启耗时较长
+STUDIO_RESTART_TIMEOUT_S = 90.0
 #: 等待 Studio 服务恢复的轮询间隔（秒）。
 STUDIO_RESTART_POLL_S = 1.0
 
@@ -51,6 +53,29 @@ class StudioStopResult:
 
 
 @dataclass(frozen=True, slots=True)
+class StudioStartResult:
+    """仅启动 Studio 服务进程并核验版本可读的结果；不停止进程、不重启控制器。"""
+
+    steps: tuple[InstallStep, ...]
+    version: Version | None = None
+    start_pid: str | None = None
+    read_attempts: int = 0
+    waited_s: float = 0.0
+    failure_step: str | None = None
+    error_code: ErrorCode | None = None
+    reason: str | None = None
+
+    @property
+    def succeeded(self) -> bool:
+        return (
+            bool(self.steps)
+            and all(step.succeeded for step in self.steps)
+            and self.failure_step is None
+            and self.error_code is None
+        )
+
+
+@dataclass(frozen=True, slots=True)
 class StudioRestartResult:
     """Studio 服务停止并重新启动的结果；不重启控制器。
 
@@ -61,6 +86,7 @@ class StudioRestartResult:
     steps: tuple[InstallStep, ...]
     version_before: Version | None = None
     version_after: Version | None = None
+    expected_version: Version | None = None
     start_pid: str | None = None
     stop_message: str | None = None
     read_attempts: int = 0
@@ -80,12 +106,16 @@ class StudioRestartResult:
 
     @property
     def version_matched(self) -> bool:
-        """重启前后 Studio 版本是否一致；任一方缺失时为 ``False``。"""
-        return (
-            self.version_before is not None
-            and self.version_after is not None
-            and self.version_after.same_as(self.version_before)
-        )
+        """重启后版本是否符合预期。
+
+        提供 ``expected_version`` 时按目标版本比较（安装后校验）；否则比较
+        重启前后版本是否一致（诊断重启）。任一侧缺失时为 ``False``。
+        """
+        if self.version_after is None:
+            return False
+        if self.expected_version is not None:
+            return self.version_after.same_as(self.expected_version)
+        return self.version_before is not None and self.version_after.same_as(self.version_before)
 
 
 class StudioService:
@@ -137,19 +167,91 @@ class StudioService:
                 not_confirmed.append(name)
         return StudioStopResult(not_confirmed=tuple(not_confirmed))
 
+    def start(
+        self,
+        device: DeviceSession,
+        *,
+        command_timeout_s: float,
+        studio_version_reader: Callable[[], Version],
+    ) -> StudioStartResult:
+        """仅启动 Studio 服务进程，并轮询版本确认启动成功。
+
+        先确认 ``xarm_studio_start.sh`` 存在，再后台执行启动脚本；不调用
+        ``stop()``、不比较版本、不停止现有进程，也不重启控制器。启动命令
+        成功发出后轮询 ``get_studio_info``，仅在能读到版本时判定成功。
+        """
+        if self._restart_timeout_s <= 0 or self._restart_poll_s <= 0:
+            raise ConfigurationError(
+                "Studio restart timeout and poll interval must be positive",
+                stage="studio-restart",
+            )
+        steps: list[InstallStep] = []
+        check = self._check_start_script(device, command_timeout_s=command_timeout_s)
+        steps.append(check)
+        if not check.succeeded:
+            return StudioStartResult(
+                steps=tuple(steps),
+                failure_step="check_start_script",
+                error_code=ErrorCode.STUDIO_START_SCRIPT_MISSING,
+                reason=check.message,
+            )
+
+        start_step, pid = self._start_studio(device, command_timeout_s=command_timeout_s)
+        steps.append(start_step)
+        if not start_step.succeeded:
+            return StudioStartResult(
+                steps=tuple(steps),
+                start_pid=pid,
+                failure_step="start_studio",
+                error_code=ErrorCode.STUDIO_START_COMMAND_FAILED,
+                reason=start_step.message,
+            )
+
+        version, attempts, waited_s, last_error = self._poll_studio_version(studio_version_reader)
+        if version is None:
+            detail = f"last error: {last_error}" if last_error else "no readable version"
+            message = (
+                f"Studio did not answer get_studio_info within "
+                f"{self._restart_timeout_s:.1f}s ({detail})"
+            )
+            steps.append(InstallStep(name="wait_studio", succeeded=False, message=message))
+            return StudioStartResult(
+                steps=tuple(steps),
+                start_pid=pid,
+                read_attempts=attempts,
+                waited_s=waited_s,
+                failure_step="wait_studio",
+                error_code=ErrorCode.STUDIO_NOT_READY,
+                reason=message,
+            )
+
+        steps.append(InstallStep(name="wait_studio", message=version.normalized))
+        steps.append(InstallStep(name="verify_studio_started", message=version.normalized))
+        return StudioStartResult(
+            steps=tuple(steps),
+            version=version,
+            start_pid=pid,
+            read_attempts=attempts,
+            waited_s=waited_s,
+        )
+
     def restart(
         self,
         device: DeviceSession,
         *,
         command_timeout_s: float,
         studio_version_reader: Callable[[], Version],
+        expected_version: Version | None = None,
     ) -> StudioRestartResult:
         """停止并重新启动 Studio 服务进程；不重启控制器。
 
-        先确认 ``xarm_studio_start.sh`` 存在并读取当前 Studio 版本，再调用
-        ``stop()``；未确认停止时不启动新实例。启动使用安装包部署的启动脚本
-        并后台执行，随后轮询 ``get_studio_info`` 直到可读，核对版本与停止前
-        一致。
+        先确认 ``xarm_studio_start.sh`` 存在；未提供 ``expected_version`` 时
+        （诊断重启）先读取当前版本，再调用 ``stop()``，启动后核对版本与
+        停止前一致。提供 ``expected_version`` 时（安装后校验）跳过重启前读取，
+        启动后核对版本等于该目标版本；不一致使用
+        ``STUDIO_UPDATE_VERIFICATION_FAILED`` 与
+        ``failure_step="verify_studio_version"``。启动使用安装包部署的启动
+        脚本并后台执行，随后轮询 ``get_studio_info`` 直到可读或超时。
         """
         if self._restart_timeout_s <= 0 or self._restart_poll_s <= 0:
             raise ConfigurationError(
@@ -162,28 +264,31 @@ class StudioService:
         if not check.succeeded:
             return StudioRestartResult(
                 steps=tuple(steps),
+                expected_version=expected_version,
                 failure_step="check_start_script",
                 error_code=ErrorCode.STUDIO_START_SCRIPT_MISSING,
                 reason=check.message,
             )
 
-        try:
-            version_before = studio_version_reader()
-        except (UpgradeError, OSError) as exc:
-            message = f"cannot read the Studio version before restarting: {exc}"
-            steps.append(
-                InstallStep(
-                    name="read_studio_version",
-                    succeeded=False,
-                    message=message,
+        version_before: Version | None = None
+        if expected_version is None:
+            try:
+                version_before = studio_version_reader()
+            except (UpgradeError, OSError) as exc:
+                message = f"cannot read the Studio version before restarting: {exc}"
+                steps.append(
+                    InstallStep(
+                        name="read_studio_version",
+                        succeeded=False,
+                        message=message,
+                    )
                 )
-            )
-            return StudioRestartResult(
-                steps=tuple(steps),
-                failure_step="read_studio_version",
-                error_code=ErrorCode.STUDIO_VERSION_READ_FAILED,
-                reason=message,
-            )
+                return StudioRestartResult(
+                    steps=tuple(steps),
+                    failure_step="read_studio_version",
+                    error_code=ErrorCode.STUDIO_VERSION_READ_FAILED,
+                    reason=message,
+                )
 
         stop_result = self.stop(device, command_timeout_s=command_timeout_s)
         if not stop_result.confirmed:
@@ -197,6 +302,7 @@ class StudioService:
             return StudioRestartResult(
                 steps=tuple(steps),
                 version_before=version_before,
+                expected_version=expected_version,
                 stop_message=stop_result.message,
                 failure_step="stop_studio",
                 error_code=ErrorCode.STUDIO_STOP_NOT_CONFIRMED,
@@ -210,6 +316,7 @@ class StudioService:
             return StudioRestartResult(
                 steps=tuple(steps),
                 version_before=version_before,
+                expected_version=expected_version,
                 start_pid=pid,
                 stop_message=stop_result.message,
                 failure_step="start_studio",
@@ -230,6 +337,7 @@ class StudioService:
             return StudioRestartResult(
                 steps=tuple(steps),
                 version_before=version_before,
+                expected_version=expected_version,
                 start_pid=pid,
                 stop_message=stop_result.message,
                 read_attempts=attempts,
@@ -240,36 +348,65 @@ class StudioService:
             )
 
         steps.append(InstallStep(name="wait_studio", message=version_after.normalized))
-        if not version_after.same_as(version_before):
-            message = (
-                f"Studio version changed from {version_before.normalized} "
-                f"to {version_after.normalized} after restarting the service"
-            )
-            steps.append(
-                InstallStep(
-                    name="verify_studio_version",
-                    succeeded=False,
-                    message=message,
+        if expected_version is not None:
+            if not version_after.same_as(expected_version):
+                message = (
+                    f"Studio version is {version_after.normalized} after restarting the service, "
+                    f"expected {expected_version.normalized}"
                 )
-            )
-            return StudioRestartResult(
-                steps=tuple(steps),
-                version_before=version_before,
-                version_after=version_after,
-                start_pid=pid,
-                stop_message=stop_result.message,
-                read_attempts=attempts,
-                waited_s=waited_s,
-                failure_step="verify_studio_version",
-                error_code=ErrorCode.STUDIO_VERSION_CHANGED,
-                reason=message,
-            )
+                steps.append(
+                    InstallStep(
+                        name="verify_studio_version",
+                        succeeded=False,
+                        message=message,
+                    )
+                )
+                return StudioRestartResult(
+                    steps=tuple(steps),
+                    version_before=version_before,
+                    version_after=version_after,
+                    expected_version=expected_version,
+                    start_pid=pid,
+                    stop_message=stop_result.message,
+                    read_attempts=attempts,
+                    waited_s=waited_s,
+                    failure_step="verify_studio_version",
+                    error_code=ErrorCode.STUDIO_UPDATE_VERIFICATION_FAILED,
+                    reason=message,
+                )
+        else:
+            assert version_before is not None  # 无 expected_version 时已在 stop 前读取
+            if not version_after.same_as(version_before):
+                message = (
+                    f"Studio version changed from {version_before.normalized} "
+                    f"to {version_after.normalized} after restarting the service"
+                )
+                steps.append(
+                    InstallStep(
+                        name="verify_studio_version",
+                        succeeded=False,
+                        message=message,
+                    )
+                )
+                return StudioRestartResult(
+                    steps=tuple(steps),
+                    version_before=version_before,
+                    version_after=version_after,
+                    start_pid=pid,
+                    stop_message=stop_result.message,
+                    read_attempts=attempts,
+                    waited_s=waited_s,
+                    failure_step="verify_studio_version",
+                    error_code=ErrorCode.STUDIO_VERSION_CHANGED,
+                    reason=message,
+                )
 
         steps.append(InstallStep(name="verify_studio_version", message=version_after.normalized))
         return StudioRestartResult(
             steps=tuple(steps),
             version_before=version_before,
             version_after=version_after,
+            expected_version=expected_version,
             start_pid=pid,
             stop_message=stop_result.message,
             read_attempts=attempts,
@@ -361,5 +498,6 @@ __all__ = [
     "STUDIO_RESTART_TIMEOUT_S",
     "StudioRestartResult",
     "StudioService",
+    "StudioStartResult",
     "StudioStopResult",
 ]

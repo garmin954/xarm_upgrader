@@ -18,11 +18,15 @@ from tests.support import RecordingProgressReporter
 from xarm_upgrader.domain.enums.device import Architecture, ArmModel, ControllerModel
 from xarm_upgrader.domain.enums.errors import ErrorCode
 from xarm_upgrader.domain.enums.modules import UpgradeItemType
-from xarm_upgrader.domain.exceptions import RemoteCommandError, TransferError
+from xarm_upgrader.domain.exceptions import (
+    DeviceReadError,
+    RemoteCommandError,
+    TransferError,
+)
 from xarm_upgrader.domain.models.commands import RemoteCommandResult
 from xarm_upgrader.domain.models.device import DeviceInfo, DeviceVersions
 from xarm_upgrader.domain.models.packages import Package, PackageInspection
-from xarm_upgrader.domain.models.upgrade import UpgradeContext
+from xarm_upgrader.domain.models.upgrade import InstallStep, UpgradeContext
 from xarm_upgrader.domain.models.version import Version
 from xarm_upgrader.upgrades.studio.installer import (
     INSTALL_SCRIPT,
@@ -34,10 +38,15 @@ from xarm_upgrader.upgrades.studio.installer import (
     StudioInstaller,
 )
 from xarm_upgrader.upgrades.studio.layout import (
+    REMOTE_START_SCRIPT,
     REMOTE_X86_DAEMON_SCRIPT,
     REMOTE_X86_DAEMON_TMP,
 )
 from xarm_upgrader.upgrades.studio.package import KEY_FILES
+from xarm_upgrader.upgrades.studio.service import (
+    StudioRestartResult,
+    StudioService,
+)
 
 #: 合成包用的关键文件大小。必须与 tar 成员实际大小一致，否则会命中大小校验。
 KEY_SIZES = {"python": 8, "xarmcore": 9, "xarmdaemon": 10, "xarmjedi": 11}
@@ -57,13 +66,21 @@ class FakeDevice:
         self.uploaded_bytes: dict[str, bytes] = {}
         self.commands: list[tuple[str, bool]] = []
         self.started_at = datetime.now()
-        self.backup_exists = False
         self.release_config_text = VALID_RELEASE_CONFIG
         self.key_sizes = {relative: KEY_SIZES[name] for name, (relative, _) in KEY_FILES.items()}
         self.fail_upload = False
         self.fail_on: dict[str, RemoteCommandResult] = {}
         self.raise_on: str | None = None
         self.remote_log = ""
+        self.studio_version = Version.parse("2.8.2")
+        self.studio_read_error: Exception | None = None
+        self.studio_read_calls = 0
+
+    def read_studio_version(self) -> Version:
+        self.studio_read_calls += 1
+        if self.studio_read_error is not None:
+            raise self.studio_read_error
+        return self.studio_version
 
     def upload_file(self, local_path: Path, remote_path: str, *, timeout_s: float) -> None:
         del timeout_s
@@ -86,8 +103,10 @@ class FakeDevice:
         for fragment, result in self.fail_on.items():
             if fragment in command:
                 return result
-        if "test -e" in command and REMOTE_BACKUP_DIR in command:
-            return RemoteCommandResult(0, "present" if self.backup_exists else "absent")
+        if command.startswith(f"test -f {REMOTE_START_SCRIPT}"):
+            return RemoteCommandResult(0, "present\n")
+        if "nohup sh" in command:
+            return RemoteCommandResult(0, "4321\n")
         if command.startswith("tail "):
             return RemoteCommandResult(0, self.remote_log)
         if command.startswith("cat "):
@@ -180,18 +199,20 @@ def _step_names(report: object) -> list[str]:
     return [step.name for step in report.steps]  # type: ignore[attr-defined]
 
 
-def test_install_happy_path_keeps_backup(tmp_path: Path) -> None:
-    """成功路径：备份保留，不清理，要求重启复检。"""
+def test_install_happy_path_restarts_verifies_and_cleans_backup(tmp_path: Path) -> None:
+    """成功路径：立即重启服务校验目标版本并清理 software-bak。"""
     device = FakeDevice()
-    report = StudioInstaller().install(device, _context(tmp_path), _package(tmp_path))
+    reporter = RecordingProgressReporter()
+    report = StudioInstaller(reporter=reporter).install(
+        device, _context(tmp_path), _package(tmp_path)
+    )
 
     assert report.error_code is None
     assert report.requires_reboot_verification is True
-    assert REMOTE_BACKUP_DIR in " ".join(w for w in report.warnings)
-    assert "cleanup_backup" not in _step_names(report)
+    assert not any(REMOTE_BACKUP_DIR in warning for warning in report.warnings)
+    assert "cleanup_backup" in _step_names(report)
     assert _step_names(report) == [
         "inspect_package",
-        "check_backup",
         "stop_studio",
         "upload_package",
         "backup_software",
@@ -199,20 +220,60 @@ def test_install_happy_path_keeps_backup(tmp_path: Path) -> None:
         "run_install",
         "verify_key_files",
         "write_release_config",
+        "restart_studio",
+        "verify_studio_version",
+        "cleanup_backup",
     ]
+    assert device.studio_read_calls == 1
+    commands = [command for command, _ in device.commands]
+    backup_rm_index = commands.index(f"rm -rf {REMOTE_BACKUP_DIR}")
+    backup_move_index = commands.index(f"mv {REMOTE_SOFTWARE_DIR} {REMOTE_BACKUP_DIR}")
+    cleanup_rm_index = commands.index(f"rm -rf {REMOTE_BACKUP_DIR}", backup_rm_index + 1)
+    assert backup_rm_index < backup_move_index < cleanup_rm_index
+    assert commands.count(f"rm -rf {REMOTE_BACKUP_DIR}") == 2
+    assert not any("/tmp/linux" in command for command in commands)
+    assert any("cleaning Studio upgrade residual" in message for message in reporter.messages())
 
 
 def test_install_stops_through_injected_studio_service(tmp_path: Path) -> None:
-    """安装事务只依赖 StudioService.stop()，不依赖其内部进程命令。"""
-    from xarm_upgrader.upgrades.studio import StudioStopResult
+    """安装事务通过注入的 StudioService 停止并重启服务。"""
 
     class FakeService:
         def __init__(self) -> None:
             self.calls: list[tuple[object, float]] = []
+            self.restart_calls: list[tuple[object, float, Version | None]] = []
 
-        def stop(self, device: object, *, command_timeout_s: float) -> StudioStopResult:
+        def stop(self, device: object, *, command_timeout_s: float) -> object:
+            from xarm_upgrader.upgrades.studio import StudioStopResult
+
             self.calls.append((device, command_timeout_s))
             return StudioStopResult()
+
+        def restart(
+            self,
+            device: object,
+            *,
+            command_timeout_s: float,
+            studio_version_reader: object,
+            expected_version: Version | None = None,
+        ) -> StudioRestartResult:
+            del studio_version_reader
+            self.restart_calls.append((device, command_timeout_s, expected_version))
+            return StudioRestartResult(
+                steps=(
+                    InstallStep(name="check_start_script"),
+                    InstallStep(name="stop_studio"),
+                    InstallStep(name="start_studio", message="pid=4321"),
+                    InstallStep(name="wait_studio", message="2.8.2"),
+                    InstallStep(name="verify_studio_version", message="2.8.2"),
+                ),
+                version_after=Version.parse("2.8.2"),
+                expected_version=expected_version,
+                start_pid="4321",
+                stop_message="stopped",
+                read_attempts=1,
+                waited_s=0.0,
+            )
 
     device = FakeDevice()
     service = FakeService()
@@ -225,6 +286,7 @@ def test_install_stops_through_injected_studio_service(tmp_path: Path) -> None:
 
     assert report.error_code is None
     assert service.calls == [(device, 60.0)]
+    assert service.restart_calls == [(device, 60.0, Version.parse("2.8.2"))]
 
 
 def test_install_records_remote_log_tail(tmp_path: Path) -> None:
@@ -325,40 +387,40 @@ def test_backup_failure_aborts_before_install(tmp_path: Path) -> None:
     assert _step_names(report)[-1] == "rollback"
 
 
-def test_stale_backup_does_not_block_install(tmp_path: Path) -> None:
-    """残留备份只记警告，不再返回 STUDIO_BACKUP_EXISTS 阻断安装。"""
+def test_backup_follows_old_production_command_order(tmp_path: Path) -> None:
+    """备份固定按旧生产工具顺序执行：chown → rm -rf software-bak → mv。"""
     device = FakeDevice()
-    device.backup_exists = True
-    reporter = RecordingProgressReporter()
-
-    report = StudioInstaller(reporter=reporter).install(
-        device, _context(tmp_path), _package(tmp_path)
-    )
-
-    assert report.error_code is None
-    assert report.requires_reboot_verification is True
-    check_steps = [step for step in report.steps if step.name == "check_backup"]
-    assert len(check_steps) == 1
-    assert check_steps[0].message == "present"
-    assert device.uploads, "检测到残留备份后安装必须继续"
-    assert not any(command == f"rm -rf {REMOTE_BACKUP_DIR}" for command, _ in device.commands)
-
-    warnings = reporter.messages(level="warning")
-    assert any("leaving it in place and continuing" in message for message in warnings)
-
-
-def test_stale_backup_inspection_failure_aborts_without_writes(tmp_path: Path) -> None:
-    """无法确认远端备份状态时仍中止，不猜着继续。"""
-    device = FakeDevice()
-    device.fail_on[f"test -e {REMOTE_BACKUP_DIR}"] = RemoteCommandResult(
-        1, stderr="test: permission denied"
-    )
 
     report = StudioInstaller().install(device, _context(tmp_path), _package(tmp_path))
 
-    assert report.failure_step == "check_backup"
+    assert report.error_code is None
+    assert report.requires_reboot_verification is True
+    assert device.uploads
+    commands = [command for command, _ in device.commands]
+    chown_index = commands.index(f"chown -R uf:uf {REMOTE_SOFTWARE_DIR}")
+    remove_index = commands.index(f"rm -rf {REMOTE_BACKUP_DIR}")
+    move_index = commands.index(f"mv {REMOTE_SOFTWARE_DIR} {REMOTE_BACKUP_DIR}")
+    assert chown_index < remove_index < move_index
+    assert commands[remove_index - 1] == f"chown -R uf:uf {REMOTE_SOFTWARE_DIR}"
+    assert commands[move_index - 1] == f"rm -rf {REMOTE_BACKUP_DIR}"
+
+
+def test_backup_removal_failure_aborts_before_moving_software(
+    tmp_path: Path,
+) -> None:
+    """删除旧备份失败时不得继续移动软件目录，也不得触发回滚。"""
+    device = FakeDevice()
+    device.fail_on[f"rm -rf {REMOTE_BACKUP_DIR}"] = RemoteCommandResult(1, stderr="rm stale failed")
+
+    report = StudioInstaller().install(device, _context(tmp_path), _package(tmp_path))
+
+    assert report.failure_step == "backup_software"
     assert report.error_code is ErrorCode.REMOTE_COMMAND_FAILED
-    assert device.uploads == []
+    assert report.reason is not None and "(step: rm)" in report.reason
+    commands = [command for command, _ in device.commands]
+    assert f"mv {REMOTE_SOFTWARE_DIR} {REMOTE_BACKUP_DIR}" not in commands
+    assert not any(c.startswith(REMOTE_SCRIPT_PATH) for c in commands)
+    assert not any(c == f"rm -rf {REMOTE_SOFTWARE_DIR}" for c in commands)
 
 
 def test_size_mismatch_triggers_rollback(tmp_path: Path) -> None:
@@ -567,8 +629,8 @@ def test_cleanup_removes_script_and_package_on_success(tmp_path: Path) -> None:
     assert any(c.startswith("rm -f /home/uf/.UFACTORY/xarmstudio") for c in commands)
 
 
-def test_after_verification_is_an_explicit_separate_call(tmp_path: Path) -> None:
-    """备份清理不在 install() 内，只能显式调用 after_verification()。"""
+def test_after_verification_is_an_explicit_idempotent_fallback(tmp_path: Path) -> None:
+    """备份清理可在安装后立即执行；after_verification 仍可显式重试。"""
     device = FakeDevice()
     installer = StudioInstaller()
     installer.install(device, _context(tmp_path), _package(tmp_path))
@@ -581,6 +643,142 @@ def test_after_verification_is_an_explicit_separate_call(tmp_path: Path) -> None
     assert len(device.commands) == before + 1
     assert device.commands[-1][0] == f"rm -rf {REMOTE_BACKUP_DIR}"
     assert device.commands[-1][1] is True
+
+
+def test_version_mismatch_stops_flow_and_keeps_backup(tmp_path: Path) -> None:
+    """重启后版本不是目标版本：失败报告、保留备份、不清理。"""
+    device = FakeDevice()
+    device.studio_version = Version.parse("2.8.1")
+    reporter = RecordingProgressReporter()
+
+    report = StudioInstaller(reporter=reporter).install(
+        device, _context(tmp_path), _package(tmp_path)
+    )
+
+    assert report.failure_step == "verify_studio_version"
+    assert report.error_code is ErrorCode.STUDIO_UPDATE_VERIFICATION_FAILED
+    assert report.reason is not None
+    assert "2.8.1" in report.reason and "2.8.2" in report.reason
+    assert report.requires_reboot_verification is False
+    assert sum(command == f"rm -rf {REMOTE_BACKUP_DIR}" for command, _ in device.commands) == 1, (
+        "备份前删除旧备份后，版本校验失败不得再清理本轮备份"
+    )
+    verify = next(step for step in report.steps if step.name == "verify_studio_version")
+    assert verify.succeeded is False
+    assert verify.error_code is ErrorCode.STUDIO_UPDATE_VERIFICATION_FAILED
+    warnings = reporter.messages(level="warning")
+    assert any(
+        "Studio update version verification failed" in message and "2.8.1" in message
+        for message in warnings
+    )
+
+
+def test_restart_start_failure_is_logged_and_flow_continues(tmp_path: Path) -> None:
+    """启动失败：只记 warning、保留备份并继续后续流程。"""
+    device = FakeDevice()
+    device.fail_on["nohup sh"] = RemoteCommandResult(3, stderr="start failed")
+    reporter = RecordingProgressReporter()
+
+    report = StudioInstaller(reporter=reporter).install(
+        device, _context(tmp_path), _package(tmp_path)
+    )
+
+    assert report.error_code is None
+    assert report.failure_step is None
+    assert report.requires_reboot_verification is True
+    assert sum(command == f"rm -rf {REMOTE_BACKUP_DIR}" for command, _ in device.commands) == 1
+    restart = next(step for step in report.steps if step.name == "restart_studio")
+    assert restart.succeeded is False
+    assert restart.error_code is ErrorCode.STUDIO_START_COMMAND_FAILED
+    assert "cleanup_backup" not in _step_names(report)
+    assert any(
+        REMOTE_BACKUP_DIR in warning and "kept until" in warning for warning in report.warnings
+    )
+    warnings = reporter.messages(level="warning")
+    assert any(
+        "continuing without cleaning the backup" in message
+        and "STUDIO_START_COMMAND_FAILED" in message
+        for message in warnings
+    )
+
+
+def test_restart_timeout_is_logged_and_flow_continues(tmp_path: Path) -> None:
+    """服务启动后读不到版本：按启动失败处理，warning 后继续。"""
+    device = FakeDevice()
+    device.studio_read_error = DeviceReadError("still starting", stage="versions")
+    clock = _FakeClock()
+    service = StudioService(
+        clock=clock,
+        sleep=clock.sleep,
+        restart_timeout_s=1.0,
+        restart_poll_s=0.5,
+    )
+    reporter = RecordingProgressReporter()
+
+    report = StudioInstaller(service=service, reporter=reporter).install(
+        device, _context(tmp_path), _package(tmp_path)
+    )
+
+    assert report.error_code is None
+    assert report.failure_step is None
+    assert "cleanup_backup" not in _step_names(report)
+    restart = next(step for step in report.steps if step.name == "restart_studio")
+    assert restart.succeeded is False
+    assert restart.error_code is ErrorCode.STUDIO_NOT_READY
+    assert sum(command == f"rm -rf {REMOTE_BACKUP_DIR}" for command, _ in device.commands) == 1
+    warnings = reporter.messages(level="warning")
+    assert any(
+        "continuing without cleaning the backup" in message and "STUDIO_NOT_READY" in message
+        for message in warnings
+    )
+
+
+def test_backup_cleanup_failure_is_warning_and_flow_continues(tmp_path: Path) -> None:
+    """版本校验成功后清理失败：只记 warning 与失败步骤，不判模块失败。"""
+    device = FakeDevice()
+    original = device.execute_command
+    rm_calls = 0
+
+    def execute_command(command: str, **kwargs: object) -> RemoteCommandResult:
+        nonlocal rm_calls
+        if command == f"rm -rf {REMOTE_BACKUP_DIR}":
+            rm_calls += 1
+            if rm_calls == 2:
+                device.commands.append((command, bool(kwargs.get("sudo", False))))
+                return RemoteCommandResult(1, stderr="rm denied")
+        return original(command, **kwargs)  # type: ignore[arg-type]
+
+    device.execute_command = execute_command  # type: ignore[method-assign]
+    reporter = RecordingProgressReporter()
+
+    report = StudioInstaller(reporter=reporter).install(
+        device, _context(tmp_path), _package(tmp_path)
+    )
+
+    assert report.error_code is None
+    assert report.failure_step is None
+    cleanup = next(step for step in report.steps if step.name == "cleanup_backup")
+    assert cleanup.succeeded is False
+    assert cleanup.error_code is ErrorCode.STUDIO_CLEANUP_FAILED
+    assert any("Studio backup cleanup failed" in warning for warning in report.warnings)
+    warnings = reporter.messages(level="warning")
+    assert any(
+        "Studio backup cleanup failed" in message and "STUDIO_CLEANUP_FAILED" in message
+        for message in warnings
+    )
+
+
+class _FakeClock:
+    """虚拟时钟，避免重启轮询测试真实等待。"""
+
+    def __init__(self) -> None:
+        self.now = 0.0
+
+    def __call__(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.now += seconds
 
 
 def test_verify_command_uses_wc_not_stat(tmp_path: Path) -> None:
@@ -618,7 +816,6 @@ def test_x86_install_rewrites_xarmdaemon_start_script(tmp_path: Path) -> None:
     assert report.error_code is None
     assert _step_names(report) == [
         "inspect_package",
-        "check_backup",
         "stop_studio",
         "upload_package",
         "backup_software",
@@ -627,6 +824,9 @@ def test_x86_install_rewrites_xarmdaemon_start_script(tmp_path: Path) -> None:
         "verify_key_files",
         "write_release_config",
         "rewrite_init_script",
+        "restart_studio",
+        "verify_studio_version",
+        "cleanup_backup",
     ]
     assert REMOTE_X86_DAEMON_TMP in device.uploaded_bytes
     assert device.uploaded_bytes[REMOTE_X86_DAEMON_TMP] == X86_DAEMON_START_SCRIPT.encode()
@@ -697,7 +897,6 @@ def test_release_config_read_transport_error_returns_failure_report(tmp_path: Pa
     assert report.version_before == context.versions.studio
     assert _step_names(report) == [
         "inspect_package",
-        "check_backup",
         "read_release_config",
     ]
     failed_step = report.steps[-1]
@@ -708,13 +907,20 @@ def test_release_config_read_transport_error_returns_failure_report(tmp_path: Pa
 
 def test_early_install_failure_keeps_package_digest_and_version(tmp_path: Path) -> None:
     device = FakeDevice()
-    device.fail_on[f"test -e {REMOTE_BACKUP_DIR}"] = RemoteCommandResult(1, stderr="denied")
+    device.fail_on[f"chown -R uf:uf {REMOTE_SOFTWARE_DIR}"] = RemoteCommandResult(
+        1, stderr="chown denied"
+    )
     package = replace(_package(tmp_path), sha256="b" * 64)
     context = _context(tmp_path)
 
     report = StudioInstaller().install(device, context, package)
 
-    assert report.failure_step == "check_backup"
+    assert report.failure_step == "backup_software"
     assert report.package_sha256 == "b" * 64
     assert report.version_before == context.versions.studio
-    assert _step_names(report) == ["inspect_package"]
+    assert _step_names(report) == [
+        "inspect_package",
+        "stop_studio",
+        "upload_package",
+        "rollback",
+    ]

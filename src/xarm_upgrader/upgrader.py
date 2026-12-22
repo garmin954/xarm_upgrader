@@ -123,10 +123,19 @@ class XarmUpgrader:
         ips: Sequence[str] | str | None = None,
         *,
         cancellation: CancellationCheck | None = None,
+        skip_controller_reboot: bool = False,
     ) -> BatchResult:
-        """执行升级批次；不传 ``ips`` 时使用对象持有的全部目标。"""
+        """执行升级批次；不传 ``ips`` 时使用对象持有的全部目标。
+
+        ``skip_controller_reboot=True`` 时跳过全部模块成功后的控制器整机重启，
+        但仍执行最终版本复检与复检后清理；默认保持生产流程最多重启一次。
+        """
         targets = self._targets.select(ips)
-        request = BatchRequest(ips=targets, config=self.config)
+        request = BatchRequest(
+            ips=targets,
+            config=self.config,
+            skip_controller_reboot=skip_controller_reboot,
+        )
         with self._output.open() as output:
             # 本地预检必须在任何设备连接之前完成：缺包、坏包或包自述版本不一致
             # 不应等到连接设备才发现。

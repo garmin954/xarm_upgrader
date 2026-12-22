@@ -1,22 +1,32 @@
-"""Studio 进程停止后重新启动联调。
+"""Studio 进程停止后重新启动，或仅启动 Studio 服务进程联调。
 
-用途：在维护窗口内验证“不重启控制器，只停止并重新启动 Studio 服务进程”：
+用途：在维护窗口内验证 Studio 服务进程控制，不重启控制器：
 
-1. 本地包校验后连接设备，执行生产预检（架构、身份、版本、包唯一）；
-2. 调用生产 ``StudioService.restart()``：先经 ``stop()`` 停止 Studio 相关
-   进程；
-3. 再执行 Studio 包安装后留在设备上的 ``xarm_studio_start.sh`` 重新启动；
-4. 通过 Studio WebSocket ``get_studio_info`` 轮询确认服务恢复且版本未变化；
-5. 全程不重启控制器、不上传或安装任何包、不修改配置。
+* 默认模式：
+  1. 本地包校验后连接设备，执行生产预检（架构、身份、版本、包唯一）；
+  2. 调用生产 ``StudioService.restart()``：先经 ``stop()`` 停止 Studio 相关
+     进程；
+  3. 再执行 Studio 包安装后留在设备上的 ``xarm_studio_start.sh`` 重新启动；
+  4. 通过 Studio WebSocket ``get_studio_info`` 轮询确认服务恢复且版本未变化。
+
+* ``--start-only`` 模式：
+  1. 只连接设备并做架构、身份门禁校验；跳过依赖 Studio 版本的计划/包预检，
+     因此适用于 Studio 进程已经停止时的服务恢复；
+  2. 调用生产 ``StudioService.start()``，只检查启动脚本、后台启动 Studio
+     服务进程并轮询 ``get_studio_info`` 确认启动成功；
+  3. 不停止任何进程、不比较版本、不安装包、不处理备份、不修改配置，也不
+     重启控制器。
 
 安全边界：
 
-* 必须显式传 ``--allow-studio-restart``；缺少该参数时拒绝停止或启动进程；
-* ``--preview-only`` 只做本地校验、设备预检和启动脚本存在性检查，不停止
-  也不启动任何进程；
-* 启动前检查 ``xarm_studio_start.sh`` 存在；不存在时直接退出，绝不先停止
-  Studio；
-* ``StudioService.stop()`` 未确认停止时不继续启动，避免产生重复实例；
+* 默认重启和 ``--start-only`` 实际启动都必须显式传 ``--allow-studio-restart``；
+  缺少该参数时拒绝停止或启动进程；
+* ``--preview-only`` 只做只读检查：默认模式做本地校验、设备预检和启动脚本
+  存在性检查；``--start-only`` 模式只做连接、身份/架构校验和启动脚本检查，
+  不停止也不启动任何进程；
+* 默认模式启动前检查 ``xarm_studio_start.sh`` 存在；不存在时直接退出，绝不
+  先停止 Studio；``StudioService.stop()`` 未确认停止时不继续启动，避免产生
+  重复实例；
 * 不重启控制器，不调用 ``motion_enable``、``set_mode``、``set_state`` 或任何
   运动接口，不改变机械臂使能状态。
 
@@ -28,8 +38,11 @@
     # 实际停止并重新启动 Studio
     python scripts/hardware_studio_restart.py --allow-studio-restart
 
+    # 只启动已安装的 Studio 服务进程并核验启动成功（不停止现有进程）
+    python scripts/hardware_studio_restart.py --start-only --allow-studio-restart
+
     # 机器可读输出
-    python scripts/hardware_studio_restart.py --allow-studio-restart --json
+    python scripts/hardware_studio_restart.py --start-only --allow-studio-restart --json
 
 退出码：``0`` 预览通过或停止/启动/复检通过；``1`` 设备预检、停止、启动、
 等待服务恢复或版本比对失败；``2`` 参数、配置、本地资源、计划契约或启动
@@ -57,15 +70,24 @@ from xarm_upgrader.devices.device_factory import XArmControllerFactory
 from xarm_upgrader.devices.xarm_controller.studio_ws import read_studio_version
 from xarm_upgrader.domain.enums.errors import ErrorCode
 from xarm_upgrader.domain.enums.modules import UpgradeItemType
-from xarm_upgrader.domain.exceptions import UpgradeError
+from xarm_upgrader.domain.exceptions import (
+    ArchitectureMismatchError,
+    DeviceIdentityError,
+    UpgradeError,
+)
 from xarm_upgrader.domain.models.upgrade import (
     InstallStep,
     UpgradeItem,
     UpgradePlan,
 )
 from xarm_upgrader.domain.models.version import Version
+from xarm_upgrader.domain.policies.architecture import ensure_supported_architecture
+from xarm_upgrader.domain.policies.identity import ensure_upgrade_supported
 from xarm_upgrader.domain.ports import DeviceSession
 from xarm_upgrader.exit_codes import ExitCode, exit_code_for_error
+from xarm_upgrader.probes.report import (
+    identity_dict as _identity_dict,
+)
 from xarm_upgrader.probes.report import (
     plan_item_dict as _plan_item_summary,
 )
@@ -83,6 +105,7 @@ from xarm_upgrader.upgrades.studio import (
     STUDIO_RESTART_TIMEOUT_S,
     StudioRestartResult,
     StudioService,
+    StudioStartResult,
 )
 
 #: 本脚本唯一允许操作的模块。
@@ -155,6 +178,7 @@ def execute(
     *,
     preview_only: bool = False,
     allow_studio_restart: bool = False,
+    start_only: bool = False,
     factory: SessionFactory | None = None,
     preflight: PlanBuilder | None = None,
     studio_version_reader: Callable[[], Version] | None = None,
@@ -163,10 +187,12 @@ def execute(
     start_timeout_s: float = STUDIO_START_TIMEOUT_S,
     start_poll_s: float = STUDIO_START_POLL_S,
 ) -> dict[str, Any]:
-    """预览或执行一次“停止 Studio → 启动 Studio”验证。
+    """预览或执行一次 Studio 进程控制。
 
-    所有预期错误都落成 ``Step``，不向调用方抛出；``exit_code`` 取各阶段
-    错误码的最大值（``2`` 优先于 ``1``）。
+    ``start_only`` 为假时执行“停止 Studio → 启动 Studio”并核对版本未变化；
+    为真时只启动服务进程并核验 ``get_studio_info`` 可读，不调用停止逻辑、
+    不比较版本。所有预期错误都落成 ``Step``，不向调用方抛出；``exit_code``
+    取各阶段错误码的最大值（``2`` 优先于 ``1``）。
     """
     session_factory = factory or XArmControllerFactory()
     builder = preflight or PreflightService()
@@ -191,6 +217,7 @@ def execute(
         "version_before": None,
         "version_after": None,
         "version_matched": False,
+        "started": None,
         "start_pid": None,
         "stop_message": None,
         "waited_s": None,
@@ -200,7 +227,45 @@ def execute(
         "failure_step": None,
     }
 
-    if _validate_local_resources(config, steps, codes):
+    if start_only:
+        session = _open_session(session_factory, ip, config, steps, codes)
+        if session is not None:
+            try:
+                if _validate_start_only_gates(session, ip, config, steps, codes):
+                    if preview_only:
+                        if _check_start_script(session, steps, codes):
+                            steps.append(
+                                Step(
+                                    "studio-start-skipped",
+                                    True,
+                                    detail="--preview-only: no stop, no start, no reboot",
+                                )
+                            )
+                    elif not allow_studio_restart:
+                        steps.append(
+                            Step(
+                                "studio-start-skipped",
+                                True,
+                                detail=("--allow-studio-restart is required to start Studio"),
+                            )
+                        )
+                        codes.append(int(ExitCode.CONFIGURATION_ERROR))
+                    else:
+                        start_result = _start_studio_only(
+                            session,
+                            service,
+                            reader,
+                            steps,
+                            codes,
+                            studio_state,
+                        )
+                        if start_result is not None:
+                            writes_performed = any(
+                                step.name == "start_studio" for step in start_result.steps
+                            )
+            finally:
+                _close_session(session, steps)
+    elif _validate_local_resources(config, steps, codes):
         session = _open_session(session_factory, ip, config, steps, codes)
         if session is not None:
             try:
@@ -232,7 +297,7 @@ def execute(
                             codes.append(int(ExitCode.CONFIGURATION_ERROR))
                         else:
                             writes_performed = True
-                            result = _restart_studio(
+                            restart_result = _restart_studio(
                                 session,
                                 service,
                                 reader,
@@ -240,10 +305,10 @@ def execute(
                                 codes,
                                 studio_state,
                             )
-                            if result is not None:
+                            if restart_result is not None:
                                 writes_performed = any(
                                     step.name in ("stop_studio", "start_studio")
-                                    for step in result.steps
+                                    for step in restart_result.steps
                                 )
             finally:
                 _close_session(session, steps)
@@ -252,6 +317,7 @@ def execute(
         ip,
         config,
         preview_only=preview_only,
+        start_only=start_only,
         steps=steps,
         plan=plan,
         writes_performed=writes_performed,
@@ -312,6 +378,66 @@ def _open_session(
         steps.append(_failed("open", exc))
         codes.append(int(ExitCode.FAILURE))
     return None
+
+
+def _validate_start_only_gates(
+    session: DeviceSession,
+    ip: str,
+    config: AppConfig,
+    steps: list[Step],
+    codes: list[int],
+) -> bool:
+    """仅启动模式的只读门禁：连接设备并校验架构与身份。
+
+    Studio 可能已经停止，无法读取 Studio 版本或构建完整升级计划，因此本
+    模式跳过计划与包预检；仍要求 SSH 连接成功、架构在支持范围内、设备身份
+    与 SN/机型/控制器/架构校验通过后才能下发启动命令。
+    """
+    try:
+        session.connect(config.common.connect_timeout_s)
+    except (ModuleNotFoundError, ImportError) as exc:
+        steps.append(_failed("connect", exc))
+        codes.append(int(ExitCode.CONFIGURATION_ERROR))
+        return False
+    except UpgradeError as exc:
+        steps.append(_failed("connect", exc))
+        codes.append(int(exit_code_for_error(exc)))
+        return False
+    except Exception as exc:  # 诊断脚本：未知异常也要落成可读结果
+        steps.append(_failed("connect", exc))
+        codes.append(int(ExitCode.FAILURE))
+        return False
+    steps.append(Step("connect", True, detail=ip))
+
+    try:
+        architecture = ensure_supported_architecture(session.read_architecture())
+        device = session.read_identity()
+        if device.architecture is not architecture:
+            raise ArchitectureMismatchError(
+                f"uname -m reports {architecture.value} but the device identity "
+                f"reports {device.architecture.value}; refusing to start Studio",
+                stage="identity",
+            )
+        if device.ip != ip:
+            raise DeviceIdentityError(
+                f"device identity IP {device.ip!r} does not match the session IP {ip!r}",
+                stage="identity",
+            )
+        ensure_upgrade_supported(
+            device,
+            allowed_arm_models=config.common.allow_arm_models,
+        )
+    except UpgradeError as exc:
+        steps.append(_failed("identity", exc))
+        codes.append(int(exit_code_for_error(exc)))
+        return False
+    except Exception as exc:  # 诊断脚本：未知异常也要落成可读结果
+        steps.append(_failed("identity", exc))
+        codes.append(int(ExitCode.FAILURE))
+        return False
+
+    steps.append(Step("identity", True, detail=_identity_dict(device)))
+    return True
 
 
 def _preview(
@@ -418,7 +544,7 @@ def _check_start_script(
                 error={
                     "code": "STUDIO_START_SCRIPT_MISSING",
                     "message": (
-                        f"{REMOTE_START_SCRIPT} is missing or unreadable; refusing to stop Studio"
+                        f"{REMOTE_START_SCRIPT} is missing or unreadable; cannot control Studio"
                     ),
                 },
             )
@@ -457,9 +583,68 @@ def _restart_studio(
         codes.append(int(ExitCode.FAILURE))
         return None
 
+    _append_service_steps(
+        result,
+        steps=steps,
+        codes=codes,
+        fallback_code=ErrorCode.STUDIO_RESTART_FAILED,
+        fallback_message="Studio restart failed",
+    )
+    _update_studio_state(studio_state, result)
+    return result
+
+
+def _start_studio_only(
+    session: DeviceSession,
+    service: StudioService,
+    reader: Callable[[], Version],
+    steps: list[Step],
+    codes: list[int],
+    studio_state: dict[str, Any],
+) -> StudioStartResult | None:
+    """调用生产 ``StudioService.start()`` 仅启动服务并核验启动成功。"""
+    try:
+        result = service.start(
+            session,
+            command_timeout_s=COMMAND_TIMEOUT_S,
+            studio_version_reader=reader,
+        )
+    except (ModuleNotFoundError, ImportError) as exc:
+        steps.append(_failed("start-studio-only", exc))
+        codes.append(int(ExitCode.CONFIGURATION_ERROR))
+        return None
+    except UpgradeError as exc:
+        steps.append(_failed("start-studio-only", exc))
+        codes.append(int(exit_code_for_error(exc)))
+        return None
+    except Exception as exc:  # 诊断脚本：未知异常也要落成可读结果
+        steps.append(_failed("start-studio-only", exc))
+        codes.append(int(ExitCode.FAILURE))
+        return None
+
+    _append_service_steps(
+        result,
+        steps=steps,
+        codes=codes,
+        fallback_code=ErrorCode.STUDIO_START_COMMAND_FAILED,
+        fallback_message="Studio start failed",
+    )
+    _update_start_state(studio_state, result)
+    return result
+
+
+def _append_service_steps(
+    result: StudioRestartResult | StudioStartResult,
+    *,
+    steps: list[Step],
+    codes: list[int],
+    fallback_code: ErrorCode,
+    fallback_message: str,
+) -> None:
+    """把服务控制结果里的 ``InstallStep`` 投影为报告步骤与退出码。"""
     failed_code: int | None = None
-    error_code = result.error_code or ErrorCode.STUDIO_RESTART_FAILED
-    error_message = result.reason or "Studio restart failed"
+    error_code = result.error_code or fallback_code
+    error_message = result.reason or fallback_message
     for step in result.steps:
         detail = _install_step_detail(step)
         if step.succeeded:
@@ -485,9 +670,6 @@ def _restart_studio(
     if failed_code is not None:
         codes.append(failed_code)
 
-    _update_studio_state(studio_state, result)
-    return result
-
 
 def _install_step_detail(step: InstallStep) -> dict[str, Any]:
     detail: dict[str, Any] = {
@@ -509,10 +691,30 @@ def _update_studio_state(
     if result.version_after is not None:
         studio_state["version_after"] = _version_record(result.version_after)
     studio_state["version_matched"] = result.version_matched
+    studio_state["started"] = None
     studio_state["start_pid"] = result.start_pid
     studio_state["waited_s"] = round(result.waited_s, 3) if result.read_attempts else None
     studio_state["read_attempts"] = result.read_attempts or None
     studio_state["stop_message"] = result.stop_message
+    studio_state["succeeded"] = result.succeeded
+    studio_state["error_code"] = None if result.error_code is None else result.error_code.value
+    studio_state["failure_step"] = result.failure_step
+
+
+def _update_start_state(
+    studio_state: dict[str, Any],
+    result: StudioStartResult,
+) -> None:
+    """投影仅启动模式结果；不伪造版本前后比较或停止信息。"""
+    studio_state["version_before"] = None
+    if result.version is not None:
+        studio_state["version_after"] = _version_record(result.version)
+    studio_state["version_matched"] = None
+    studio_state["started"] = result.succeeded
+    studio_state["start_pid"] = result.start_pid
+    studio_state["waited_s"] = round(result.waited_s, 3) if result.read_attempts else None
+    studio_state["read_attempts"] = result.read_attempts or None
+    studio_state["stop_message"] = None
     studio_state["succeeded"] = result.succeeded
     studio_state["error_code"] = None if result.error_code is None else result.error_code.value
     studio_state["failure_step"] = result.failure_step
@@ -528,12 +730,42 @@ def _report(
     writes_performed: bool,
     studio: dict[str, Any],
     exit_code: int,
+    start_only: bool = False,
 ) -> dict[str, Any]:
     """汇总为可序列化报告。"""
+    if preview_only:
+        mode = "preview"
+    elif start_only:
+        mode = "studio-start"
+    else:
+        mode = "studio-restart"
+    notes = (
+        [
+            "Start-only mode only starts the installed Studio service process through "
+            f"StudioService.start() using {REMOTE_START_SCRIPT} and verifies that "
+            "get_studio_info becomes readable.",
+            "It does not stop existing processes, install packages, touch backups, "
+            "change versions, or reboot the controller.",
+            "Because Studio may already be stopped, this mode skips the plan/package/"
+            "version preflight but still connects, validates identity/architecture, "
+            "and checks the start script before starting.",
+            "If start or verification fails, inspect the report and "
+            f"{REMOTE_START_LOG} before continuing.",
+        ]
+        if start_only
+        else [
+            "Studio is stopped and restarted through StudioService.restart() "
+            f"using {REMOTE_START_SCRIPT}.",
+            "This diagnostic never reboots the controller and does not touch motion state.",
+            "If start or verification fails, Studio may be stopped; inspect the report and "
+            f"{REMOTE_START_LOG} before continuing.",
+        ]
+    )
     return {
         "ip": ip,
         "config_path": str(config.config_path),
-        "mode": "preview" if preview_only else "studio-restart",
+        "mode": mode,
+        "operation": "start-only" if start_only else "restart",
         "enabled_items": [item.value for item in config.common.enabled_items],
         "target_versions": {
             item.value: config.target_for(item).normalized for item in config.common.enabled_items
@@ -544,13 +776,7 @@ def _report(
         "steps": [step.as_dict() for step in steps],
         "plan": None if plan is None else _plan_summary(plan),
         "studio": studio,
-        "notes": [
-            "Studio is stopped and restarted through StudioService.restart() "
-            f"using {REMOTE_START_SCRIPT}.",
-            "This diagnostic never reboots the controller and does not touch motion state.",
-            "If start or verification fails, Studio may be stopped; inspect the report and "
-            f"{REMOTE_START_LOG} before continuing.",
-        ],
+        "notes": notes,
     }
 
 
@@ -559,10 +785,18 @@ def _failed(name: str, exc: BaseException) -> Step:
 
 
 def _print_human(report: dict[str, Any]) -> None:
+    operation = report.get("operation", "restart")
+    if report["mode"] == "preview":
+        mode_text = "只读预览"
+    elif operation == "start-only":
+        mode_text = "仅启动 Studio"
+    else:
+        mode_text = "停止后重新启动 Studio"
+    title = "Studio 仅启动联调" if operation == "start-only" else "Studio 停止/重新启动联调"
     print("=" * 72)
-    print(f"Studio 停止/重新启动联调：{report['ip']}")
+    print(f"{title}：{report['ip']}")
     print(f"配置：{report['config_path']}")
-    print(f"模式：{'只读预览' if report['mode'] == 'preview' else '停止后重新启动 Studio'}")
+    print(f"模式：{mode_text}")
     print(f"启用模块（内存收窄）：{', '.join(report['enabled_items'])}")
     print(f"目标版本：{report['target_versions']}")
     print("=" * 72)
@@ -575,21 +809,39 @@ def _print_human(report: dict[str, Any]) -> None:
             print(f"        [{step['error']['code']}] {step['error']['message']}")
     print("-" * 72)
     studio = report["studio"]
-    print(f"Studio 版本：重启前={studio['version_before']} 重启后={studio['version_after']}")
-    print(f"版本一致：{studio['version_matched']}")
-    print(f"控制器重启：{'是' if report['rebooted'] else '否'}")
-    if report["writes_performed"]:
-        print("本次已调用 StudioService.restart()；控制器未重启。")
+    if operation == "start-only":
+        print(f"Studio 版本：{studio['version_after']}")
+        print(f"启动成功：{studio['started']}")
+        print(f"启动耗时：{_format_waited_s(studio['waited_s'])}")
+        print(f"控制器重启：{'是' if report['rebooted'] else '否'}")
+        if report["writes_performed"]:
+            print("本次已调用 StudioService.start()；控制器未重启。")
+        else:
+            print("未执行启动写操作。")
     else:
-        print("未执行停止或启动写操作。")
+        print(f"Studio 版本：重启前={studio['version_before']} 重启后={studio['version_after']}")
+        print(f"版本一致：{studio['version_matched']}")
+        print(f"重启耗时：{_format_waited_s(studio['waited_s'])}")
+        print(f"控制器重启：{'是' if report['rebooted'] else '否'}")
+        if report["writes_performed"]:
+            print("本次已调用 StudioService.restart()；控制器未重启。")
+        else:
+            print("未执行停止或启动写操作。")
     if report["exit_code"] != 0:
         print(f"提示：若 Studio 未恢复，请查看 {REMOTE_START_LOG}，不要直接重启控制器。")
+
+
+def _format_waited_s(value: Any) -> str:
+    """把轮询等待秒值格式化为输出文本；未进入等待时显示 ``-``。"""
+    if value is None:
+        return "-"
+    return f"{float(value):.1f}s"
 
 
 def build_parser() -> argparse.ArgumentParser:
     """构造参数解析器；默认值指向 H8 测试台。"""
     parser = argparse.ArgumentParser(
-        description="H8 Studio 停止/重新启动联调；不重启控制器。",
+        description="H8 Studio 停止/重新启动或仅启动联调；不重启控制器。",
     )
     parser.add_argument(
         "--ip",
@@ -599,13 +851,18 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--allow-studio-restart",
         action="store_true",
-        help="确认已获维护窗口授权，允许调用 StudioService.stop() 并重新启动 Studio；"
-        "缺少此参数时拒绝执行",
+        help="确认已获维护窗口授权，允许停止/启动 Studio 进程；缺少此参数时拒绝执行",
+    )
+    parser.add_argument(
+        "--start-only",
+        action="store_true",
+        help="只启动已安装的 Studio 服务进程并核验 get_studio_info 可读；不停止现有进程、"
+        "不比较版本、不安装包、不处理备份、不重启控制器（仍需 --allow-studio-restart）",
     )
     parser.add_argument(
         "--preview-only",
         action="store_true",
-        help="只做本地校验、设备预检和启动脚本检查，不停止也不启动进程",
+        help="只做只读检查与启动脚本检查，不停止也不启动进程",
     )
     parser.add_argument("--json", action="store_true", help="以 JSON 输出")
     return parser
@@ -617,8 +874,8 @@ def main(argv: list[str] | None = None) -> int:
 
     if not args.preview_only and not args.allow_studio_restart:
         print(
-            "error: refusing to stop or restart Studio without --allow-studio-restart; "
-            "this script stops Studio processes and does not reboot the controller",
+            "error: refusing to control Studio without --allow-studio-restart; "
+            "use --start-only to only start Studio, or omit --start-only to restart it",
             file=sys.stderr,
         )
         return int(ExitCode.CONFIGURATION_ERROR)
@@ -635,6 +892,7 @@ def main(argv: list[str] | None = None) -> int:
         config,
         preview_only=args.preview_only,
         allow_studio_restart=args.allow_studio_restart,
+        start_only=args.start_only,
     )
     if args.json:
         print(json.dumps(report, ensure_ascii=False, indent=2, default=str))

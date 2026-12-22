@@ -344,6 +344,32 @@ def test_run_uses_stored_targets_overrides_and_cancellation(
     assert factory.opened == ["192.168.1.76"]
 
 
+def test_run_forwards_skip_controller_reboot(
+    app_config: AppConfig,
+    resource_tree: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    del resource_tree
+    captured: list[Any] = []
+
+    class FakeManager:
+        def run(self, request: Any, *, cancellation: Any = None) -> BatchResult:
+            del cancellation
+            captured.append(request)
+            return BatchResult(devices=())
+
+    monkeypatch.setattr(
+        "xarm_upgrader.upgrader.build_batch_manager",
+        lambda *args, **kwargs: FakeManager(),
+    )
+    upgrader = XarmUpgrader("192.168.1.76", config=app_config)
+
+    upgrader.run(skip_controller_reboot=True)
+
+    assert len(captured) == 1
+    assert captured[0].skip_controller_reboot is True
+
+
 def test_reboot_target_selection(app_config: AppConfig) -> None:
     factory = FakeFactory()
     upgrader = build_xarm_upgrader(

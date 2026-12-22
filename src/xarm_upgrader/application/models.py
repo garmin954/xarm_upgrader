@@ -14,10 +14,16 @@ from xarm_upgrader.domain.models.upgrade import InstallReport
 
 @dataclass(frozen=True, slots=True)
 class BatchRequest:
-    """已校验的目标 IP 集合与本次运行配置。"""
+    """已校验的目标 IP 集合与本次运行配置。
+
+    ``skip_controller_reboot`` 只供诊断入口显式跳过最后那次控制器整机重启；
+    默认 ``False``，即保持生产流程“全部模块成功后最多重启一次”的行为。
+    跳过重启时仍会在当前会话执行最终复检与复检后清理。
+    """
 
     ips: tuple[str, ...]
     config: AppConfig
+    skip_controller_reboot: bool = False
 
 
 @dataclass(frozen=True, slots=True)

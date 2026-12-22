@@ -65,8 +65,17 @@ Servo / End IO / Safe / PWR 统一通过 `ControllerFlashTool` 调用控制器�
   回退到 `default_release_config`，Studio 主版本 `data.version` 不依赖该
   文件。安装后仍写回顶层 `version` 以保持组件元数据一致，写回失败只记
   `warning`。
-- 备份 `software-bak` 必须在重启复检通过后清理。安装前检测到上一轮遗留
-  备份时只记 WARNING，不阻断，也不自动删除或改名。
+- 备份 `software-bak` 在安装成功后**立即**清理：安装器先停止并重启 Studio
+  服务，通过 WebSocket 读取版本与目标版本比较；版本一致才删除
+  `software-bak` 并继续后续模块，版本不一致停止当前设备流程并保留备份，
+  启动失败（含启动脚本缺失、停止未确认、启动命令失败、等待/读取超时）只记
+  warning 并继续后续流程，不清理备份。清理失败只记 warning，最终整机重启复检
+  通过后的 `after_verification()` 仍会幂等重试。上传的安装脚本和包由
+  `_cleanup_remote_artifacts` 立即清理，`/tmp/linux` 由安装脚本自行清理。
+- 备份前固定按旧生产工具顺序执行 `chown -R uf:uf software` →
+  `rm -rf software-bak` → `mv software software-bak`，不做残留检测或条件
+  删除。安装成功后版本校验通过时立即清理本轮 `software-bak`；启动失败、
+  版本不一致或安装失败时本轮备份继续保留。
 - 支持 `aarch64` 与 `x86_64` 的 DG1000 控制器；Studio 包按设备架构选择
   `xarmstudio-aarch64-*` 或 `xarmstudio-x86_64-*`。
 - `x86_64` 安装成功后额外写入 `/etc/local.d/xarmdaemon.start`（属主
@@ -74,10 +83,14 @@ Servo / End IO / Safe / PWR 统一通过 `ControllerFlashTool` 调用控制器�
   触发 Studio 回滚并记失败。固件与 Studio 共用
   `upgrades/boot_script.py::deploy_boot_script` 完成同样部署与失败清理。
 - Studio 服务进程的停止、启动、版本恢复轮询与稳定结果状态集中在
-  `upgrades/studio/service.py::StudioService`；安装事务只调用其 `stop()`，
-  服务重启目前仅供诊断脚本通过 `studio` 包导出的 seam 调用，未接入生产编排。
+  `upgrades/studio/service.py::StudioService`；安装事务在安装前调用 `stop()`，
+  安装成功后通过 `restart(expected_version=...)` 重启服务并按目标版本校验。
+  版本不一致使用 `STUDIO_UPDATE_VERIFICATION_FAILED`，启动类失败只记 warning。
   重启结果携带 `succeeded`、`failure_step`、`error_code` 与 `reason`，不重启
-  控制器；预检与安装共用 `validate_package_version()` 校验包内版本。
+  控制器；诊断脚本默认以未指定目标版本的方式校验重启前后版本一致，也可用
+  `--start-only` 调用 `start()` 仅启动 Studio 服务进程并核验版本可读，不停止
+  现有进程、不比较版本、不处理安装包或备份。预检与安装
+  共用 `validate_package_version()` 校验包内版本。
 
 ### Servo
 

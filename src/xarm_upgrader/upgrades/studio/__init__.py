@@ -1,8 +1,8 @@
 """Studio 升级模块。
 
 对外暴露编排层与诊断脚本需要的入口：``StudioUpgrader``（安装事务）、
-``StudioService``（服务进程停止/重启）、``read_package_info``（预检阶段读取
-包结构）以及服务重启结果与远端启动脚本常量。远端布局、安装脚本与安装器
+``StudioService``（服务进程停止/启动/重启）、``read_package_info``（预检阶段读取
+包结构）以及服务控制结果与远端启动脚本常量。远端布局、安装脚本与安装器
 实现都属于 module 内部细节。
 """
 
@@ -16,6 +16,7 @@ from xarm_upgrader.upgrades.studio.service import (
     STUDIO_RESTART_TIMEOUT_S,
     StudioRestartResult,
     StudioService,
+    StudioStartResult,
     StudioStopResult,
 )
 
@@ -27,6 +28,7 @@ __all__ = [
     "StudioPackageInfo",
     "StudioRestartResult",
     "StudioService",
+    "StudioStartResult",
     "StudioStopResult",
     "StudioUpgrader",
     "read_package_info",

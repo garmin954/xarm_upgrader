@@ -203,53 +203,74 @@ class UpgradeOrchestrator:
         if run.failure is not None:
             self._fail(state, "modules", run.failure, FailurePhase.MODULES, state.modules)
 
-        state.log.emit(
-            ProgressEvent(
-                name="reboot.sending",
-                stage="reboot",
-                fields=(("timeout_s", str(state.request.config.common.reboot_wait_s)),),
-            )
-        )
-        # 唯一一次整机重启：全部模块成功后下发，并在 reboot_wait_s 内等待恢复。
-        outcome = self._phase(
-            state,
-            "reboot",
-            FailurePhase.REBOOT,
-            lambda: self._reboot.reboot_once_and_wait(
-                state.session,
-                timeout_s=state.request.config.common.reboot_wait_s,
-                cancellation=state.cancellation,
-            ),
-            lambda _error: state.modules,
-        )
-        if not outcome.succeeded:
-            # 阶段失败用 WARNING；默认级别下唯一的 ERROR 由批次层按最终
-            # 设备结果输出，避免同一次失败在控制台出现多条 ERROR。
+        if state.request.skip_controller_reboot:
+            # 诊断入口可显式跳过整机重启；仍保留取消边界并继续最终复检。
             state.log.emit(
                 ProgressEvent(
-                    name="reboot.failed",
-                    level="warning",
+                    name="reboot.skipped",
                     stage="reboot",
-                    duration_s=outcome.waited_s,
-                    detail=outcome.reason,
+                    detail=(
+                        "controller reboot skipped by request; "
+                        "verifying versions on the existing session"
+                    ),
                 )
             )
-            self._raise_result(
+            self._phase(
                 state,
-                DeviceConnectionError(
-                    outcome.reason or "the controller did not become reachable after reboot",
-                    stage="reboot",
-                ),
+                "reboot",
                 FailurePhase.REBOOT,
-                state.modules,
+                lambda: state.cancellation.raise_if_cancelled("reboot"),
+                lambda _error: state.modules,
             )
-        state.log.emit(
-            ProgressEvent(
-                name="reboot.ready",
-                stage="reboot",
-                duration_s=outcome.waited_s,
+        else:
+            state.log.emit(
+                ProgressEvent(
+                    name="reboot.sending",
+                    stage="reboot",
+                    fields=(("timeout_s", str(state.request.config.common.reboot_wait_s)),),
+                )
             )
-        )
+            # 唯一一次整机重启：全部模块成功后下发，并在 reboot_wait_s 内等待恢复。
+            outcome = self._phase(
+                state,
+                "reboot",
+                FailurePhase.REBOOT,
+                lambda: self._reboot.reboot_once_and_wait(
+                    state.session,
+                    timeout_s=state.request.config.common.reboot_wait_s,
+                    cancellation=state.cancellation,
+                ),
+                lambda _error: state.modules,
+            )
+            if not outcome.succeeded:
+                # 阶段失败用 WARNING；默认级别下唯一的 ERROR 由批次层按最终
+                # 设备结果输出，避免同一次失败在控制台出现多条 ERROR。
+                state.log.emit(
+                    ProgressEvent(
+                        name="reboot.failed",
+                        level="warning",
+                        stage="reboot",
+                        duration_s=outcome.waited_s,
+                        detail=outcome.reason,
+                    )
+                )
+                self._raise_result(
+                    state,
+                    DeviceConnectionError(
+                        outcome.reason
+                        or "the controller did not become reachable after reboot",
+                        stage="reboot",
+                    ),
+                    FailurePhase.REBOOT,
+                    state.modules,
+                )
+            state.log.emit(
+                ProgressEvent(
+                    name="reboot.ready",
+                    stage="reboot",
+                    duration_s=outcome.waited_s,
+                )
+            )
 
         state.log.emit(
             ProgressEvent(
@@ -312,11 +333,14 @@ class UpgradeOrchestrator:
             )
         if not warnings:
             state.log.emit(ProgressEvent(name="cleanup.done", stage="cleanup"))
+        notes = list(warnings)
+        if state.request.skip_controller_reboot:
+            notes.append("controller reboot skipped by request")
         return self._results.success_device(
             state.ip,
             verified,
             started_at=state.started,
-            message="; ".join(warnings) if warnings else None,
+            message="; ".join(notes) if notes else None,
             identity=plan.device,
         )
 

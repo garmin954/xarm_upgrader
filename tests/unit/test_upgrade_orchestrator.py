@@ -303,6 +303,46 @@ def test_success_acquires_lock_reboots_once_and_verifies(config_file: Path) -> N
     assert result.controller_sn == "DG100022050L01"
 
 
+def test_skip_controller_reboot_verifies_without_rebooting(config_file: Path) -> None:
+    reporter = RecordingProgressReporter()
+    orchestrator, _, _, reboot, verification = _orchestrator(reporter=reporter)
+    request = BatchRequest(
+        ips=(IP,),
+        config=load_config(config_file),
+        skip_controller_reboot=True,
+    )
+
+    result = orchestrator.upgrade_device(
+        FakeSession(), request, cancellation=RecordingCancellation()
+    )
+
+    assert reboot.calls == []
+    assert verification.calls == 1
+    assert result.state is DeviceState.SUCCESS
+    assert "controller reboot skipped by request" in (result.message or "")
+    assert any(event.name == "reboot.skipped" for event in reporter.events)
+    assert all(event.name != "reboot.sending" for event in reporter.events)
+
+
+def test_skip_controller_reboot_still_checks_cancellation_before_verification(
+    config_file: Path,
+) -> None:
+    orchestrator, _, _, reboot, verification = _orchestrator()
+    request = BatchRequest(
+        ips=(IP,),
+        config=load_config(config_file),
+        skip_controller_reboot=True,
+    )
+
+    result = orchestrator.upgrade_device(
+        FakeSession(), request, cancellation=StageCancelling("reboot")
+    )
+
+    assert result.state is DeviceState.STOPPED
+    assert reboot.calls == []
+    assert verification.calls == 0
+
+
 def test_no_upgrade_result_carries_device_identity(config_file: Path) -> None:
     orchestrator, _preflight, _runner, _reboot, _verification = _orchestrator(
         preflight=FakePreflight(plan=_plan(ready=False))

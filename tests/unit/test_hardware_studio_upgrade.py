@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import importlib.util
 import sys
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -136,8 +137,16 @@ class FakeRunner:
         ips: tuple[str, ...],
         config: Any,
         cancellation: Any = None,
+        skip_controller_reboot: bool = False,
     ) -> BatchResult:
-        self.calls.append({"ips": ips, "config": config, "cancellation": cancellation})
+        self.calls.append(
+            {
+                "ips": ips,
+                "config": config,
+                "cancellation": cancellation,
+                "skip_controller_reboot": skip_controller_reboot,
+            }
+        )
         return self._result
 
 
@@ -152,6 +161,7 @@ def _run(
     plan: UpgradePlan | None = None,
     preflight_error: Exception | None = None,
     preview_only: bool = False,
+    skip_controller_reboot: bool = False,
     result: BatchResult | None = None,
 ) -> tuple[dict[str, Any], FakeSession, FakeFactory, FakePreflight, FakeRunner]:
     session = FakeSession()
@@ -162,6 +172,7 @@ def _run(
         IP,
         config,
         preview_only=preview_only,
+        skip_controller_reboot=skip_controller_reboot,
         factory=factory,
         preflight=preflight,
         upgrade_runner=runner,
@@ -235,10 +246,64 @@ def test_ready_studio_runs_the_production_flow_with_a_studio_only_config(
 
     assert report["exit_code"] == 0
     assert report["writes_performed"] is True
+    assert report["duration_s"] >= 0
     assert len(runner.calls) == 1
     assert runner.calls[0]["ips"] == (IP,)
     assert runner.calls[0]["config"].common.enabled_items == (UpgradeItemType.STUDIO,)
+    assert runner.calls[0]["skip_controller_reboot"] is False
+    assert report["skip_controller_reboot"] is False
     assert session.calls == ["close"]
+
+
+def test_skip_controller_reboot_is_forwarded_to_the_runner(
+    script: ModuleType,
+    app_config: Any,
+) -> None:
+    config = script.studio_only_config(app_config)
+    report, _, _, _, runner = _run(
+        script,
+        config,
+        plan=_plan(config),
+        skip_controller_reboot=True,
+        result=_batch(DeviceState.SUCCESS),
+    )
+
+    assert report["exit_code"] == 0
+    assert report["writes_performed"] is True
+    assert report["skip_controller_reboot"] is True
+    assert runner.calls[0]["skip_controller_reboot"] is True
+    assert any(
+        "controller reboot is skipped" in note.lower() for note in report["notes"]
+    )
+
+
+def test_human_output_prints_total_batch_and_device_durations(
+    script: ModuleType,
+    app_config: Any,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    config = script.studio_only_config(app_config)
+    started = datetime(2026, 12, 22, 8, 0, tzinfo=timezone.utc)
+    finished = started + timedelta(seconds=12.34)
+    batch = BatchResult(
+        devices=(
+            DeviceUpgradeResult(
+                ip=IP,
+                state=DeviceState.SUCCESS,
+                started_at=started,
+                finished_at=finished,
+            ),
+        ),
+        started_at=started,
+        finished_at=finished,
+    )
+    report, _, _, _, _ = _run(script, config, plan=_plan(config), result=batch)
+
+    script._print_human(report)
+    output = capsys.readouterr().out
+    assert "批次成功：True；取消：False；批次耗时：12.3s" in output
+    assert f"{IP}: SUCCESS（设备耗时：12.3s）" in output
+    assert "脚本总耗时：" in output
 
 
 def test_failed_batch_maps_to_exit_one(script: ModuleType, app_config: Any) -> None:
@@ -299,6 +364,7 @@ def test_parser_defaults_point_at_the_h8_test_rig(script: ModuleType) -> None:
     assert not hasattr(args, "config")
     assert args.preview_only is False
     assert args.allow_studio_write is False
+    assert args.skip_controller_reboot is False
 
 
 def test_main_refuses_to_write_without_the_explicit_flag(
@@ -409,6 +475,57 @@ def test_main_installs_with_a_matching_target_and_a_cancellation_token(
 
     assert code == 0
     assert captured.get("preview_only") is not True
+    assert captured["skip_controller_reboot"] is False
     cancellation = captured["cancellation"]
     assert cancellation is not None
     assert cancellation.is_cancelled is False
+
+
+def test_main_forwards_skip_controller_reboot(
+    script: ModuleType,
+    config_file: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    captured: dict[str, Any] = {}
+
+    def fake_execute(ip: str, config: Any, **kwargs: Any) -> dict[str, Any]:
+        captured.update(ip=ip, config=config, **kwargs)
+        return {"exit_code": 0}
+
+    monkeypatch.setattr(script, "execute", fake_execute)
+    config = load_config(config_file)
+    monkeypatch.setattr(script, "_load_config", lambda: config)
+
+    code = script.main(
+        [
+            "--ip",
+            IP,
+            "--confirm-version",
+            "2.8.2",
+            "--allow-studio-write",
+            "--skip-controller-reboot",
+            "--json",
+        ]
+    )
+
+    assert code == 0
+    assert captured["skip_controller_reboot"] is True
+
+
+def test_human_output_reports_skipped_controller_reboot(
+    script: ModuleType,
+    app_config: Any,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    config = script.studio_only_config(app_config)
+    report, _, _, _, _ = _run(
+        script,
+        config,
+        plan=_plan(config),
+        skip_controller_reboot=True,
+    )
+
+    script._print_human(report)
+    output = capsys.readouterr().out
+    assert "控制器整机重启：跳过（--skip-controller-reboot）" in output
+    assert "跳过控制器重启" in output

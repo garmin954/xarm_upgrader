@@ -236,10 +236,16 @@ UPGRADE_ORDER = (
 - Studio 的远端布局与关键文件清单集中在 `upgrades/studio/layout.py`；
   安装器只暴露 `install()` 与复检后的 `after_verification()` 两个事务边界，
   `StudioUpgrader` 只负责转交。Studio 服务进程的停止、启动、恢复轮询与稳定
-  结果状态集中在 `upgrades/studio/service.py::StudioService`；安装事务只调用
-  其 `stop()`，诊断脚本与未来命令经 `studio` 包导出的 seam 调用 `restart()`，
-  当前生产编排暂不调用服务重启。安装脚本与关键文件清单的一致性由单元测试
-  固定。
+  结果状态集中在 `upgrades/studio/service.py::StudioService`；安装事务安装前
+  调用其 `stop()`，安装成功后立即调用
+  `restart(expected_version=目标版本)` 重启服务并核对版本：版本一致时清理
+  `software-bak` 后继续后续模块，版本不一致以
+  `STUDIO_UPDATE_VERIFICATION_FAILED` 停止当前设备并保留备份，启动类失败只记
+  warning 继续；`after_verification()` 保留为最终复检通过后的幂等兜底。诊断
+  脚本仍通过 `studio` 包导出的 seam 调用 `restart()`；`start()` 提供只检查
+  启动脚本、启动进程并轮询版本可读的恢复路径，不停止现有进程、不比较版本、
+  不重启控制器，对应脚本参数 `--start-only`。安装脚本与关键文件
+  清单的一致性由单元测试固定。
 - Studio 结果在 seam 上携带稳定状态：`StudioRestartResult` 提供
   `succeeded` / `failure_step` / `error_code` / `reason`，步骤列表只作进度
   明细；`InstallStep` 也保留失败步骤的 `error_code`。预检与安装共用
@@ -277,13 +283,17 @@ UPGRADE_ORDER = (
 ## 9. 重启策略
 
 - 仅当所有启用模块都执行成功或正常跳过，且至少一个模块实际安装成功时，才进行一次控制器整机重启。
+- 调用方显式指定 `skip_controller_reboot=True`（硬件诊断脚本参数 `--skip-controller-reboot`）时跳过这次整机重启，但仍执行取消边界检查、最终版本复检与复检后清理；默认不跳过。
 - 全部模块均为正常跳过时，不重启，结果为 `NO_UPGRADE_REQUIRED`。
 - 任一模块失败、设备被阻断或收到取消请求时，不执行控制器整机重启。
 - MCU 单板通过 `M` 指令重启不计入控制器整机重启次数。
 - 重启等待与重连：`RebootService` 在 `reboot_wait_s` 内轮询 TCP 22 → SSH `true` → 18333 → SDK `connect()`，全部可达后才进入 `VERIFYING`。
-- Studio 备份目录 `/home/uf/.UFACTORY/xarm/software-bak` 只在 `VERIFYING` 通过后清理。
-  安装前检测到上一轮遗留的备份时只记 WARNING，不阻断，也不删除或改名；
-  成功路径仍由复检后清理统一删除。
+- Studio 备份目录 `/home/uf/.UFACTORY/xarm/software-bak` 在安装成功后重启
+  Studio 服务并确认版本等于目标版本时立即清理；启动失败、版本不一致或即时
+  清理失败时备份保留，最终 `VERIFYING` 通过后由 `after_verification()` 幂等
+  重试清理。备份前固定按旧生产工具顺序执行 `chown -R uf:uf software` →
+  `rm -rf software-bak` → `mv software software-bak`，不做残留检测或条件
+  删除；验证通过后清理本轮备份，失败路径保留本轮备份。
 - 用户主动重启是独立命令 `--reboot`：先完成与预检相同的架构/身份/版本校验，
   再获取设备锁并下发唯一一次 `sudo reboot`，不重试、不自动再来一次；不解析
   升级包（本命令不安装任何内容）。实现见 `application/reboot_command.py`。

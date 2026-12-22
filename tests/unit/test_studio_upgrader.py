@@ -116,12 +116,12 @@ def test_default_construction_uses_a_real_installer() -> None:
     assert StudioUpgrader()._installer is not None
 
 
-def test_no_cleanup_is_called_during_install(tmp_path: Path) -> None:
-    """``software-bak`` 只能在重启复检通过后清理；安装阶段不得触碰。"""
+def test_install_does_not_call_after_verification_cleanup(tmp_path: Path) -> None:
+    """安装阶段不调用 after_verification；早清理由安装器内部独立步骤完成。"""
 
     class CleanupForbidden(FakeInstaller):
         def after_verification(self, device: Any, context: Any) -> Any:
-            raise AssertionError("install must not clean up the backup")
+            raise AssertionError("install must not call after_verification cleanup")
 
     upgrader = StudioUpgrader(installer=CleanupForbidden())
     upgrader.install(object(), _context(tmp_path), _package(tmp_path))

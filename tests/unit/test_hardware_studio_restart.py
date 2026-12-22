@@ -106,12 +106,26 @@ class FakeSession:
         script_present: bool = True,
         stop_raises: bool = False,
         start_exit: int = 0,
+        identity: DeviceInfo | None = None,
     ) -> None:
         self._script_present = script_present
         self._stop_raises = stop_raises
         self._start_exit = start_exit
+        self._identity = identity or _device()
+        self._architecture = self._identity.architecture
+        self.connected = False
         self.commands: list[tuple[str, bool]] = []
         self.closed = False
+
+    def connect(self, timeout_s: float) -> None:
+        del timeout_s
+        self.connected = True
+
+    def read_architecture(self) -> Architecture:
+        return self._architecture
+
+    def read_identity(self) -> DeviceInfo:
+        return self._identity
 
     def execute_command(
         self,
@@ -188,6 +202,7 @@ def _run(
     *,
     preview_only: bool = False,
     allow_studio_restart: bool = True,
+    start_only: bool = False,
     session: FakeSession | None = None,
     plan: UpgradePlan | None = None,
     preflight_error: Exception | None = None,
@@ -204,6 +219,7 @@ def _run(
         config,
         preview_only=preview_only,
         allow_studio_restart=allow_studio_restart,
+        start_only=start_only,
         factory=FakeFactory(session),
         preflight=FakePreflight(plan=plan or _plan(config), error=preflight_error),
         studio_version_reader=reader,
@@ -487,12 +503,250 @@ def test_preflight_failure_skips_stop_and_start(
     assert not any("nohup sh" in command for command, _ in session.commands)
 
 
+def test_human_output_prints_restart_duration(
+    script: ModuleType,
+    app_config: Any,
+    resource_tree: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    del resource_tree
+    config = script.studio_only_config(app_config)
+    clock = FakeClock()
+    reader = FakeStudioReader(
+        [
+            Version.parse("2.8.2"),
+            DeviceReadError("studio not accepting websocket yet", stage="versions"),
+            Version.parse("2.8.2"),
+        ]
+    )
+    report, _, _ = _run(script, config, reader=reader, clock=clock)
+
+    script._print_human(report)
+    output = capsys.readouterr().out
+    assert "重启耗时：0.5s" in output
+
+
+def test_start_only_preview_checks_gates_without_stopping_or_starting(
+    script: ModuleType,
+    app_config: Any,
+    resource_tree: Path,
+) -> None:
+    del resource_tree
+    config = script.studio_only_config(app_config)
+    report, session, reader = _run(
+        script,
+        config,
+        start_only=True,
+        preview_only=True,
+        allow_studio_restart=False,
+    )
+
+    assert report["exit_code"] == 0
+    assert report["mode"] == "preview"
+    assert report["operation"] == "start-only"
+    assert report["writes_performed"] is False
+    assert report["rebooted"] is False
+    assert session.connected is True
+    assert session.closed is True
+    assert reader.calls == 0
+    commands = [command for command, _ in session.commands]
+    assert commands == [f"test -f {REMOTE_START_SCRIPT} && echo present || echo absent"]
+    assert not any(command.startswith("NAME=") for command in commands)
+    assert not any("nohup sh" in command for command in commands)
+    assert [step["name"] for step in report["steps"]] == [
+        "connect",
+        "identity",
+        "start-script-precheck",
+        "studio-start-skipped",
+        "close",
+    ]
+
+
+def test_start_only_requires_allow_flag_before_starting(
+    script: ModuleType,
+    app_config: Any,
+    resource_tree: Path,
+) -> None:
+    del resource_tree
+    config = script.studio_only_config(app_config)
+    report, session, reader = _run(
+        script,
+        config,
+        start_only=True,
+        allow_studio_restart=False,
+    )
+
+    assert report["exit_code"] == 2
+    assert report["writes_performed"] is False
+    assert session.connected is True
+    assert reader.calls == 0
+    commands = [command for command, _ in session.commands]
+    assert not any(command.startswith("NAME=") for command in commands)
+    assert not any("nohup sh" in command for command in commands)
+    assert [step["name"] for step in report["steps"]] == [
+        "connect",
+        "identity",
+        "studio-start-skipped",
+        "close",
+    ]
+
+
+def test_start_only_starts_without_stopping_and_verifies_readable_version(
+    script: ModuleType,
+    app_config: Any,
+    resource_tree: Path,
+) -> None:
+    del resource_tree
+    config = script.studio_only_config(app_config)
+    clock = FakeClock()
+    reader = FakeStudioReader(
+        [
+            DeviceReadError("studio not accepting websocket yet", stage="versions"),
+            Version.parse("2.8.0"),
+        ]
+    )
+    report, session, reader = _run(
+        script,
+        config,
+        start_only=True,
+        reader=reader,
+        clock=clock,
+    )
+
+    assert report["exit_code"] == 0
+    assert report["mode"] == "studio-start"
+    assert report["operation"] == "start-only"
+    assert report["writes_performed"] is True
+    assert report["rebooted"] is False
+    assert report["plan"] is None
+    assert session.connected is True
+    assert session.closed is True
+    assert reader.calls == 2
+
+    commands = [command for command, _ in session.commands]
+    assert not any(command.startswith("NAME=") for command in commands)
+    assert not any(command.startswith("stop_studio") for command in commands)
+    script_index = next(
+        index for index, command in enumerate(commands) if command.startswith("test -f ")
+    )
+    start_index = next(index for index, command in enumerate(commands) if "nohup sh" in command)
+    assert script_index < start_index
+    start_command, start_sudo = session.commands[start_index]
+    assert start_sudo is True
+    assert f"nohup sh {REMOTE_START_SCRIPT}" in start_command
+    assert "reboot" not in start_command.lower()
+    assert [step["name"] for step in report["steps"]] == [
+        "connect",
+        "identity",
+        "check_start_script",
+        "start_studio",
+        "wait_studio",
+        "verify_studio_started",
+        "close",
+    ]
+
+    studio = report["studio"]
+    assert studio["version_before"] is None
+    assert studio["version_after"]["normalized"] == "2.8.0"
+    assert studio["version_matched"] is None
+    assert studio["started"] is True
+    assert studio["start_pid"] == "4321"
+    assert studio["read_attempts"] == 2
+    assert studio["waited_s"] is not None and studio["waited_s"] > 0
+    assert studio["stop_message"] is None
+    assert studio["succeeded"] is True
+    assert studio["error_code"] is None
+    assert studio["failure_step"] is None
+
+
+def test_start_only_missing_script_reports_precondition_error(
+    script: ModuleType,
+    app_config: Any,
+    resource_tree: Path,
+) -> None:
+    del resource_tree
+    config = script.studio_only_config(app_config)
+    session = FakeSession(script_present=False)
+    report, session, reader = _run(script, config, start_only=True, session=session)
+
+    assert report["exit_code"] == 2
+    assert report["writes_performed"] is False
+    assert reader.calls == 0
+    commands = [command for command, _ in session.commands]
+    assert not any(command.startswith("NAME=") for command in commands)
+    assert not any("nohup sh" in command for command in commands)
+    failed = next(step for step in report["steps"] if step["name"] == "check_start_script")
+    assert failed["ok"] is False
+    assert failed["error"]["code"] == "STUDIO_START_SCRIPT_MISSING"
+    assert report["studio"]["started"] is False
+    assert report["studio"]["error_code"] == "STUDIO_START_SCRIPT_MISSING"
+    assert report["studio"]["failure_step"] == "check_start_script"
+
+
+def test_start_only_command_failure_reports_error(
+    script: ModuleType,
+    app_config: Any,
+    resource_tree: Path,
+) -> None:
+    del resource_tree
+    config = script.studio_only_config(app_config)
+    session = FakeSession(start_exit=3)
+    report, _, reader = _run(script, config, start_only=True, session=session)
+
+    assert report["exit_code"] == 1
+    assert report["writes_performed"] is True
+    assert reader.calls == 0
+    assert not any(command.startswith("NAME=") for command, _ in session.commands)
+    failed = next(step for step in report["steps"] if step["name"] == "start_studio")
+    assert failed["ok"] is False
+    assert failed["error"]["code"] == "STUDIO_START_COMMAND_FAILED"
+    assert report["studio"]["started"] is False
+    assert report["studio"]["error_code"] == "STUDIO_START_COMMAND_FAILED"
+    assert report["studio"]["failure_step"] == "start_studio"
+
+
+def test_start_only_timeout_reports_not_ready(
+    script: ModuleType,
+    app_config: Any,
+    resource_tree: Path,
+) -> None:
+    del resource_tree
+    config = script.studio_only_config(app_config)
+    clock = FakeClock()
+    reader = FakeStudioReader(
+        [
+            DeviceReadError("still starting", stage="versions"),
+            DeviceReadError("still starting", stage="versions"),
+            DeviceReadError("still starting", stage="versions"),
+        ]
+    )
+    report, session, _ = _run(
+        script,
+        config,
+        start_only=True,
+        reader=reader,
+        clock=clock,
+        start_timeout_s=1.0,
+        start_poll_s=0.5,
+    )
+
+    assert report["exit_code"] == 1
+    assert report["writes_performed"] is True
+    assert not any(command.startswith("NAME=") for command, _ in session.commands)
+    assert report["studio"]["started"] is False
+    assert report["studio"]["error_code"] == "STUDIO_NOT_READY"
+    assert report["studio"]["failure_step"] == "wait_studio"
+    assert report["studio"]["read_attempts"] == 3
+    assert report["studio"]["waited_s"] == 1.0
+
+
 def test_parser_defaults(script: ModuleType) -> None:
     args = script.build_parser().parse_args([])
 
     assert args.ip == "192.168.1.76"
     assert args.allow_studio_restart is False
     assert args.preview_only is False
+    assert args.start_only is False
     assert not hasattr(args, "config")
 
 
@@ -535,3 +789,14 @@ def test_main_preview_only_and_restart_forward_to_execute(
     assert script.main(["--ip", IP, "--allow-studio-restart", "--json"]) == 0
     assert captured[-1]["preview_only"] is False
     assert captured[-1]["allow_studio_restart"] is True
+    assert captured[-1]["start_only"] is False
+
+    assert script.main(["--ip", IP, "--start-only", "--preview-only", "--json"]) == 0
+    assert captured[-1]["preview_only"] is True
+    assert captured[-1]["allow_studio_restart"] is False
+    assert captured[-1]["start_only"] is True
+
+    assert script.main(["--ip", IP, "--start-only", "--allow-studio-restart", "--json"]) == 0
+    assert captured[-1]["preview_only"] is False
+    assert captured[-1]["allow_studio_restart"] is True
+    assert captured[-1]["start_only"] is True

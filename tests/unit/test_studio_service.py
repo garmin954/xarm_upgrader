@@ -19,6 +19,7 @@ from xarm_upgrader.domain.models.version import Version
 from xarm_upgrader.upgrades.studio import (
     REMOTE_START_LOG,
     REMOTE_START_SCRIPT,
+    STUDIO_RESTART_TIMEOUT_S,
     StudioRestartResult,
     StudioService,
 )
@@ -316,3 +317,189 @@ def test_restart_service_rejects_non_positive_timeouts() -> None:
         )
 
     assert device.commands == []
+
+
+def test_restart_with_expected_version_verifies_target_without_pre_read() -> None:
+    """安装后校验：跳过重启前读取，启动后的版本必须等于目标版本。"""
+    device = RestartSession()
+    reader = StudioReader([Version.parse("2.8.2")])
+
+    result = _restart_service().restart(
+        device,  # type: ignore[arg-type]
+        command_timeout_s=60.0,
+        studio_version_reader=reader,
+        expected_version=Version.parse("2.8.2"),
+    )
+
+    assert result.succeeded is True
+    assert result.error_code is None
+    assert result.version_before is None
+    assert result.version_after == Version.parse("2.8.2")
+    assert result.expected_version == Version.parse("2.8.2")
+    assert result.version_matched is True
+    assert reader.calls == 1
+    assert [step.name for step in result.steps] == [
+        "check_start_script",
+        "stop_studio",
+        "start_studio",
+        "wait_studio",
+        "verify_studio_version",
+    ]
+
+
+def test_restart_with_expected_version_reports_mismatch() -> None:
+    device = RestartSession()
+    reader = StudioReader([Version.parse("2.8.1")])
+
+    result = _restart_service().restart(
+        device,  # type: ignore[arg-type]
+        command_timeout_s=60.0,
+        studio_version_reader=reader,
+        expected_version=Version.parse("2.8.2"),
+    )
+
+    assert result.succeeded is False
+    assert result.error_code is ErrorCode.STUDIO_UPDATE_VERIFICATION_FAILED
+    assert result.failure_step == "verify_studio_version"
+    assert result.version_before is None
+    assert result.version_after == Version.parse("2.8.1")
+    assert result.expected_version == Version.parse("2.8.2")
+    assert result.version_matched is False
+    assert result.reason is not None
+    assert "2.8.1" in result.reason and "2.8.2" in result.reason
+    assert result.steps[-1].succeeded is False
+    assert result.steps[-1].error_code is None
+
+
+def test_restart_with_expected_version_reports_timeout_as_not_ready() -> None:
+    device = RestartSession()
+    clock = RestartClock()
+    reader = StudioReader(
+        [
+            DeviceReadError("still starting", stage="versions"),
+            DeviceReadError("still starting", stage="versions"),
+            DeviceReadError("still starting", stage="versions"),
+        ]
+    )
+
+    result = _restart_service(clock).restart(
+        device,  # type: ignore[arg-type]
+        command_timeout_s=60.0,
+        studio_version_reader=reader,
+        expected_version=Version.parse("2.8.2"),
+    )
+
+    assert result.succeeded is False
+    assert result.error_code is ErrorCode.STUDIO_NOT_READY
+    assert result.failure_step == "wait_studio"
+    assert result.expected_version == Version.parse("2.8.2")
+    assert result.version_after is None
+    assert result.read_attempts == 3
+
+
+def test_restart_default_timeout_covers_real_daemon_and_core_startup() -> None:
+    """现场重启到 Studio 首次可读实测约 54s，默认等待必须留足余量。"""
+    assert STUDIO_RESTART_TIMEOUT_S >= 90.0
+
+
+def test_start_only_launches_without_stopping_and_verifies_readable_version() -> None:
+    device = RestartSession()
+    clock = RestartClock()
+    reader = StudioReader(
+        [
+            DeviceReadError("studio not ready yet", stage="versions"),
+            Version.parse("2.8.0"),
+        ]
+    )
+
+    result = _restart_service(clock).start(
+        device,  # type: ignore[arg-type]
+        command_timeout_s=60.0,
+        studio_version_reader=reader,
+    )
+
+    assert result.succeeded is True
+    assert result.version == Version.parse("2.8.0")
+    assert result.start_pid == "4321"
+    assert result.read_attempts == 2
+    assert result.waited_s == 0.5
+    assert result.failure_step is None
+    assert result.error_code is None
+    assert [step.name for step in result.steps] == [
+        "check_start_script",
+        "start_studio",
+        "wait_studio",
+        "verify_studio_started",
+    ]
+    commands = [command for command, _ in device.commands]
+    assert not any(command.startswith("NAME=") for command in commands)
+    assert commands[0].startswith(f"test -f {REMOTE_START_SCRIPT}")
+    assert commands[1] == (
+        f"nohup sh {REMOTE_START_SCRIPT} >{REMOTE_START_LOG} 2>&1 </dev/null & echo $!"
+    )
+    assert all(sudo for _, sudo in device.commands[1:])
+    assert not any("reboot" in command.lower() for command in commands)
+
+
+def test_start_only_refuses_to_start_when_start_script_missing() -> None:
+    device = RestartSession(start_script_present=False)
+    reader = StudioReader([])
+
+    result = _restart_service().start(
+        device,  # type: ignore[arg-type]
+        command_timeout_s=60.0,
+        studio_version_reader=reader,
+    )
+
+    assert result.succeeded is False
+    assert result.error_code is ErrorCode.STUDIO_START_SCRIPT_MISSING
+    assert result.failure_step == "check_start_script"
+    assert [step.name for step in result.steps] == ["check_start_script"]
+    assert not any("nohup sh" in command for command, _ in device.commands)
+    assert not any(command.startswith("NAME=") for command, _ in device.commands)
+    assert reader.calls == 0
+
+
+def test_start_only_start_command_failure_does_not_poll() -> None:
+    device = RestartSession(start_result=RemoteCommandResult(3, stderr="start failed"))
+    reader = StudioReader([])
+
+    result = _restart_service().start(
+        device,  # type: ignore[arg-type]
+        command_timeout_s=60.0,
+        studio_version_reader=reader,
+    )
+
+    assert result.succeeded is False
+    assert result.error_code is ErrorCode.STUDIO_START_COMMAND_FAILED
+    assert result.failure_step == "start_studio"
+    assert result.start_pid is None
+    assert [step.name for step in result.steps] == ["check_start_script", "start_studio"]
+    assert reader.calls == 0
+
+
+def test_start_only_timeout_reports_not_ready_without_stopping() -> None:
+    device = RestartSession()
+    clock = RestartClock()
+    reader = StudioReader(
+        [
+            DeviceReadError("still starting", stage="versions"),
+            DeviceReadError("still starting", stage="versions"),
+            DeviceReadError("still starting", stage="versions"),
+        ]
+    )
+
+    result = _restart_service(clock).start(
+        device,  # type: ignore[arg-type]
+        command_timeout_s=60.0,
+        studio_version_reader=reader,
+    )
+
+    assert result.succeeded is False
+    assert result.error_code is ErrorCode.STUDIO_NOT_READY
+    assert result.failure_step == "wait_studio"
+    assert result.version is None
+    assert result.read_attempts == 3
+    assert result.waited_s == 1.0
+    assert not any(command.startswith("NAME=") for command, _ in device.commands)
+    assert [step.name for step in result.steps][-1] == "wait_studio"

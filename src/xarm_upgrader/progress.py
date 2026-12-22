@@ -173,6 +173,10 @@ def _render_reboot_sending(event: ProgressEvent) -> str:
     )
 
 
+def _render_reboot_skipped(event: ProgressEvent) -> str:
+    return f"reboot skipped: {event.detail or 'controller reboot skipped by request'}"
+
+
 def _render_reboot_failed(event: ProgressEvent) -> str:
     return (
         f"reboot: the controller did not become ready after {_seconds(event.duration_s)}: "
@@ -283,6 +287,7 @@ _RENDERERS: dict[str, Callable[[ProgressEvent], str]] = {
     "lock.acquired": _render_lock,
     "lock.release_failed": _render_lock_release_failed,
     "reboot.sending": _render_reboot_sending,
+    "reboot.skipped": _render_reboot_skipped,
     "reboot.failed": _render_reboot_failed,
     "reboot.ready": _render_reboot_ready,
     "verification.failed": _render_verification_failed,

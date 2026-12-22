@@ -1,8 +1,9 @@
 """Studio 离线安装联调。
 
 用途：在维护窗口内，用真实包完成一次**只安装 Studio**的完整写路径，并复用
-生产编排（设备锁、上传、备份、安装、关键文件校验、配置写回、最多一次重启、
-复检、复检通过后清理备份），避免测试脚本与实际升级逻辑分叉。
+生产编排（设备锁、上传、备份、安装、关键文件校验、配置写回、安装后立即重启
+Studio 服务并校验目标版本、清理备份、最多一次整机重启、复检），避免测试脚本
+与实际升级逻辑分叉。
 
 两阶段执行：
 
@@ -13,12 +14,12 @@
 
 Studio 与固件的差异：
 
-* Studio 安装完成后不会立即生效，版本必须重启后通过 WebSocket
-  ``get_studio_info`` 读取；编排在这台设备上仍只重启一次；
-* 安装阶段保留 ``software-bak``；只有重启复检通过后，编排才调用
-  ``cleanup_after_verification()`` 删除备份（H9）。复检失败时备份保留，
-  它是唯一的回滚点；
-* 安装器在备份成功后的任一步失败会立即回滚；回滚本身失败记为
+* Studio 安装完成后，安装器立即停止并重启 Studio 服务，通过 WebSocket
+  ``get_studio_info`` 读取版本并与目标版本比较；目标一致则立即清理
+  ``software-bak`` 再继续后续模块，版本不一致停止当前设备并保留备份，启动
+  失败只记 warning 并继续后续流程；整机仍按现有规则最多重启一次，显式传入
+  ``--skip-controller-reboot`` 时跳过整机重启，仍在当前会话执行最终复检与清理；
+* 安装脚本失败后的回滚保持原有逻辑；回滚本身失败记为
   ``STUDIO_ROLLBACK_FAILED``。
 
 安全边界：
@@ -29,8 +30,10 @@ Studio 与固件的差异：
   其它已配置模块本轮不会执行；
 * 预览发现 Studio 已是目标版本（``SKIPPED``）时，不执行任何写操作；
 * ``--preview-only`` 只做只读预览，不需要写授权参数；
+* ``--skip-controller-reboot`` 只跳过控制器整机重启，不跳过 Studio 服务重启、
+  版本校验与复检后清理；默认不跳过；
 * 安装阶段失败即停，不自动重试、不恢复驱动、不额外重启；
-* 重启等待期间操作员必须完成急停释放与授权使能，否则复检会因读版本失败
+* 最终复检前操作员必须完成急停释放与授权使能，否则复检会因读版本失败
   而 ``FAILED``；此时先确认 Studio 确实已安装，再人工使能后用只读 smoke
   重新复检。本脚本不会自动使能或触发运动。
 
@@ -41,6 +44,10 @@ Studio 与固件的差异：
 
     # 实际安装：目标版本必须与配置中的 studio 目标一致
     python scripts/hardware_studio_upgrade.py  --confirm-version 2.8.0 --allow-studio-write
+
+    # 实际安装但不重启控制器（仍重启 Studio 服务并复检）
+    python scripts/hardware_studio_upgrade.py --confirm-version 2.8.0 \\
+        --allow-studio-write --skip-controller-reboot
 
     # 机器可读输出
     python scripts/hardware_studio_upgrade.py --confirm-version 2.8.0 --allow-studio-write --json
@@ -54,6 +61,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import time
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
@@ -117,7 +125,7 @@ flash_tool_dir = tools
 
 [Versions]
 firmware_xarm = 2.8.2
-studio_xarm = 2.8.0
+studio_xarm = 2.8.2
 servo_1305 = 5.0.19
 end_io_1305 = 3.1.7
 safe_mini = 5.6.15
@@ -164,6 +172,7 @@ def execute(
     config: AppConfig,
     *,
     preview_only: bool = False,
+    skip_controller_reboot: bool = False,
     factory: SessionFactory | None = None,
     preflight: PlanBuilder | None = None,
     upgrade_runner: Runner | None = None,
@@ -171,13 +180,15 @@ def execute(
 ) -> dict[str, Any]:
     """先只读预览，再按授权决定是否执行 Studio 安装。
 
-    所有预期错误都落成 ``Step``，不向调用方抛出；``exit_code`` 取各阶段
-    错误码的最大值（``2`` 优先于 ``1``）。
+    ``skip_controller_reboot=True`` 只跳过最后那次控制器整机重启；Studio
+    服务重启、版本校验与最终复检仍照常执行。所有预期错误都落成 ``Step``，
+    不向调用方抛出；``exit_code`` 取各阶段错误码的最大值（``2`` 优先于 ``1``）。
     """
     session_factory = factory or XArmControllerFactory()
     builder = preflight or PreflightService()
     runner = upgrade_runner or _default_runner
 
+    started = time.monotonic()
     steps: list[Step] = []
     codes: list[int] = []
     plan: UpgradePlan | None = None
@@ -226,17 +237,27 @@ def execute(
             )
         else:
             writes_performed = True
-            batch = _install(ip, config, runner, cancellation, steps, codes)
+            batch = _install(
+                ip,
+                config,
+                runner,
+                cancellation,
+                steps,
+                codes,
+                skip_controller_reboot=skip_controller_reboot,
+            )
 
     return _report(
         ip,
         config,
         preview_only=preview_only,
+        skip_controller_reboot=skip_controller_reboot,
         steps=steps,
         plan=plan,
         batch=batch,
         writes_performed=writes_performed,
         exit_code=max(codes, default=0),
+        duration_s=time.monotonic() - started,
     )
 
 
@@ -269,10 +290,17 @@ def _install(
     cancellation: CancellationCheck | None,
     steps: list[Step],
     codes: list[int],
+    *,
+    skip_controller_reboot: bool = False,
 ) -> BatchResult | None:
     """调用生产编排执行一次 Studio 安装；返回批次结果或 ``None``。"""
     try:
-        batch = runner(ips=(ip,), config=config, cancellation=cancellation)
+        batch = runner(
+            ips=(ip,),
+            config=config,
+            cancellation=cancellation,
+            skip_controller_reboot=skip_controller_reboot,
+        )
     except (ModuleNotFoundError, ImportError) as exc:
         steps.append(_failed("install", exc))
         codes.append(int(ExitCode.CONFIGURATION_ERROR))
@@ -375,9 +403,13 @@ def _default_runner(
     ips: tuple[str, ...],
     config: AppConfig,
     cancellation: CancellationCheck | None = None,
+    skip_controller_reboot: bool = False,
 ) -> BatchResult:
     """生产入口：复用完整批次/编排逻辑。"""
-    return XarmUpgrader(ips, config).run(cancellation=cancellation)
+    return XarmUpgrader(ips, config).run(
+        cancellation=cancellation,
+        skip_controller_reboot=skip_controller_reboot,
+    )
 
 
 def _report(
@@ -390,8 +422,23 @@ def _report(
     batch: BatchResult | None,
     writes_performed: bool,
     exit_code: int,
+    duration_s: float = 0.0,
+    skip_controller_reboot: bool = False,
 ) -> dict[str, Any]:
     """汇总为可序列化报告。"""
+    reboot_note = (
+        "Controller reboot is skipped by --skip-controller-reboot; final verification "
+        "runs on the existing session."
+        if skip_controller_reboot
+        else "The controller is still rebooted at most once."
+    )
+    verification_note = (
+        "Before final verification the arm must be emergency-stop released "
+        "and enabled; the tool never enables or moves it."
+        if skip_controller_reboot
+        else "Before post-reboot verification the arm must be emergency-stop released "
+        "and enabled; the tool never enables or moves it."
+    )
     return {
         "ip": ip,
         "config_path": str(config.config_path),
@@ -401,19 +448,28 @@ def _report(
             item.value: config.target_for(item).normalized for item in config.common.enabled_items
         },
         "writes_performed": writes_performed,
+        "skip_controller_reboot": skip_controller_reboot,
+        "duration_s": round(duration_s, 3),
         "exit_code": exit_code,
         "steps": [step.as_dict() for step in steps],
         "plan": None if plan is None else _plan_summary(plan),
-        "batch": None if batch is None else _batch_summary(batch),
+        "batch": None if batch is None else _batch_report(batch),
         "notes": [
             "Only the studio module is enabled in memory; other configured modules "
             "are not executed.",
-            "The studio version is confirmed only after the single reboot; "
-            "software-bak is removed only when verification passes (H9).",
-            "Before post-reboot verification the arm must be emergency-stop released "
-            "and enabled; the tool never enables or moves it.",
+            "After installation the studio service is restarted immediately and its "
+            "version is compared with the target; software-bak is removed only after "
+            f"that verification passes. {reboot_note}",
+            verification_note,
         ],
     }
+
+
+def _batch_report(batch: BatchResult) -> dict[str, Any]:
+    """批次摘要并在脚本报告中补充批次总耗时。"""
+    data = _batch_summary(batch)
+    data["duration_s"] = batch.duration_s
+    return data
 
 
 def _failed(name: str, exc: BaseException) -> Step:
@@ -425,6 +481,9 @@ def _print_human(report: dict[str, Any]) -> None:
     print(f"H8 Studio 安装联调：{report['ip']}")
     print(f"配置：{report['config_path']}")
     print(f"模式：{'只读预览' if report['mode'] == 'preview' else '实际安装'}")
+    skip_reboot = bool(report.get("skip_controller_reboot"))
+    reboot_label = "跳过（--skip-controller-reboot）" if skip_reboot else "允许（最多一次）"
+    print(f"控制器整机重启：{reboot_label}")
     print(f"启用模块（内存收窄）：{', '.join(report['enabled_items'])}")
     print(f"目标版本：{report['target_versions']}")
     print("=" * 72)
@@ -438,9 +497,14 @@ def _print_human(report: dict[str, Any]) -> None:
     if report["batch"] is not None:
         batch = report["batch"]
         print("-" * 72)
-        print(f"批次成功：{batch['succeeded']}；取消：{batch['cancelled']}")
+        batch_duration = _format_duration(batch.get("duration_s"))
+        print(
+            f"批次成功：{batch['succeeded']}；取消：{batch['cancelled']}；"
+            f"批次耗时：{batch_duration}"
+        )
         for device in batch["devices"]:
-            print(f"{device['ip']}: {device['state']}")
+            device_duration = _format_duration(device.get("duration_s"))
+            print(f"{device['ip']}: {device['state']}（设备耗时：{device_duration}）")
             for module in device["modules"]:
                 detail = (
                     f" ({module['verified_version']})"
@@ -452,21 +516,36 @@ def _print_human(report: dict[str, Any]) -> None:
                 print(f"  message: {device['message']}")
     print("-" * 72)
     if report["writes_performed"]:
-        print("本脚本已调用生产编排执行 Studio 写操作（上传/备份/安装/最多一次重启/复检）。")
+        reboot_step = "跳过控制器重启" if skip_reboot else "最多一次重启"
+        print(
+            "本脚本已调用生产编排执行 Studio 写操作（上传/备份/安装/立即重启服务校验/"
+            f"按需清理/{reboot_step}/复检）。"
+        )
     else:
         print("未执行任何 Studio 写操作（未加锁、未上传、未安装、未重启）。")
+    print(f"脚本总耗时：{_format_duration(report.get('duration_s'))}")
     if report["exit_code"] != 0:
         print(
             "提示：若复检失败并提示 servo/末端版本读取失败，请先确认急停已释放、"
-            "设备已授权使能，再用只读 smoke 复检；复检失败时 software-bak 会保留，"
-            "不要手工删除这一唯一回滚点。"
+            "设备已授权使能，再用只读 smoke 复检；安装后版本校验失败或重启服务失败时"
+            " software-bak 会保留，不要手工删除这一唯一回滚点。"
         )
+
+
+def _format_duration(value: Any) -> str:
+    """把秒数格式化为人类可读的耗时文本；缺失时显示 ``-``。"""
+    if value is None:
+        return "-"
+    return f"{float(value):.1f}s"
 
 
 def build_parser() -> argparse.ArgumentParser:
     """构造参数解析器；默认值指向 H8 测试台，便于直接复跑。"""
     parser = argparse.ArgumentParser(
-        description="H8 Studio 离线安装真机联调；实际安装会写设备并重启一次。",
+        description=(
+            "H8 Studio 离线安装真机联调；实际安装会写设备，默认最多重启控制器一次，"
+            "可用 --skip-controller-reboot 跳过。"
+        ),
     )
     parser.add_argument(
         "--ip",
@@ -486,6 +565,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--preview-only",
         action="store_true",
         help="只做只读预览，不获取锁、不上传、不安装、不重启",
+    )
+    parser.add_argument(
+        "--skip-controller-reboot",
+        action="store_true",
+        help="跳过全部模块成功后的控制器整机重启；仍执行 Studio 服务重启、版本校验与最终复检",
     )
     parser.add_argument("--json", action="store_true", help="以 JSON 输出")
     return parser
@@ -541,11 +625,21 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         if args.preview_only:
-            report = execute(args.ip, config, preview_only=True)
+            report = execute(
+                args.ip,
+                config,
+                preview_only=True,
+                skip_controller_reboot=args.skip_controller_reboot,
+            )
         else:
             cancellation = CancellationService()
             with cancellation.install_sigint_handler() as token:
-                report = execute(args.ip, config, cancellation=token)
+                report = execute(
+                    args.ip,
+                    config,
+                    cancellation=token,
+                    skip_controller_reboot=args.skip_controller_reboot,
+                )
     except KeyboardInterrupt:
         print(
             "cancelled by operator; no further write was started",

@@ -405,6 +405,10 @@ flowchart TD
 - 正常跳过模块：记录复检版本，确认没有意外变化；
 - 禁用模块：只记录当前版本；
 - Studio 启用时使用 `read_strict_versions()`，Studio 读不到不能当作“无需升级”；
+- Studio 安装成功后立即重启 Studio 服务并读取版本与目标版本比较：版本一致
+  则先清理 `/home/uf/.UFACTORY/xarm/software-bak` 再继续后续模块；版本不一致
+  停止当前设备并保留备份；启动失败只记 warning 继续后续模块，最终复检通过后
+  `cleanup_after_verification()` 再幂等兜底清理；
 - 首次读取因未使能返回 code 10 时，才进入 CO0 兜底；CO0 恢复原值；
 - 复检失败时保留已安装模块的结果，便于判断烧写是否已经完成。
 

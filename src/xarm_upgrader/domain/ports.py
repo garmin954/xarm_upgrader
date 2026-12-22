@@ -142,6 +142,14 @@ class UpgradeLockOwner(Protocol):
         ...
 
 
+class VersionStudioReader(Protocol):
+    """Studio 版本读取能力（独立于普通控制器版本读取）。"""
+
+    def read_studio_version(self) -> Version:
+        """通过 Studio WebSocket 读取 Studio 版本。"""
+        ...
+
+
 class VerificationOutputProvider(Protocol):
     """可选的 CO0 复检输出能力；没有该能力的会话返回 ``None``。"""
 
@@ -172,6 +180,7 @@ class VersionSnapshotSession(
     DeviceIdentityReader,
     UpgradeLockOwner,
     VerificationOutputProvider,
+    VersionStudioReader,
     Protocol,
 ):
     """读取当前全部版本所需的会话能力。
@@ -184,14 +193,11 @@ class VersionSnapshotSession(
         """读取全部六类版本，不受配置启用模块范围限制。"""
         ...
 
-    def read_studio_version(self) -> Version:
-        """通过 Studio WebSocket 读取 Studio 版本。"""
-        ...
-
 
 class DeviceSession(
     DeviceConnection,
     DeviceReads,
+    VersionStudioReader,
     DeviceRemoteOperations,
     DeviceRebootControl,
     UpgradeLockOwner,
@@ -222,4 +228,5 @@ __all__ = [
     "VerificationOutputProvider",
     "VersionReadSession",
     "VersionSnapshotSession",
+    "VersionStudioReader",
 ]

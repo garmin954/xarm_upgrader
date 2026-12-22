@@ -87,6 +87,18 @@ def test_text_renderer_falls_back_to_generic_fields() -> None:
     assert render_progress_event(event) == "custom.event stage=x hello"
 
 
+def test_reboot_skipped_event_is_rendered() -> None:
+    event = ProgressEvent(
+        name="reboot.skipped",
+        stage="reboot",
+        detail="controller reboot skipped by request",
+    )
+
+    assert render_progress_event(event) == (
+        "reboot skipped: controller reboot skipped by request"
+    )
+
+
 def test_logging_reporter_renders_events_before_writing(monkeypatch) -> None:
     """生产适配器先渲染事件，再按 level 写入对应方法。"""
     calls: list[tuple[str, str]] = []
