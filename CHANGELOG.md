@@ -2,6 +2,38 @@
 
 <!-- version list -->
 
+## v1.1.0 (2026-12-22)
+
+### Chores
+
+- **python**: 将支持范围调整为 3.11–3.14
+  ([`5021dbe`](https://github.com/garmin954/xarm_upgrader/commit/5021dbe48202b1b1c59121cec23902e6df40ce61))
+
+### Continuous Integration
+
+- **release**: 发布后上传构建产物到 GitHub Release
+  ([`744b325`](https://github.com/garmin954/xarm_upgrader/commit/744b3255744a1ecb925986f38232020b46a3110c))
+
+### Documentation
+
+- 修正版本读取错误的排查指引
+  ([`e8f8719`](https://github.com/garmin954/xarm_upgrader/commit/e8f8719d1377c2bf81da35cf8e32ac5c290c8563))
+
+- **architecture**: 使用 Mermaid 渲染分层结构
+  ([`23b6b3c`](https://github.com/garmin954/xarm_upgrader/commit/23b6b3c982294de17c95310cd2b26d5af9c309f7))
+
+- **pages**: 新增 MkDocs Material 文档站
+  ([`67430a7`](https://github.com/garmin954/xarm_upgrader/commit/67430a74008e82e89dc3a22aef5a1342d31710c4))
+
+### Features
+
+- **studio**: 安装后立即重启校验并发起跳过重启选项
+  ([`712ebfc`](https://github.com/garmin954/xarm_upgrader/commit/712ebfc56b818f816dd0c749a80b79ef85ab445e))
+
+- **studio**: 新增 Studio 服务重启能力与联调脚本
+  ([`27ac0c2`](https://github.com/garmin954/xarm_upgrader/commit/27ac0c24ccf579a3da418448459bfad5de3182d7))
+
+
 ## v1.0.0 (2026-12-16)
 
 ### Bug Fixes
