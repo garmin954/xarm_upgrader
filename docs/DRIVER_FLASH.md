@@ -229,11 +229,10 @@ Ymodem-1K、CRC-CCITT-0 高字节先发、`retry=20`、EOT/空头包收尾序列
   为 `-1`（上报未到）或读取失败都拒绝烧写（`DEVICE_NOT_DISABLED` /
   `DEVICE_READ_FAILED`），不上传、不切换驱动。该门禁**只在 Servo 模块
   （板号 1-7）生效**；末端（9）、安全（10）、电源（11）板不要求断使能。
-- **断使能必须是“可读”状态**：请在控制器/Studio 中断使能（motion enable
-  off），保持控制器处于正常状态；**不要按急停**。急停状态下 `get_state`
-  返回 state 4，`get_servo_version` 返回 code 10，预检无法读取版本，
-  `motor_enable_states` 也不可用。本工具在预检阶段会重新读版本，因此需要
-  可读的断使能状态。
+- **断使能后仍需控制器无错误**：请在控制器/Studio 中断使能（motion enable
+  off）；停止状态和断使能不会影响读取关节版本。若 `get_servo_version`
+  返回 code 10，说明控制器返回错误，应先检查控制器错误状态
+  （`error_code` / `warn_code`）并排除控制器错误后重试。
 - 模块为 `READY` 时按 `1..axis_count` 烧写全部轴，不做同版本跳过；全部轴
   达标时由预检判为 `SKIPPED`。
 

@@ -411,11 +411,8 @@ class ControllerFlashTool:
                 reason=(
                     f"joint motors are enabled on axes {enabled}; the production "
                     "procedure requires the arm to be disabled before flashing. "
-                    "Disable the arm from the controller/Studio (motion enable off) "
-                    "while keeping the controller in its normal state; do not press "
-                    "the emergency stop, because the controller cannot read driver "
-                    "versions in that state and the next preflight fails with code "
-                    "10. Verify the arm is still disabled, then retry"
+                    "Disable the arm from the controller/Studio (motion enable off), "
+                    "verify all joints are still disabled, then retry"
                 ),
             )
         return None

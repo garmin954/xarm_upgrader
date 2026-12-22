@@ -85,9 +85,9 @@ Servo / End IO / Safe / PWR 统一通过 `ControllerFlashTool` 调用控制器�
   （上报未到）或读取失败都拒绝烧写（`DEVICE_NOT_DISABLED` /
   `DEVICE_READ_FAILED`）。该门禁**只对 Servo（板号 1-7）生效**；末端
   （9）、安全（10）、电源（11）板不要求断使能。仍使能时烧写会返回
-  `ALL_SUCCEED_FLAG:F`。断使能必须是**可读状态**（state 0，在控制器 /
-  Studio 中 motion enable off）；急停 state 4 会让 `get_servo_version`
-  返回 code 10，预检无法读取版本。
+  `ALL_SUCCEED_FLAG:F`。停止状态和断使能不会影响读取关节版本；若
+  `get_servo_version` 返回 code 10，表示控制器返回错误，应检查控制器错误
+  状态（`error_code` / `warn_code`）并排除控制器错误后重试。
 - 版本从文件名 `split('_')[1][1:]` 提取。
 - 模块为 `READY` 时烧写全部轴 1..N，不做同版本跳过；全部轴都等于目标
   版本时由预检判为 `SKIPPED`，不进入安装阶段。

@@ -498,7 +498,7 @@ def test_enabled_motor_blocks_flash_before_any_upload(tmp_path: Path) -> None:
     assert session.failure_step == "check_motor_enable"
     assert session.error_code is ErrorCode.DEVICE_NOT_DISABLED
     assert "axes [2]" in (session.reason or "")
-    assert "do not press the emergency stop" in (session.reason or "")
+    assert "the production procedure requires the arm to be disabled" in (session.reason or "")
     assert device.uploads == []
     assert device.commands == []
     assert device.motor_enable_reads == 1

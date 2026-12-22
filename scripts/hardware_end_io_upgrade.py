@@ -14,8 +14,8 @@ major 阻断。预览会显示本次将使用的 Boot ID；它不是配置项，
 * 实际烧写必须同时提供 ``--confirm-version``、``--allow-end-io-write`` 与
   ``--ack-platform-recovery``，且目标版本必须等于配置中的 end_io 目标；
 * 末端板烧写**不要求断使能**：断使能门禁只用于 Servo/关节（板号 1-7）。
-  但预检需要读取版本，仍然不要按急停：急停 state 4 会让版本读取返回
-  code 10；
+  停止状态和断使能不会影响读取版本；若版本读取返回 code 10，应检查
+  控制器错误状态（``error_code`` / ``warn_code``）并排除错误后重试；
 * 单板失败按 ``common.retry`` 重新执行 ``flash.py``；重试耗尽仍失败则停止，
   不继续其它板、不自动重启；操作员手动重启控制器恢复驱动/服务，仍不行
   再硬重启（H23）；
@@ -524,8 +524,10 @@ def _report(
             "during preflight: 1.x -> 1 (AA 01), 2.x/3.x -> 9 (AA 09); other majors are "
             "refused. No default is guessed.",
             "End IO flashing does not require the arm to be disabled; the disabled-arm "
-            "gate applies only to servo boards 1-7. Versions must still be readable, so "
-            "do not press the emergency stop (code 10).",
+            "gate applies only to servo boards 1-7. Stopped and disabled states do not "
+            "prevent reading versions; if a version read returns code 10, check the "
+            "controller error state (error_code/warn_code) and resolve the controller "
+            "error before retrying.",
             "A board failure reruns flash.py up to common.retry times; if retries are "
             "exhausted the device stops, does not continue with other boards, and does "
             "not reboot. The operator must reboot the controller manually; a "

@@ -21,8 +21,9 @@
   与 ``--ack-platform-recovery``；缺少任一参数返回 ``2``，不连接设备；
 * 烧写前必须断使能：生产 ``ControllerFlashTool`` 会读取每个关节的使能状态，
   任一轴仍使能即拒绝烧写，且不上传任何文件、不切换驱动。请在控制器/Studio
-  中断使能并保持控制器正常可读状态；**不要按急停**——急停状态下
-  ``get_servo_version`` 返回 code 10，预检无法读取版本；
+  中断使能并确认控制器无错误状态；停止状态和断使能不会影响读取关节版本，
+  若 ``get_servo_version`` 返回 code 10，应检查控制器错误状态
+  （``error_code`` / ``warn_code``）并排除错误后重试；
 * ``--ack-platform-recovery`` 要求操作员确认 H23 恢复条件：失败后由操作员
   手动重启控制器，控制器启动会自动恢复关节驱动与服务；仍不行再硬重启；
 * 单轴失败按 ``common.retry`` 重新执行 ``flash.py``；重试耗尽仍失败则停止
@@ -548,9 +549,11 @@ def _report(
             "axis 1..axis_count; it does not skip axes that already match the target.",
             "Before uploading, ControllerFlashTool reads the per-axis motor enable states; "
             "if any joint is enabled, the flash is refused without touching the device. "
-            "Disable the arm from the controller/Studio (motion enable off) while keeping "
-            "the controller in its normal state; do not press the emergency stop, because "
-            "the controller cannot read servo versions in that state (code 10).",
+            "Disable the arm from the controller/Studio (motion enable off) and confirm "
+            "the controller has no active error; stopped and disabled states do not "
+            "prevent reading servo versions. If get_servo_version returns code 10, "
+            "check the controller error state (error_code/warn_code) and resolve the "
+            "controller error before retrying.",
             "Each failed axis reruns flash.py up to common.retry times; if retries are "
             "exhausted the tool stops at that axis, does not continue with remaining "
             "axes, and does not reboot on failure.",

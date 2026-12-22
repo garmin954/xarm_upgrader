@@ -180,8 +180,8 @@ def test_servo_error_code_raises() -> None:
         XArmSdkAdapter(sdk).read_servo_versions()
 
 
-def test_servo_error_code_hints_to_disable_arm() -> None:
-    """非 code 10 的读取失败也要提示检查机械臂是否已断使能。"""
+def test_servo_error_code_hints_to_check_controller_error() -> None:
+    """非 code 10 的读取失败提示检查控制器错误状态。"""
     sdk = FakeSdk()
     sdk._servo[1] = (2, "*.*.*")
 
@@ -190,12 +190,12 @@ def test_servo_error_code_hints_to_disable_arm() -> None:
 
     message = str(caught.value)
     assert "code 2" in message
-    assert "disabled" in message
-    assert "motion enable off" in message
+    assert "controller error" in message
+    assert "error_code" in message
 
 
-def test_servo_code_10_explains_the_disabled_state() -> None:
-    """code 10 在真机上是急停/未使能状态；错误信息必须给出可执行提示。"""
+def test_servo_code_10_checks_controller_error() -> None:
+    """code 10 表示控制器返回错误；停止/断使能不影响读取关节版本。"""
     sdk = FakeSdk()
     sdk._servo[1] = (10, "*.*.*")
 
@@ -204,12 +204,15 @@ def test_servo_code_10_explains_the_disabled_state() -> None:
 
     message = str(caught.value)
     assert "code 10" in message
-    assert "emergency stop" in message
-    assert "motion enable off" in message
+    assert "Stopped and disabled states do not prevent reading servo versions" in message
+    assert "controller error" in message
+    assert "error_code" in message
+    assert "emergency stop" not in message
+    assert "motion enable off" not in message
 
 
 def test_servo_absent_sentinel_raises() -> None:
-    """code 为 0 但版本是 ``*.*.*`` 同样不可用，并提示断使能。"""
+    """code 为 0 但版本是 ``*.*.*`` 同样不可用，并提示检查控制器错误。"""
     sdk = FakeSdk()
     sdk._servo[1] = (0, "*.*.*")
 
@@ -218,12 +221,12 @@ def test_servo_absent_sentinel_raises() -> None:
 
     message = str(caught.value)
     assert "not a parseable version" in message
-    assert "disabled" in message
-    assert "motion enable off" in message
+    assert "controller error" in message
+    assert "error_code" in message
 
 
 def test_end_io_version_and_absent_sentinel() -> None:
-    """末端版本正常解析；读取失败时提示机械臂断使能。"""
+    """末端版本正常解析；读取失败时提示检查控制器错误。"""
     adapter = XArmSdkAdapter(FakeSdk())
     assert adapter.read_end_io_version().normalized == "3.1.7"
 
@@ -231,15 +234,15 @@ def test_end_io_version_and_absent_sentinel() -> None:
     with pytest.raises(DeviceReadError) as caught:
         failing.read_end_io_version()
     assert "code 10" in str(caught.value)
-    assert "disabled" in str(caught.value)
-    assert "motion enable off" in str(caught.value)
+    assert "controller error" in str(caught.value)
+    assert "error_code" in str(caught.value)
 
     absent = XArmSdkAdapter(FakeSdk(tgpio=(0, "*.*.*")))
     with pytest.raises(DeviceReadError) as caught:
         absent.read_end_io_version()
     assert "not a parseable version" in str(caught.value)
-    assert "disabled" in str(caught.value)
-    assert "motion enable off" in str(caught.value)
+    assert "controller error" in str(caught.value)
+    assert "error_code" in str(caught.value)
 
 
 def test_power_and_safe_split_first_and_last_three() -> None:

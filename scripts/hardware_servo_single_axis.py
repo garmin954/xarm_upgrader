@@ -19,8 +19,9 @@ Boot 进入、Ymodem 传输、驱动切换与成功标记解析。生产 ``Servo
   再**硬重启**；
 * 烧写前必须断使能：``ControllerFlashTool`` 会读取每个关节的使能状态，任一
   轴仍使能即拒绝烧写，且不上传任何文件、不切换驱动；请在控制器/Studio 中
-  断使能并保持控制器正常可读状态，**不要按急停**——急停状态下
-  ``get_servo_version`` 返回 code 10，预检无法读取版本；
+  断使能并确认控制器无错误状态；停止状态和断使能不会影响读取关节版本，
+  若 ``get_servo_version`` 返回 code 10，应检查控制器错误状态
+  （``error_code`` / ``warn_code``）并排除错误后重试；
 * ``--preview-only`` 只做本地资源检查、身份/版本读取与计划校验，不加锁、
   不上传、不烧写、不重启；
 * 计划必须只有 servo 一项、目标与配置一致、所选轴当前版本与目标不同；
@@ -775,9 +776,11 @@ def _report(
             "still flashes every axis 1..N and is not changed.",
             "Before uploading, ControllerFlashTool reads the per-axis motor enable states; "
             "if any joint is enabled, the flash is refused without touching the device. "
-            "Disable the arm from the controller/Studio (motion enable off) while keeping "
-            "the controller in its normal state; do not press the emergency stop, because "
-            "the controller cannot read servo versions in that state (code 10).",
+            "Disable the arm from the controller/Studio (motion enable off) and confirm "
+            "the controller has no active error; stopped and disabled states do not "
+            "prevent reading servo versions. If get_servo_version returns code 10, "
+            "check the controller error state (error_code/warn_code) and resolve the "
+            "controller error before retrying.",
             "After a successful single-axis flash the controller runs a mixed servo "
             "version set; follow up with the full 7-axis upgrade or flash this axis back.",
             "Flashing failure reruns flash.py up to common.retry times; after retries are "

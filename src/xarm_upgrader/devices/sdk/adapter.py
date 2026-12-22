@@ -17,9 +17,9 @@ from xarm_upgrader.domain.models.version import Version
 
 _POWER_BOARD_FIELDS = 6
 _ABSENT_VERSION = "*.*.*"
-_ARM_DISABLED_HINT = (
-    "the arm may not be disabled; disable the arm from the controller/Studio "
-    "(motion enable off) without pressing the emergency stop, then retry"
+_READ_ERROR_HINT = (
+    "check the controller error state (error_code/warn_code), resolve any "
+    "controller error, then retry"
 )
 
 
@@ -229,27 +229,28 @@ class XArmSdkAdapter:
         result = self._sdk.get_servo_version(axis)
         code = result[0] if isinstance(result, (tuple, list)) and result else None
         if code == 10:
-            # UxbusState.INVALID=10：急停/未使能状态下读关节版本会返回
-            # code 10。直接给操作者可执行的提示，避免误判成烧写失败。
+            # UxbusState.INVALID=10：读取关节版本返回 code 10 时是控制器
+            # 返回错误，停止状态和断使能不会影响读取关节版本。提示操作员
+            # 检查控制器错误状态，避免误判为需要使能或断使能。
             raise DeviceReadError(
                 f"get_servo_version({axis}) failed with code 10; the controller "
-                "cannot read servo versions in this state (emergency stop or not "
-                "enabled). Enable the arm, then disable it from the controller/"
-                "Studio (motion enable off) without pressing the emergency stop, "
-                "and retry",
+                "returned an error while reading the servo version. Stopped and "
+                "disabled states do not prevent reading servo versions; check "
+                "the controller error state (error_code/warn_code), resolve any "
+                "controller error, and retry",
                 stage="sdk",
             )
         payload = _require_code(
             result,
             what=f"get_servo_version({axis})",
-            hint=_ARM_DISABLED_HINT,
+            hint=_READ_ERROR_HINT,
         )
         return AxisVersion(
             axis=axis,
             version=_version_from_string(
                 payload,
                 what=f"servo axis {axis}",
-                hint=_ARM_DISABLED_HINT,
+                hint=_READ_ERROR_HINT,
             ),
         )
 
@@ -267,12 +268,12 @@ class XArmSdkAdapter:
         payload = _require_code(
             self._sdk.get_tgpio_version(),
             what="get_tgpio_version",
-            hint=_ARM_DISABLED_HINT,
+            hint=_READ_ERROR_HINT,
         )
         return _version_from_string(
             payload,
             what="end io version",
-            hint=_ARM_DISABLED_HINT,
+            hint=_READ_ERROR_HINT,
         )
 
     def read_raw_power_board_version(self) -> Any:
