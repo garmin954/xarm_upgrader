@@ -24,6 +24,7 @@ from xarm_upgrader.upgrades.drivers.flash_tool import (
     FlagState,
     FlashSession,
 )
+from xarm_upgrader.upgrades.drivers.upgrader_base import BOARD_OUTPUT_TAIL_LINES
 from xarm_upgrader.upgrades.drivers.upgraders import (
     EndIOUpgrader,
     PwrUpgrader,
@@ -172,6 +173,24 @@ def test_report_carries_board_output_tail(tmp_path: Path) -> None:
     )
 
     assert report.output_tail == ("board 11: ALL_SUCCEED_FLAG:T",)
+
+
+def test_report_keeps_ten_output_lines_per_board(tmp_path: Path) -> None:
+    """多关节输出尾部按每块板 10 行保留，不能只剩最后一块板的日志。"""
+    lines = tuple(f"line {index}" for index in range(1, 13))
+    tool = RecordingFlashTool(output_tail=lines)
+
+    report = ServoUpgrader(flash_tool=tool).install(
+        object(),
+        _context(tmp_path, axis_count=2),
+        _package(UpgradeItemType.SERVO, tmp_path),
+    )
+
+    expected = tuple(
+        f"board {board}: line {index}" for board in (1, 2) for index in range(3, 13)
+    )
+    assert BOARD_OUTPUT_TAIL_LINES == 10
+    assert report.output_tail == expected
 
 
 def test_every_registered_upgrader_is_a_concrete_implementation() -> None:

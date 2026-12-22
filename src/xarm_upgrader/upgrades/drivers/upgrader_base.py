@@ -26,6 +26,9 @@ from xarm_upgrader.upgrades.drivers.flash_tool import (
     FlashSession,
 )
 
+#: 每块驱动板在模块汇总的 ``output_tail`` 中保留的尾部行数。
+BOARD_OUTPUT_TAIL_LINES = 10
+
 
 class DriverUpgrader(BaseUpgrader):
     """一块驱动板的升级器；子类只需给出板号集合。"""
@@ -86,10 +89,7 @@ def _to_report(
     可能停在"驱动已切换、服务已停止"，操作员需要这些信息才能人工恢复。
     """
     finished = datetime.now(timezone.utc)
-    prefixed = (
-        f"board {board.board_id}: {line}" for board in session.boards for line in board.output_tail
-    )
-    output_tail = collect_output_tail(*prefixed)
+    output_tail = _board_output_tail(session)
     steps: list[InstallStep] = list(session.prepare_steps)
     for board in session.boards:
         steps.append(
@@ -143,6 +143,23 @@ def _to_report(
     )
 
 
+def _board_output_tail(session: FlashSession) -> tuple[str, ...]:
+    """按板合并输出尾部：每块板保留最后 10 行，避免只留下最后一块板的日志。
+
+    总上限是 ``BOARD_OUTPUT_TAIL_LINES × 板数``；仍统一经过
+    ``collect_output_tail()`` 完成脱敏与单行长度截断。
+    """
+    if not session.boards:
+        return ()
+    prefixed = (
+        f"board {board.board_id}: {line}"
+        for board in session.boards
+        for line in board.output_tail[-BOARD_OUTPUT_TAIL_LINES:]
+    )
+    limit = BOARD_OUTPUT_TAIL_LINES * len(session.boards)
+    return collect_output_tail(*prefixed, limit=limit)
+
+
 def _version_before(item: UpgradeItemType, context: UpgradeContext) -> Version | None:
     """安装前版本来自计划阶段的读取，不额外读一次设备。
 
@@ -154,4 +171,4 @@ def _version_before(item: UpgradeItemType, context: UpgradeContext) -> Version |
     return context.versions.single_item_version(item)
 
 
-__all__ = ["DriverUpgrader"]
+__all__ = ["BOARD_OUTPUT_TAIL_LINES", "DriverUpgrader"]
