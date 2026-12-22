@@ -2,6 +2,14 @@
 
 <!-- version list -->
 
+## v1.2.0 (2026-12-22)
+
+### Testing
+
+- 移除测试对本地忽略配置文件的依赖
+  ([`ae31042`](https://github.com/garmin954/xarm_upgrader/commit/ae310421cff48b74e72e451b5c787425dd1d5595))
+
+
 ## v1.1.0 (2026-12-22)
 
 ### Chores
