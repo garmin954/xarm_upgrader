@@ -356,8 +356,8 @@ def test_execute_waits_for_late_data_before_returning(
 ) -> None:
     """跨多个 SSH 包的数据必须完整读取，不能截断。
 
-    实机回归：release_config.json 15337 字节，轮询 recv_ready 的实现
-    只读到 13202 字节。阻塞 recv 直到空 bytes 才是可靠判据。
+    实机回归：15337 字节的 JSON 输出，轮询 recv_ready 的实现只读到
+    13202 字节。阻塞 recv 直到空 bytes 才是可靠判据。
     """
     del fake_paramiko
     _connect(transport := ParamikoSshTransport())

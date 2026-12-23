@@ -35,10 +35,8 @@ def test_install_script_uses_the_shared_log_path() -> None:
 def test_remote_paths_share_the_expected_roots() -> None:
     expected_software = f"{layout.REMOTE_ROOT}/software"
     expected_backup = f"{layout.REMOTE_ROOT}/software-bak"
-    expected_config = f"{layout.REMOTE_ROOT}/config/release_config.json"
     assert expected_software == layout.REMOTE_SOFTWARE_DIR
     assert expected_backup == layout.REMOTE_BACKUP_DIR
-    assert expected_config == layout.REMOTE_RELEASE_CONFIG
     assert layout.REMOTE_SCRIPT_PATH.startswith("/home/uf/")
     assert layout.REMOTE_LOG_PATH.startswith("/home/uf/")
     assert layout.REMOTE_X86_DAEMON_SCRIPT == "/etc/local.d/xarmdaemon.start"

@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import io
-import json
 import tarfile
 from dataclasses import replace
 from datetime import datetime
@@ -31,7 +30,6 @@ from xarm_upgrader.domain.models.version import Version
 from xarm_upgrader.upgrades.studio.installer import (
     INSTALL_SCRIPT,
     REMOTE_BACKUP_DIR,
-    REMOTE_RELEASE_CONFIG,
     REMOTE_SCRIPT_PATH,
     REMOTE_SOFTWARE_DIR,
     STUDIO_INSTALL_TIMEOUT_S,
@@ -52,8 +50,6 @@ from xarm_upgrader.upgrades.studio.service import (
 #: 合成包用的关键文件大小。必须与 tar 成员实际大小一致，否则会命中大小校验。
 KEY_SIZES = {"python": 8, "xarmcore": 9, "xarmdaemon": 10, "xarmjedi": 11}
 
-VALID_RELEASE_CONFIG = json.dumps({"xArmStudio": {"version": "2.0.2"}, "version": "2.0.2"})
-
 #: 只匹配执行安装脚本的那条命令；``chmod a+x install_studio.sh`` 也含脚本名。
 INSTALL_FAILURE_FRAGMENT = f"{REMOTE_SCRIPT_PATH} /home/uf/.UFACTORY/xarmstudio"
 
@@ -68,7 +64,6 @@ class FakeDevice:
         self.commands: list[tuple[str, bool]] = []
         self.command_timeouts: list[tuple[str, float]] = []
         self.started_at = datetime.now()
-        self.release_config_text = VALID_RELEASE_CONFIG
         self.key_sizes = {relative: KEY_SIZES[name] for name, (relative, _) in KEY_FILES.items()}
         self.fail_upload = False
         self.fail_on: dict[str, RemoteCommandResult] = {}
@@ -111,8 +106,6 @@ class FakeDevice:
             return RemoteCommandResult(0, "4321\n")
         if command.startswith("tail "):
             return RemoteCommandResult(0, self.remote_log)
-        if command.startswith("cat "):
-            return RemoteCommandResult(0, self.release_config_text)
         if "wc -c" in command:
             lines = "\n".join(f"{name} {size}" for name, size in self.key_sizes.items())
             return RemoteCommandResult(0, lines)
@@ -221,7 +214,6 @@ def test_install_happy_path_restarts_verifies_and_cleans_backup(tmp_path: Path) 
         "upload_script",
         "run_install",
         "verify_key_files",
-        "write_release_config",
         "restart_studio",
         "verify_studio_version",
         "cleanup_backup",
@@ -508,59 +500,23 @@ def test_stop_failure_does_not_rollback(tmp_path: Path) -> None:
     assert any(name == "run_install" for name in _step_names(report))
 
 
-def test_release_config_is_written_back(tmp_path: Path) -> None:
-    """安装成功必须把 version 写回 release_config.json。"""
+def test_install_does_not_read_or_write_release_config(tmp_path: Path) -> None:
+    """release_config.json 已不再使用：安装器不得读取或写回该文件。"""
     device = FakeDevice()
-    StudioInstaller().install(device, _context(tmp_path), _package(tmp_path))
-
-    config_uploads = [remote for _, remote in device.uploads if remote == REMOTE_RELEASE_CONFIG]
-    assert config_uploads == [REMOTE_RELEASE_CONFIG]
-    payload = json.loads(device.uploaded_bytes[REMOTE_RELEASE_CONFIG].decode("utf-8"))
-    assert payload["version"] == "2.8.2"
-    assert payload["xArmStudio"]["version"] == "2.0.2"
-
-
-def test_malformed_release_config_is_left_untouched(tmp_path: Path) -> None:
-    """现场文件 JSON 损坏时不得覆盖，只记录失败步骤与 warning。"""
-    device = FakeDevice()
-    device.release_config_text = '{"a": 1 "b": 2}'
 
     report = StudioInstaller().install(device, _context(tmp_path), _package(tmp_path))
 
     assert report.error_code is None
-    step = next(s for s in report.steps if s.name == "write_release_config")
-    assert step.succeeded is False
-    assert "not valid JSON" in (step.message or "")
-    assert not any(remote == REMOTE_RELEASE_CONFIG for _, remote in device.uploads)
-    assert any("release_config.json was not updated" in w for w in report.warnings)
-
-
-def test_release_config_written_from_pre_install_baseline(tmp_path: Path) -> None:
-    """安装脚本会用包内损坏的 config 覆盖现场；写回必须用安装前留存的基线。
-
-    否则安装后 ``cat`` 读到的是损坏文件，写回会静默跳过，复检拿不到目标版本。
-    """
-    device = FakeDevice()
-    cat_calls = {"count": 0}
-
-    original = device.execute_command
-
-    def execute_command(command, *, timeout_s, sudo=False):  # type: ignore[no-untyped-def]
-        if command.startswith("cat "):
-            cat_calls["count"] += 1
-            if cat_calls["count"] > 1:
-                # 安装后现场已被包内的损坏 config 覆盖
-                return RemoteCommandResult(0, '{"broken": 1 "x": 2}')
-        return original(command, timeout_s=timeout_s, sudo=sudo)
-
-    device.execute_command = execute_command  # type: ignore[method-assign]
-
-    report = StudioInstaller().install(device, _context(tmp_path), _package(tmp_path))
-
-    assert report.error_code is None
-    payload = json.loads(device.uploaded_bytes[REMOTE_RELEASE_CONFIG].decode("utf-8"))
-    assert payload["version"] == "2.8.2"
-    assert payload["xArmStudio"]["version"] == "2.0.2"
+    assert not any(
+        "release_config.json" in command for command, _ in device.commands
+    )
+    assert not any(
+        remote.endswith("release_config.json") for _, remote in device.uploads
+    )
+    assert all(
+        step.name not in {"read_release_config", "write_release_config"}
+        for step in report.steps
+    )
 
 
 def test_no_rollback_when_backup_never_created(tmp_path: Path) -> None:
@@ -840,7 +796,6 @@ def test_x86_install_rewrites_xarmdaemon_start_script(tmp_path: Path) -> None:
         "upload_script",
         "run_install",
         "verify_key_files",
-        "write_release_config",
         "rewrite_init_script",
         "restart_studio",
         "verify_studio_version",
@@ -898,29 +853,6 @@ def test_after_verification_failure_carries_stable_error_code() -> None:
     assert steps[0].succeeded is False
     assert steps[0].error_code is ErrorCode.STUDIO_CLEANUP_FAILED
     assert steps[0].message == "rm denied"
-
-
-def test_release_config_read_transport_error_returns_failure_report(tmp_path: Path) -> None:
-    """安装前读取基线时传输异常也必须落成报告并保留已有步骤。"""
-    device = FakeDevice()
-    device.raise_on = "cat "
-    package = replace(_package(tmp_path), sha256="a" * 64)
-    context = _context(tmp_path)
-
-    report = StudioInstaller().install(device, context, package)
-
-    assert report.failure_step == "read_release_config"
-    assert report.error_code is ErrorCode.REMOTE_COMMAND_FAILED
-    assert report.package_sha256 == "a" * 64
-    assert report.version_before == context.versions.studio
-    assert _step_names(report) == [
-        "inspect_package",
-        "read_release_config",
-    ]
-    failed_step = report.steps[-1]
-    assert failed_step.error_code is ErrorCode.REMOTE_COMMAND_FAILED
-    assert device.uploads == []
-    assert not any(command.startswith("NAME=") for command, _ in device.commands)
 
 
 def test_early_install_failure_keeps_package_digest_and_version(tmp_path: Path) -> None:

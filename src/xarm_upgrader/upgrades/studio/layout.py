@@ -1,8 +1,8 @@
 """Studio 安装的远端布局与关键文件清单。
 
-远端安装目录、上传包/脚本/日志/``release_config.json`` 的位置，以及必须
-存在且大小匹配的关键文件。安装器与包解析器都从这里取，避免路径重复。
-``script.py`` 内路径写死、不能参数化。本模块不执行任何 I/O。
+远端安装目录、上传包/脚本/日志的位置，以及必须存在且大小匹配的关键文件。
+安装器与包解析器都从这里取，避免路径重复。``script.py`` 内路径写死、不能
+参数化。本模块不执行任何 I/O。
 """
 
 from __future__ import annotations
@@ -15,7 +15,6 @@ REMOTE_BACKUP_DIR = f"{REMOTE_ROOT}/software-bak"
 REMOTE_UPLOAD_DIR = "/home/uf/.UFACTORY"
 REMOTE_SCRIPT_PATH = "/home/uf/install_studio.sh"
 REMOTE_LOG_PATH = "/home/uf/install_studio.log"
-REMOTE_RELEASE_CONFIG = f"{REMOTE_ROOT}/config/release_config.json"
 #: Studio 包安装后随包部署的启动脚本（包内 ``xarm/xarm_studio_start.sh``）。
 REMOTE_START_SCRIPT = f"{REMOTE_ROOT}/xarm_studio_start.sh"
 #: 后台启动 Studio 服务时重定向输出的诊断日志。
@@ -37,7 +36,6 @@ __all__ = [
     "KEY_FILES",
     "REMOTE_BACKUP_DIR",
     "REMOTE_LOG_PATH",
-    "REMOTE_RELEASE_CONFIG",
     "REMOTE_ROOT",
     "REMOTE_SCRIPT_PATH",
     "REMOTE_SOFTWARE_DIR",

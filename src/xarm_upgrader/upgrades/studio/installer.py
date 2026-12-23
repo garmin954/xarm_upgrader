@@ -9,7 +9,6 @@
 
 from __future__ import annotations
 
-import json
 import tempfile
 import time
 from datetime import datetime, timezone
@@ -40,7 +39,6 @@ from xarm_upgrader.upgrades.studio.layout import (
     KEY_FILES,
     REMOTE_BACKUP_DIR,
     REMOTE_LOG_PATH,
-    REMOTE_RELEASE_CONFIG,
     REMOTE_ROOT,
     REMOTE_SCRIPT_PATH,
     REMOTE_SOFTWARE_DIR,
@@ -117,12 +115,12 @@ class StudioInstaller:
         context: UpgradeContext,
         package: Package,
     ) -> InstallReport:
-        """执行结构校验、备份、安装、关键文件校验、配置写回与安装后服务校验。
+        """执行结构校验、备份、安装、关键文件校验与安装后服务校验。
 
         安装事务成功时立即重启 Studio 服务并读取版本与目标版本比较：
         版本一致则清理 ``software-bak`` 后继续；启动失败只记 warning 继续；
-        版本不一致返回失败报告并保留备份（不自动回滚已安装文件）。安装脚本、
-        关键文件或配置阶段失败仍立即回滚，回滚本身失败返回
+        版本不一致返回失败报告并保留备份（不自动回滚已安装文件）。安装脚本
+        或关键文件阶段失败仍立即回滚，回滚本身失败返回
         ``STUDIO_ROLLBACK_FAILED``。
         """
         started = datetime.now(timezone.utc)
@@ -195,34 +193,9 @@ class StudioInstaller:
 
         remote_package = f"{REMOTE_UPLOAD_DIR}/{package_path.name}"
 
-        # 安装脚本会用包内 config/* 覆盖现场；先留存现场 release_config.json，
-        # 供写回时兜底。
-        try:
-            previous_config = self._read_release_config(device, context)
-        except RemoteCommandError as exc:
-            steps.append(
-                InstallStep(
-                    name="read_release_config",
-                    succeeded=False,
-                    message=str(exc),
-                    error_code=exc.code,
-                )
-            )
-            return _failed(
-                started,
-                package_path,
-                steps,
-                step="read_release_config",
-                reason=str(exc),
-                error_code=exc.code,
-                package_sha256=package.sha256,
-                version_before=context.versions.studio,
-            )
-
         # 只有 backup_software 成功后 ``software`` 才被移走；在此之前失败绝不能
         # 回滚，否则会 ``rm -rf`` 删掉仍在使用的现场目录。
         backup_created = False
-        config_step: InstallStep | None = None
         output_tail: tuple[str, ...] = ()
         install_attempted = False
         try:
@@ -265,11 +238,6 @@ class StudioInstaller:
                 )
             studio_log.info("install script finished; verifying key files")
             steps.append(self._verify_key_files(device, context, key_file_sizes))
-            studio_log.info("key files verified; writing release_config.json")
-            config_step = self._write_release_config(
-                device, context, package_version.normalized, previous_config
-            )
-            steps.append(config_step)
             if context.device.architecture is Architecture.X86_64:
                 studio_log.info("rewriting the x86_64 daemon boot script")
                 steps.append(self._rewrite_x86_daemon_script(device, context))
@@ -343,10 +311,6 @@ class StudioInstaller:
             warnings.append(
                 f"backup directory {REMOTE_BACKUP_DIR} is kept until the post-reboot "
                 "verification passes"
-            )
-        if config_step is not None and not config_step.succeeded:
-            warnings.append(
-                f"release_config.json was not updated: {config_step.message or 'unknown reason'}"
             )
         studio_log.info(
             "Studio %s files installed and service version verified",
@@ -685,65 +649,6 @@ class StudioInstaller:
             )
         return InstallStep(name="verify_key_files", message=f"{len(KEY_FILES)} files verified")
 
-    def _read_release_config(
-        self,
-        device: DeviceSession,
-        context: UpgradeContext,
-    ) -> dict[str, object] | None:
-        """在安装前读取现场 ``release_config.json`` 作为写回基线。
-
-        安装脚本会用包内 ``config/*`` 覆盖现场，而包内该文件可能 JSON 语法
-        损坏；不先留存现场版本，安装后就无从获得可用基线。
-        """
-        result = device.execute_command(
-            f"cat {REMOTE_RELEASE_CONFIG}",
-            timeout_s=context.command_timeout_s,
-        )
-        if not result.succeeded:
-            return None
-        try:
-            config = json.loads(result.stdout)
-        except json.JSONDecodeError:
-            return None
-        return config if isinstance(config, dict) else None
-
-    def _write_release_config(
-        self,
-        device: DeviceSession,
-        context: UpgradeContext,
-        version: str,
-        previous_config: dict[str, object] | None,
-    ) -> InstallStep:
-        """把顶层 ``version`` 写回 ``release_config.json``。
-
-        基线优先使用安装前留存的现场配置；没有基线时，退回读取当前远端文件。
-        两处都不可用（文件缺失或 JSON 损坏）时不覆盖，只记录失败步骤：Studio
-        版本复检走 WebSocket ``get_studio_info``，不依赖该文件。
-        """
-        config = previous_config
-        if config is None:
-            config = self._read_release_config(device, context)
-        if config is None:
-            return InstallStep(
-                name="write_release_config",
-                succeeded=False,
-                message=(
-                    f"{REMOTE_RELEASE_CONFIG} is missing or not valid JSON; left untouched, "
-                    "studio version is verified over the websocket instead"
-                ),
-            )
-        config["version"] = version
-        payload = json.dumps(config, ensure_ascii=False, indent=4, sort_keys=True) + "\n"
-        with tempfile.TemporaryDirectory(prefix="xarm-studio-cfg-") as tmp_dir:
-            local_copy = Path(tmp_dir) / "release_config.json"
-            local_copy.write_text(payload, encoding="utf-8", newline="\n")
-            device.upload_file(
-                local_copy,
-                REMOTE_RELEASE_CONFIG,
-                timeout_s=context.transfer_timeout_s,
-            )
-        return InstallStep(name="write_release_config", message=f"version={version}")
-
     def _rewrite_x86_daemon_script(
         self,
         device: DeviceSession,
@@ -944,7 +849,6 @@ __all__ = [
     "INSTALL_SCRIPT",
     "REMOTE_BACKUP_DIR",
     "REMOTE_LOG_PATH",
-    "REMOTE_RELEASE_CONFIG",
     "REMOTE_SCRIPT_PATH",
     "REMOTE_SOFTWARE_DIR",
     "StudioInstaller",

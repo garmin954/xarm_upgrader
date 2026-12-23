@@ -62,11 +62,9 @@ Servo / End IO / Safe / PWR 统一通过 `ControllerFlashTool` 调用控制器�
 - 备份：`mv software software-bak`；校验 4 个关键文件
   （`python/bin/python`、`xarmcore/xarmcore`、`xarmdaemon/xarmdaemon`、
   `xarmjedi/xarm_jedi.py`）存在且大小等于包内大小；失败回滚。
-- 离线安装**不会**更新 `release_config.json`。该文件只影响
-  `get_studio_info` 的组件版本字段；文件缺失或 JSON 损坏时，Studio 服务端
-  回退到 `default_release_config`，Studio 主版本 `data.version` 不依赖该
-  文件。安装后仍写回顶层 `version` 以保持组件元数据一致，写回失败只记
-  `warning`。
+- 安装器**不读取也不写回** `release_config.json`（该文件已不再使用）。
+  Studio 版本确认只通过 WebSocket `get_studio_info` 的 `data.version` 完成，
+  不依赖配置文件。
 - 备份 `software-bak` 在安装成功后**立即**清理：安装器先停止并重启 Studio
   服务，通过 WebSocket 读取版本与目标版本比较；版本一致才删除
   `software-bak` 并继续后续模块，版本不一致停止当前设备流程并保留备份，
