@@ -2,6 +2,14 @@
 
 <!-- version list -->
 
+## v1.2.1 (2026-12-23)
+
+### Refactoring
+
+- **studio**: 移除 release_config.json 读写逻辑
+  ([`a07c6cd`](https://github.com/garmin954/xarm_upgrader/commit/a07c6cdc14a41447b0f18c86541a5b2aeec5a76f))
+
+
 ## v1.2.0 (2026-12-22)
 
 ### Testing
